@@ -1,0 +1,34 @@
+#!/bin/sh
+# Builds the clarification core: a host JNI library for tests and arm64-v8a for the APK.
+set -eu
+cd "$(dirname "$0")"
+ndk_version=27.3.13750724
+api=30
+jdk="${JAVA_HOME:?Set JAVA_HOME to JDK 21}"
+ndk="${ANDROID_NDK_HOME:-${ANDROID_HOME:?Set ANDROID_HOME or ANDROID_NDK_HOME}/ndk/$ndk_version}"
+if ! grep -qx "Pkg.Revision = $ndk_version" "$ndk/source.properties"; then
+    echo "Install NDK $ndk_version into $ndk" >&2
+    exit 1
+fi
+case "$(uname -s)" in
+    Darwin) host=darwin; jni_os=darwin; set -- -dynamiclib; ext=dylib ;;
+    Linux) host=linux; jni_os=linux; set -- -shared -fPIC -Wl,--exclude-libs,ALL -lpthread -ldl -lm; ext=so ;;
+    *) echo "Unsupported build host: $(uname -s)" >&2; exit 1 ;;
+esac
+bin="$ndk/toolchains/llvm/prebuilt/$host-x86_64/bin"
+# Keep the builder's home and checkout paths out of the binaries.
+CARGO_ENCODED_RUSTFLAGS=$(printf -- '--remap-path-prefix=%s=/cargo\037--remap-path-prefix=%s=/core' \
+    "${CARGO_HOME:-$HOME/.cargo}" "$PWD")
+export CARGO_ENCODED_RUSTFLAGS
+cargo test --locked
+cargo build --locked --release
+"${CC:-cc}" -Wall -Wextra -Werror -I"$jdk/include" -I"$jdk/include/$jni_os" \
+    bridge.c target/release/liblocal_command.a "$@" -o "target/release/liblocal_command.$ext"
+cargo build --locked --release --target aarch64-linux-android
+out=target/jni/arm64-v8a
+mkdir -p "$out"
+"$bin/aarch64-linux-android$api-clang" -shared -Wall -Wextra -Werror \
+    -Wl,-z,defs,-z,max-page-size=16384,--exclude-libs,ALL,--gc-sections,-soname,liblocal_command.so -s \
+    bridge.c target/aarch64-linux-android/release/liblocal_command.a -ldl -lm -llog -o "$out/liblocal_command.so"
+"$bin/llvm-readelf" --dyn-syms "$out/liblocal_command.so" |
+    grep -F Java_local_yajarvis_nativeintegration_NativeClarifier_clarifyNative

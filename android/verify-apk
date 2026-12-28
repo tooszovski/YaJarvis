@@ -6,10 +6,10 @@ apk=app/build/outputs/apk/catalog/app-catalog.apk
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/verify-apk.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 "$b/apksigner" verify --verbose "$apk"
-"$b/zipalign" -c 4 "$apk"
+"$b/zipalign" -c -P 16 4 "$apk"
 "$b/aapt" dump badging "$apk" > "$tmp/badging"
 "$b/aapt" dump xmltree "$apk" AndroidManifest.xml > "$tmp/manifest"
-grep -F "package: name='local.yajarvis.kotlin' versionCode='1' versionName='0.1'" "$tmp/badging"
+grep -F "package: name='local.yajarvis.kotlin' versionCode='2' versionName='0.2'" "$tmp/badging"
 grep -Fx "sdkVersion:'30'" "$tmp/badging"
 grep -Fx "targetSdkVersion:'35'" "$tmp/badging"
 grep -F "launchable-activity: name='local.yajarvis.kotlin.app.MainActivity'" "$tmp/badging"
@@ -18,12 +18,13 @@ if grep -E 'E: (receiver|service)|android:debuggable|E: uses-permission-sdk' "$t
 icon=$(sed -n "s/^application-icon-160:'\(.*\)'/\1/p" "$tmp/badging")
 "$b/aapt" dump xmltree "$apk" "$icon" > "$tmp/icon"
 grep 'E: vector' "$tmp/icon"
-python3 - "$apk" <<'PY'
+python3 - "$apk" core/target/jni/arm64-v8a/liblocal_command.so <<'PY'
 from pathlib import Path
 from zipfile import ZipFile
 from hashlib import sha256
 import sys
 apk = Path(sys.argv[1])
+core = Path(sys.argv[2]).read_bytes()
 graphics_path_1_0_1 = {
     'arm64-v8a': '41e9a793c43a0f4fddb19e33f346bace464f30f888ba7b9eaf96294ea115bfb6',
     'armeabi-v7a': '41399eba6fc2a60f6f14642375c1824f3cf25eb8fec7397d753730a3ceda3e2b',
@@ -32,10 +33,33 @@ graphics_path_1_0_1 = {
 }
 with ZipFile(apk) as app:
     expected = {f'lib/{abi}/libandroidx.graphics.path.so': digest for abi, digest in graphics_path_1_0_1.items()}
+    expected['lib/arm64-v8a/liblocal_command.so'] = sha256(core).hexdigest()
     actual = {n: sha256(app.read(n)).hexdigest() for n in app.namelist() if n.endswith('.so')}
     if actual != expected:
         sys.exit('Unexpected native libraries')
     if not any(b'Llocal/yajarvis/kotlin/app/MainActivity;' in app.read(n) for n in app.namelist() if n.endswith('.dex')):
         sys.exit('Missing launcher class')
+    lib = app.getinfo('lib/arm64-v8a/liblocal_command.so')
+    if lib.compress_type != 0:
+        sys.exit('Compressed core library')
+    # ELF64, little endian, AArch64, every PT_LOAD aligned to 16 KiB.
+    if core[:6] != b'\x7fELF\x02\x01' or int.from_bytes(core[18:20], 'little') != 183:
+        sys.exit('Core library is not ELF64 AArch64')
+    phoff, phsize, phnum = (int.from_bytes(core[32:40], 'little'), int.from_bytes(core[54:56], 'little'),
+                            int.from_bytes(core[56:58], 'little'))
+    loads = [core[phoff + i * phsize:phoff + (i + 1) * phsize] for i in range(phnum)]
+    loads = [h for h in loads if int.from_bytes(h[0:4], 'little') == 1]
+    if not loads or any(int.from_bytes(h[48:56], 'little') != 16384 for h in loads):
+        sys.exit('Core library is not 16 KiB aligned')
+    if b'\0Java_local_yajarvis_nativeintegration_NativeClarifier_clarifyNative\0' not in core:
+        sys.exit('Missing JNI export')
+    if not any(b'Llocal/yajarvis/nativeintegration/NativeClarifier;' in app.read(n)
+               for n in app.namelist() if n.endswith('.dex')):
+        sys.exit('Missing NativeClarifier class')
+    notices = {'assets/YaJarvis-MIT.txt': Path('../LICENSE'),
+               'assets/regex-lite-MIT.txt': Path('app/src/main/assets/regex-lite-MIT.txt')}
+    for name, source in notices.items():
+        if app.read(name) != source.read_bytes():
+            sys.exit(f'Missing or changed notice {name}')
 print(sha256(apk.read_bytes()).hexdigest(), apk)
 PY

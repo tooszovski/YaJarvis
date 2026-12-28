@@ -16,11 +16,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import local.yajarvis.audio.androidAudio
+import local.yajarvis.nativeintegration.NativeClarifier
+import local.yajarvis.session.Clarifier
+import local.yajarvis.session.CommandResult
 import local.yajarvis.session.Event
 import local.yajarvis.session.Operation
 import local.yajarvis.session.Session
@@ -31,6 +35,8 @@ import local.yajarvis.session.Result
 class MainActivity : ComponentActivity() {
     private var state by mutableStateOf(State())
     private var granted by mutableStateOf(false)
+    private var command by mutableStateOf("")
+    private var answer by mutableStateOf<CommandResult?>(null)
     private var resumed = false
     private val request = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         granted = allowed()
@@ -44,6 +50,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         // The session reads the process-wide release gate, so a recreated Activity shows a retained failure.
         session = Session(
             audio = androidAudio(this),
@@ -55,8 +62,25 @@ class MainActivity : ComponentActivity() {
             }
         )
         setContent {
+            // A retained release failure opens the audio screen, so the user sees the block and the close button.
+            var audio by rememberSaveable { mutableStateOf(state.blocked) }
+            BackHandler(enabled = audio && state.operation == null) { audio = false }
+            if (!audio) {
+                CommandScreen(command, answer, edit = {
+                    command = it
+                    answer = null
+                }, submit = {
+                    answer = NativeClarifier.clarify(command)
+                    command = ""
+                }, probe = {
+                    command = ""
+                    answer = null
+                    audio = true
+                })
+                return@setContent
+            }
             BackHandler(enabled = state.operation != null) { interrupt(Stop.BACK) }
-            AudioScreen(state, granted, ::dispatch, ::closeProcess) {
+            AudioScreen(state, granted, ::dispatch, ::closeProcess, { audio = false }) {
                 getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("YaJarvis", state.summary))
                 Toast.makeText(this, "Статус скопирован", Toast.LENGTH_SHORT).show()
@@ -91,6 +115,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        command = ""
+        answer = null
         resumed = false
         interrupt(Stop.PAUSE)
         super.onPause()
@@ -113,6 +139,7 @@ private fun AudioScreen(
     granted: Boolean,
     send: (Event) -> Unit,
     exit: () -> Unit,
+    commands: () -> Unit,
     copy: () -> Unit
 ) {
     val idle = state.idle
@@ -139,7 +166,7 @@ private fun AudioScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
             ) {
-                Text("Ярвис   /   Аудио 0.1", color = MaterialTheme.colorScheme.primary)
+                Text("Ярвис   /   Аудио 0.2", color = MaterialTheme.colorScheme.primary)
                 Text(caption, style = MaterialTheme.typography.headlineMedium)
                 if (idle) {
                     Button({ send(Event.Mic(granted)) }, Modifier.heightIn(min = 56.dp)) {
@@ -155,7 +182,57 @@ private fun AudioScreen(
                     Button(exit, Modifier.heightIn(min = 56.dp)) { Text("Закрыть приложение") }
                 }
                 TextButton(copy, enabled = state.operation == null && !state.releasing) { Text("Скопировать статус · ${state.summary}") }
-                Text("Без сохранения звука. Распознавание речи и ядро YaJarvis не подключены.")
+                Text("Без сохранения звука. Распознавание речи не подключено.")
+                if (state.operation == null) TextButton(commands) { Text("К командам") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommandScreen(
+    input: String,
+    result: CommandResult?,
+    edit: (String) -> Unit,
+    submit: () -> Unit,
+    probe: () -> Unit
+) {
+    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF68E3C6))) {
+        Surface(Modifier.fillMaxSize(), color = Color(0xFF102231)) {
+            Column(
+                Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("Ярвис  /  0.2   ·   Уточнения без выполнения", color = MaterialTheme.colorScheme.primary)
+                Text(
+                    when (result) {
+                        is CommandResult.Reply -> result.text
+                        CommandResult.Unsupported -> "Уточнения нет. Команда не выполнена."
+                        CommandResult.Unavailable -> "Ядро недоступно"
+                        null -> input.ifEmpty { "Набери «поставь таймер» или «включи»" }
+                    },
+                    Modifier.padding(vertical = 10.dp),
+                    style = MaterialTheme.typography.titleLarge
+                )
+                for (row in listOf("йцукенгшщзхъ", "фывапролджэ", "ячсмитьбюё", "1234567890")) {
+                    Row(Modifier.widthIn(max = 740.dp).fillMaxWidth()) {
+                        for (key in row) {
+                            TextButton(
+                                { edit(input + key) }, Modifier.weight(1f),
+                                enabled = input.length < Clarifier.LIMIT,
+                                contentPadding = PaddingValues(0.dp)
+                            ) { Text(key.toString(), style = MaterialTheme.typography.titleLarge) }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton({ edit("") }) { Text("Сброс") }
+                    OutlinedButton({ edit(input + " ") }, enabled = input.isNotEmpty() &&
+                        !input.endsWith(' ') && input.length < Clarifier.LIMIT) { Text("Пробел") }
+                    TextButton({ edit(input.dropLast(1)) }, enabled = input.isNotEmpty()) { Text("Стереть") }
+                    Button(submit, enabled = input.isNotBlank()) { Text("Спросить") }
+                }
+                TextButton(probe) { Text("Проверить звук и микрофон · без распознавания") }
             }
         }
     }

@@ -5,7 +5,7 @@ b="${ANDROID_HOME:?Set ANDROID_HOME}/build-tools/35.0.0"
 apk=app/build/outputs/apk/catalog/app-catalog.apk
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/verify-apk.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-"$b/apksigner" verify --verbose "$apk"
+"$b/apksigner" verify --verbose --print-certs "$apk"
 "$b/zipalign" -c -P 16 4 "$apk"
 "$b/aapt" dump badging "$apk" > "$tmp/badging"
 "$b/aapt" dump xmltree "$apk" AndroidManifest.xml > "$tmp/manifest"

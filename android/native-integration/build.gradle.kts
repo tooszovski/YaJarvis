@@ -12,10 +12,14 @@ val buildNative by tasks.registering(Exec::class) {
     inputs.files(fileTree(core) {
         include("src/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "bridge.c", "build-native")
     })
+    // A toolchain change must rebuild the library.
+    val toolchain = listOf("RUSTC", "CC", "JAVA_HOME", "ANDROID_HOME", "ANDROID_NDK_HOME", "PATH")
+    inputs.property("toolchain", toolchain.associateWith { System.getenv(it).orEmpty() })
     outputs.file(core.resolve("target/release/" + System.mapLibraryName("local_command")))
     outputs.file(core.resolve("target/jni/arm64-v8a/liblocal_command.so"))
     commandLine(core.resolve("build-native").absolutePath)
 }
+tasks.named<Delete>("clean") { delete(core.resolve("target")) }
 tasks.test {
     dependsOn(buildNative)
     exclude("**/MissingLibraryTest.class")

@@ -10,6 +10,13 @@ if ! grep -qx "Pkg.Revision = $ndk_version" "$ndk/source.properties"; then
     echo "Install NDK $ndk_version into $ndk" >&2
     exit 1
 fi
+# Cargo uses RUSTC or the rustc on PATH. Only rustup reads rust-toolchain.toml, so check the version here.
+rust_pin=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+rust_release=$("${RUSTC:-rustc}" -vV 2>/dev/null | sed -n 's/^release: //p')
+if [ -z "$rust_pin" ] || [ "$rust_release" != "$rust_pin" ]; then
+    echo "Use rustc $rust_pin from rust-toolchain.toml; ${RUSTC:-rustc} reports '${rust_release:-no version}'" >&2
+    exit 1
+fi
 case "$(uname -s)" in
     Darwin) host=darwin; jni_os=darwin; set -- -dynamiclib; ext=dylib ;;
     Linux) host=linux; jni_os=linux; set -- -shared -fPIC -Wl,--exclude-libs,ALL -lpthread -ldl -lm; ext=so ;;

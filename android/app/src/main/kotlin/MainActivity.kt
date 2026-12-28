@@ -31,12 +31,21 @@ import local.yajarvis.session.Session
 import local.yajarvis.session.Stop
 import local.yajarvis.session.State
 import local.yajarvis.session.Result
+import java.util.concurrent.Executors
+
+/** Loads the core and runs each clarification off the main thread, one at a time. */
+private val clarifier = Executors.newSingleThreadExecutor { task ->
+    Thread(task, "yajarvis-clarifier").apply { isDaemon = true }
+}
 
 class MainActivity : ComponentActivity() {
     private var state by mutableStateOf(State())
     private var granted by mutableStateOf(false)
     private var command by mutableStateOf("")
     private var answer by mutableStateOf<CommandResult?>(null)
+    private var asking by mutableStateOf(false)
+    /** Main thread only. Each change makes the pending clarification stale. */
+    private var ticket = 0
     private var resumed = false
     private val request = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         granted = allowed()
@@ -64,22 +73,20 @@ class MainActivity : ComponentActivity() {
         setContent {
             // A retained release failure opens the audio screen, so the user sees the block and the close button.
             var audio by rememberSaveable { mutableStateOf(state.blocked) }
-            BackHandler(enabled = audio && state.operation == null) { audio = false }
+            BackHandler(enabled = audio) {
+                // During a release Back does nothing, so the release status stays on the screen.
+                if (state.operation != null) interrupt(Stop.BACK) else if (!state.releasing) audio = false
+            }
             if (!audio) {
-                CommandScreen(command, answer, edit = {
+                CommandScreen(command, answer, asking, edit = {
+                    forget()
                     command = it
-                    answer = null
-                }, submit = {
-                    answer = NativeClarifier.clarify(command)
-                    command = ""
-                }, probe = {
-                    command = ""
-                    answer = null
+                }, submit = ::ask, probe = {
+                    forget()
                     audio = true
                 })
                 return@setContent
             }
-            BackHandler(enabled = state.operation != null) { interrupt(Stop.BACK) }
             AudioScreen(state, granted, ::dispatch, ::closeProcess, { audio = false }) {
                 getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("YaJarvis", state.summary))
@@ -97,6 +104,31 @@ class MainActivity : ComponentActivity() {
         Process.killProcess(Process.myPid())
     }
 
+    private fun ask() {
+        val text = command
+        val id = ++ticket
+        command = ""
+        answer = null
+        asking = true
+        clarifier.execute {
+            val result = NativeClarifier.clarify(text)
+            mainExecutor.execute {
+                if (id == ticket) {
+                    answer = result
+                    asking = false
+                }
+            }
+        }
+    }
+
+    /** Clears the input and the answer and makes a pending clarification stale. */
+    private fun forget() {
+        ticket++
+        command = ""
+        answer = null
+        asking = false
+    }
+
     private fun dispatch(event: Event): Unit = session.dispatch(event)
 
     private fun interrupt(reason: Stop) {
@@ -111,12 +143,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) interrupt(Stop.WINDOW) else granted = allowed()
+        if (hasFocus) {
+            granted = allowed()
+            return
+        }
+        forget()
+        interrupt(Stop.WINDOW)
     }
 
     override fun onPause() {
-        command = ""
-        answer = null
+        forget()
         resumed = false
         interrupt(Stop.PAUSE)
         super.onPause()
@@ -183,7 +219,7 @@ private fun AudioScreen(
                 }
                 TextButton(copy, enabled = state.operation == null && !state.releasing) { Text("Скопировать статус · ${state.summary}") }
                 Text("Без сохранения звука. Распознавание речи не подключено.")
-                if (state.operation == null) TextButton(commands) { Text("К командам") }
+                if (state.operation == null && !state.releasing) TextButton(commands) { Text("К командам") }
             }
         }
     }
@@ -193,6 +229,7 @@ private fun AudioScreen(
 private fun CommandScreen(
     input: String,
     result: CommandResult?,
+    asking: Boolean,
     edit: (String) -> Unit,
     submit: () -> Unit,
     probe: () -> Unit
@@ -205,10 +242,12 @@ private fun CommandScreen(
             ) {
                 Text("Ярвис  /  0.2   ·   Уточнения без выполнения", color = MaterialTheme.colorScheme.primary)
                 Text(
-                    when (result) {
+                    if (asking) "Спрашиваю ядро…" else when (result) {
                         is CommandResult.Reply -> result.text
                         CommandResult.Unsupported -> "Уточнения нет. Команда не выполнена."
-                        CommandResult.Unavailable -> "Ядро недоступно"
+                        CommandResult.Malformed -> "Ввод отклонён: пустой, длиннее ${Clarifier.LIMIT} знаков или с битым символом"
+                        CommandResult.Unavailable -> "Ядро не загружено: нет библиотеки для этого ABI или ошибка загрузки"
+                        is CommandResult.Failed -> "Ошибка вызова ядра · код ${result.code}"
                         null -> input.ifEmpty { "Набери «поставь таймер» или «включи»" }
                     },
                     Modifier.padding(vertical = 10.dp),
@@ -230,7 +269,7 @@ private fun CommandScreen(
                     OutlinedButton({ edit(input + " ") }, enabled = input.isNotEmpty() &&
                         !input.endsWith(' ') && input.length < Clarifier.LIMIT) { Text("Пробел") }
                     TextButton({ edit(input.dropLast(1)) }, enabled = input.isNotEmpty()) { Text("Стереть") }
-                    Button(submit, enabled = input.isNotBlank()) { Text("Спросить") }
+                    Button(submit, enabled = !asking && input.isNotBlank()) { Text("Спросить") }
                 }
                 TextButton(probe) { Text("Проверить звук и микрофон · без распознавания") }
             }

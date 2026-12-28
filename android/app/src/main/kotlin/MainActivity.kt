@@ -23,13 +23,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import java.time.ZonedDateTime
 import local.yajarvis.audio.AudioRuntime
 import local.yajarvis.audio.androidAudio
+import local.yajarvis.command.CommandCoordinator
+import local.yajarvis.command.CommandView
+import local.yajarvis.command.MonotonicClock
+import local.yajarvis.command.WallClock
 import local.yajarvis.nativeintegration.NativeClarifier
 import local.yajarvis.session.BackgroundMicProbe
 import local.yajarvis.session.Clarifier
@@ -125,9 +129,39 @@ class MainActivity : ComponentActivity() {
     /** The platform called onUserLeaveHint after the last resume: a user gesture such as Home moves the task back. */
     private var leaveHint = false
 
+    /**
+     * The selected screen. An Activity field, so lifecycle callbacks and tap handlers read the same value as the
+     * composition. Only this Boolean is saved (as before with rememberSaveable); no command content is saved.
+     */
+    private var audioScreen by mutableStateOf(false)
+
+    /** The last window focus report. Set in [onWindowFocusChanged], so a focus loss is known at once. */
+    private var focused = false
+    private var destroyed = false
+
+    /**
+     * The offline local commands of this Activity instance. Created at construction, so before [session] and its
+     * first render. Not saved: a recreated Activity starts with no timer, no proposal and no notice.
+     * Main thread only: the render callback, the lifecycle callbacks and the tap handlers all run there.
+     */
+    private val commands = CommandCoordinator(
+        WallClock { ZonedDateTime.now() },
+        MonotonicClock { SystemClock.elapsedRealtime() }
+    )
+
+    /** The coordinator called [CommandCoordinator.enter] and no [CommandCoordinator.leave] since then. */
+    private var commandsEntered = false
+
+    /** The last read of the coordinator. Compose shows only this; it never counts down a value of its own. */
+    private var commandView by mutableStateOf<CommandView?>(null)
+
+    /** Reads the coordinator again while a timer runs or a proposal waits. */
+    private val commandFrame = Runnable { refreshCommands() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        audioScreen = savedInstanceState?.getBoolean(AUDIO_SCREEN, false) ?: false
         // The session reads the process-wide release gate, so a recreated Activity shows a retained failure.
         session = Session(
             audio = androidAudio(this, recognizer(this), NativeClarifier),
@@ -136,44 +170,118 @@ class MainActivity : ComponentActivity() {
             render = {
                 state = it
                 granted = allowed()
+                // Every render, also the first one from the Session constructor, synchronously and in order.
+                commands.observe(it)
+                refreshCommands()
             }
         )
         // Recreation reads the probe state only. Nothing starts from recreation, a permission result or a notification.
         probe = AudioRuntime.probe(this) { wakeRecognition(this) }
-        probeWatch = probe.watch { probeState = it }
+        probeWatch = probe.watch {
+            probeState = it
+            // An active probe is not the command screen.
+            if (Looper.myLooper() == Looper.getMainLooper()) syncCommands() else ticker.post { syncCommands() }
+        }
         setContent {
-            // Only the screen choice is saved. Content is never saved.
-            var audio by rememberSaveable { mutableStateOf(false) }
-            // Leaving the audio screen revokes the idle owner checks and the wake admission: a return needs a new chain.
-            val leaveAudio = {
-                probe.revokeIdleGate()
-                audio = false
-            }
-            BackHandler(enabled = audio || state.operation != null || state.releasing) {
+            BackHandler(enabled = audioScreen || state.operation != null || state.releasing) {
+                // Back on the command screen ends the local timer and the proposal, also when it only stops a run.
+                if (!audioScreen) leaveCommands()
                 // Back stops a run. During a release it does nothing, so the release status stays on the screen.
                 if (state.operation != null) interrupt(Stop.BACK) else if (!state.releasing) leaveAudio()
             }
             // Composed later, so it wins: Back stops an active background probe first. During its release it does
             // nothing. After an unconfirmed release it ends the process, as the watchdog would.
             BackHandler(enabled = probeState.active) { probe.stopActive(ProbeResult.BACK) }
-            if (!audio) {
-                CommandScreen(state, command, granted, BuildConfig.VERSION_NAME, edit = ::edit, submit = ::submit,
-                    speak = { dispatch(Event.Speech(allowed())) }, stop = { interrupt(Stop.USER) },
-                    exit = ::closeProcess, probe = {
-                        command = ""
-                        dispatch(Event.Clear)
-                        audio = true
-                    })
+            if (!audioScreen) {
+                CommandScreen(state, command, granted, BuildConfig.VERSION_NAME, commandView,
+                    CommandActions(::confirmCommand, ::dismissCommand, ::cancelCommandTimer), edit = ::edit,
+                    submit = ::submit, speak = { dispatch(Event.Speech(allowed())) }, stop = { interrupt(Stop.USER) },
+                    exit = ::closeProcess, probe = ::showAudio)
                 return@setContent
             }
             val actions = ProbeActions(::startDry, ::confirmProbe, ::startCapture, ::stopProbe, ::attestProbe, ::startWake)
             AudioScreen(state, granted, BuildConfig.VERSION_NAME, probeState, now, actions, ::dispatch, ::closeProcess,
-                leaveAudio) {
+                ::leaveAudio) {
                 getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("YaJarvis", state.summary(BuildConfig.VERSION_NAME)))
                 Toast.makeText(this, "Статус скопирован", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    /** Navigation to the audio screen. It leaves the command screen: a local timer and a proposal end here. */
+    private fun showAudio() {
+        command = ""
+        dispatch(Event.Clear)
+        audioScreen = true
+        syncCommands()
+    }
+
+    /** Leaving the audio screen revokes the idle owner checks and the wake admission: a return needs a new chain. */
+    private fun leaveAudio() {
+        probe.revokeIdleGate()
+        audioScreen = false
+        syncCommands()
+    }
+
+    /** The command screen is selected, resumed and focused, and no background probe is active. */
+    private fun commandScreenShown() = !destroyed && !audioScreen && resumed && focused && !probeState.active
+
+    /** Calls enter or leave on each change of [commandScreenShown], then shows the new state. */
+    private fun syncCommands() {
+        if (destroyed) return
+        val shown = commandScreenShown()
+        if (shown && !commandsEntered) {
+            commands.enter()
+            commandsEntered = true
+        } else if (!shown && commandsEntered) {
+            commands.leave()
+            commandsEntered = false
+        }
+        refreshCommands()
+    }
+
+    /** An explicit leave (Back, pause, stop, focus loss). Enters again only if the screen still counts as shown. */
+    private fun leaveCommands() {
+        if (destroyed) return
+        commands.leave()
+        commandsEntered = false
+        syncCommands()
+    }
+
+    /** One clock read of the coordinator. Repeats every [COMMAND_FRAME_MILLIS] only while a timer runs or a proposal waits. */
+    private fun refreshCommands() {
+        ticker.removeCallbacks(commandFrame)
+        val view = commands.view()
+        commandView = view
+        if (!destroyed && (view.timer.running || view.proposal != null)) {
+            ticker.postDelayed(commandFrame, COMMAND_FRAME_MILLIS)
+        }
+    }
+
+    /**
+     * Every command tap checks again, independent of the enabled state of its button: the screen is shown and
+     * entered, the window has focus, and the last Session state admits an action (no run, no release, no failed
+     * release). The coordinator then checks the token, the expiry and its own admission.
+     */
+    private fun commandAdmitted() = commandScreenShown() && commandsEntered && visible() && state.idle
+
+    private fun confirmCommand(token: Long) {
+        if (destroyed) return
+        if (commandAdmitted()) commands.confirm(token)
+        refreshCommands()
+    }
+
+    private fun dismissCommand(token: Long) {
+        if (destroyed) return
+        if (commandAdmitted()) commands.dismiss(token)
+        refreshCommands()
+    }
+
+    private fun cancelCommandTimer() {
+        if (destroyed) return
+        if (commandAdmitted()) commands.cancelTimer()
+        refreshCommands()
     }
 
     /** Dry stage: the service and its notification, no microphone. Missing permissions are requested; a new tap is needed. */
@@ -231,6 +339,9 @@ class MainActivity : ComponentActivity() {
      * and a new process starts with a clear gate.
      */
     private fun closeProcess() {
+        // A local timer ends with the process; close it first, so nothing shows it as running.
+        commands.close()
+        commandsEntered = false
         // A TTS or other run of this session gets its cancel before the process ends.
         session.close()
         probe.lockWake()
@@ -275,6 +386,8 @@ class MainActivity : ComponentActivity() {
         granted = allowed()
         ticker.removeCallbacks(tick)
         ticker.post(tick)
+        // Enters only after the window focus report too.
+        syncCommands()
     }
 
     override fun onUserLeaveHint() {
@@ -284,10 +397,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        focused = hasFocus
         if (hasFocus) {
             granted = allowed()
+            syncCommands()
             return
         }
+        // Any other window (shade, permission dialog, system UI) leaves the command screen first.
+        leaveCommands()
         // A start that the service did not yet confirm ends: nothing opens after the owner lost the screen.
         probe.leaving()
         interrupt(Stop.WINDOW)
@@ -296,12 +413,21 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         resumed = false
         ticker.removeCallbacks(tick)
+        leaveCommands()
         probe.leaving()
         interrupt(Stop.PAUSE)
+        ticker.removeCallbacks(commandFrame)
         super.onPause()
     }
 
+    /** Only the screen choice is saved, as before. Never the typed text, the timer, a proposal or a notice. */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(AUDIO_SCREEN, audioScreen)
+    }
+
     override fun onStop() {
+        leaveCommands()
         probe.leaving()
         // Only a user gesture with the screen on counts as Home: not a recreation, a finish or a screen off.
         // During the dry stage it completes the first half of the handshake; during a capture it starts the
@@ -320,6 +446,11 @@ class MainActivity : ComponentActivity() {
     /** Scoped teardown: this Activity closes its own session and its own probe listener, never the process-wide probe. */
     override fun onDestroy() {
         ticker.removeCallbacks(tick)
+        ticker.removeCallbacks(commandFrame)
+        // Terminal for this instance, also for a recreation: the new instance has its own idle coordinator.
+        commands.close()
+        commandsEntered = false
+        destroyed = true
         probeWatch?.close()
         probeWatch = null
         // A finishing owner locks the wake gate; a recreation keeps it, but the owner checks on the screen start empty.
@@ -337,6 +468,12 @@ private class ProbeActions(
     val attest: (OwnerAttestation) -> Unit,
     val wake: () -> Unit
 )
+
+/** The saved-state key of the screen choice. The only saved value. */
+private const val AUDIO_SCREEN = "audioScreen"
+
+/** The read period of the coordinator while a timer runs or a proposal waits. The domain contract allows at most 250 ms. */
+private const val COMMAND_FRAME_MILLIS = 250L
 
 /** The result line. Only [ProbeState.backgroundEvidence] speaks about the background. */
 private fun probeOutcome(state: ProbeState): String = when (state.result) {
@@ -539,7 +676,8 @@ private fun phase(phase: Phase?): String = when (phase) {
 
 private fun answer(result: CommandResult): String = when (result) {
     is CommandResult.Reply -> result.text
-    CommandResult.Unsupported -> "Уточнения нет. Команда не выполнена."
+    // The command screen shows the coordinator notice for this result (unsupportedStatus); this is the fallback.
+    CommandResult.Unsupported -> "Команда не выполнена."
     CommandResult.Malformed -> "Ввод отклонён: пустой, длиннее ${Clarifier.LIMIT} знаков или с битым символом"
     CommandResult.Unavailable -> "Ядро не загружено: нет библиотеки для этого ABI или ошибка загрузки"
     CommandResult.Error -> "Не удалось получить уточнение. Попробуй ещё раз."
@@ -579,7 +717,7 @@ private fun AudioScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
             ) {
-                Text("Ярвис   /   Аудио $version", color = MaterialTheme.colorScheme.primary)
+                Text("Джарвис   /   Аудио $version", color = MaterialTheme.colorScheme.primary)
                 Text(caption, style = MaterialTheme.typography.headlineMedium)
                 // The background probe owns the shared gate while it is active; MIC and TONE would only get BUSY.
                 if (idle && !probe.active) {
@@ -624,6 +762,8 @@ private fun CommandScreen(
     input: String,
     granted: Boolean,
     version: String,
+    local: CommandView?,
+    actions: CommandActions,
     edit: (String) -> Unit,
     submit: () -> Unit,
     speak: () -> Unit,
@@ -634,22 +774,30 @@ private fun CommandScreen(
     val idle = state.idle
     val running = state.operation != null
     val shown = state.answer
+    val notice = local?.notice
+    // A hint for the buttons only; each tap is checked again by the Activity and the coordinator.
+    val admitted = local != null && local.active && idle
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF68E3C6))) {
         Surface(Modifier.fillMaxSize(), color = Color(0xFF102231)) {
             Column(
                 Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("Ярвис  /  $version   ·   Уточнения без выполнения", color = MaterialTheme.colorScheme.primary)
+                Text("Джарвис  /  $version   ·   Офлайн: уточнения и локальный таймер", color = MaterialTheme.colorScheme.primary)
                 if (shown != null && !running) Text("«${shown.text}»", Modifier.padding(top = 10.dp))
                 Text(
                     when {
                         running -> phase(state.phase)
                         state.releasing -> "Освобождаю аудио…"
-                        shown != null -> answer(shown.result)
+                        // A Rust clarification is shown once, here; CommandView.clarification is not shown again.
+                        // Without a clarification the coordinator outcome replaces the old "no clarification" text.
+                        shown != null -> if (shown.result == CommandResult.Unsupported) unsupportedStatus(local)
+                            else answer(shown.result)
                         state.blocked -> outcome(Result.RELEASE_FAILED, granted)
+                        // A notice without an answer: the direct tap on the timer card.
+                        notice != null && local != null -> noticeText(notice, local)
                         state.result != Result.READY -> outcome(state.result, granted)
-                        else -> input.ifEmpty { "Скажи или набери «поставь таймер» или «включи»" }
+                        else -> input.ifEmpty { "Скажи или набери «который час» или «таймер на 5 минут»" }
                     },
                     Modifier.padding(vertical = 10.dp),
                     style = MaterialTheme.typography.titleLarge
@@ -658,6 +806,7 @@ private fun CommandScreen(
                     Text(BLOCKED)
                     Button(exit, Modifier.heightIn(min = 56.dp)) { Text("Закрыть приложение") }
                 }
+                if (local != null) CommandCards(local, admitted, actions)
                 if (running) {
                     Button(stop, Modifier.heightIn(min = 56.dp)) { Text("Стоп") }
                 } else {
@@ -684,6 +833,7 @@ private fun CommandScreen(
                     TextButton({ edit(input.dropLast(1)) }, enabled = idle && input.isNotEmpty()) { Text("Стереть") }
                     Button(submit, enabled = idle && input.isNotBlank()) { Text("Спросить") }
                 }
+                Text(LOCAL_SCOPE, Modifier.widthIn(max = 740.dp).padding(vertical = 6.dp))
                 Text("Речь распознаётся офлайн только по нажатию. Звук и текст не сохраняются.")
                 // During a run or a release the navigation stays disabled, so the status stays visible.
                 TextButton(probe, enabled = !running && !state.releasing) { Text("Проверить звук и микрофон · без распознавания") }

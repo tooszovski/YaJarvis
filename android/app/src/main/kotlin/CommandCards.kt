@@ -30,11 +30,13 @@ import local.yajarvis.command.TimerState
  *     permission is needed for typed text.
  *  2. Typed "таймер на 10 секунд" → one card "Локальный таймер · 10 секунд" with "Запустить" and "Не нужно".
  *     Nothing runs before "Запустить". The countdown on the card moves at least every 250 ms and ends with
- *     "Время таймера вышло." without sound, vibration or notification.
+ *     "Время таймера вышло." without sound, vibration or notification. The status line then changes from
+ *     "Таймер запущен …" to the same expiry text.
  *  3. Double tap on "Запустить" starts one timer. "Не нужно" removes the card; nothing runs.
  *  4. No tap for 30 s → "Подтверждение устарело. Повторите команду."; the old button does nothing.
  *  5. A running timer: "сколько осталось" shows the live rest; "отмени таймер" needs its own confirmation;
- *     "Отменить таймер" on the timer card cancels at once. A second "таймер на …" says the timer already works.
+ *     "Отменить таймер" on the timer card cancels at once. A second "таймер на …" says the timer already works;
+ *     after that timer expires, the status line shows the expiry and no longer asks to cancel.
  *  6. A running timer ends with "экран команд был закрыт" at Home, Back, the notification shade, the permission
  *     dialog, rotation or other recreation, and "Проверить звук и микрофон". After the return no timer, card or
  *     notice is restored.
@@ -62,11 +64,19 @@ internal val LOCAL_SCOPE = "Офлайн-команды: «который час
 private const val TIMER_LIMITS = "Только на этом экране: без звука, вибрации и уведомления."
 
 /**
- * The text of a notice. A timer status shows the live timer of [view], not the snapshot of the request, so the
- * status line never contradicts the timer card.
+ * The text of a notice. Timer notices read the live timer of [view], not the snapshot of the request, so the status
+ * line never contradicts the timer card:
+ * - a timer status always shows the live timer;
+ * - "started" and "busy" keep their own text only while a timer runs. After the deadline, a clock fault or any
+ *   other stop nothing runs, so they show the live timer state instead ("Время таймера вышло." after expiry), never
+ *   a stale running timer or a request to cancel a timer that no longer exists.
  */
-internal fun noticeText(notice: CommandNotice, view: CommandView): String =
-    if (notice is CommandNotice.TimerStatus) CommandText.timer(view.timer) else CommandText.notice(notice)
+internal fun noticeText(notice: CommandNotice, view: CommandView): String = when (notice) {
+    is CommandNotice.TimerStatus -> CommandText.timer(view.timer)
+    is CommandNotice.TimerStarted, CommandNotice.TimerBusy ->
+        if (view.timer.running) CommandText.notice(notice) else CommandText.timer(view.timer)
+    else -> CommandText.notice(notice)
+}
 
 /**
  * The status line for a settled answer without a Rust clarification. The coordinator notice wins. Without a notice

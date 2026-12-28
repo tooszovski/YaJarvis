@@ -155,7 +155,7 @@ class CommandCoordinator(
             is AssistantIntent.StartTimer ->
                 if (timer.view().running) notice = CommandNotice.TimerBusy else propose(intent)
             AssistantIntent.CancelTimer -> when (timer.view().state) {
-                is TimerState.Running -> propose(intent)
+                is TimerState.Running -> propose(AssistantIntent.CancelTimer)
                 is TimerState.Expired -> notice = CommandNotice.TimerAlreadyExpired
                 else -> notice = CommandNotice.NoTimer
             }

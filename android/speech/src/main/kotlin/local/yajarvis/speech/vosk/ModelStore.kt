@@ -1,9 +1,16 @@
 package local.yajarvis.speech.vosk
 
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 
 /**
@@ -47,6 +54,97 @@ internal class ModelStore(private val root: File, private val asset: (String) ->
         }
         root.listFiles()?.filter { it.name != manifest.id }?.forEach { it.deleteRecursively() }
         model
+    }
+
+    /** A staged model whose files were all hashed again just now. [files] maps path to SHA-256. */
+    class Verified(val dir: File, val archiveSha: String, val files: Map<String, String>)
+
+    /**
+     * Stages like [stage], then hashes every staged file again and requires the model directory to
+     * hold exactly the manifest files: no extra file (for example a graph/HCLG.fst or a words.txt
+     * that would change the decoding graph or the symbol table), no symlink, no special file.
+     * On a mismatch it deletes the staged copy, so the next call copies it again, and throws
+     * IOException. Polls [cancelled] like [stage], also before each 64 KiB buffer of the check.
+     * The check protects against a damaged or changed cache. It does not protect against a writer
+     * that changes the files after the check and before the native open.
+     */
+    @Throws(IOException::class)
+    fun stageVerified(cancelled: () -> Boolean = { false }): Verified = synchronized(LOCK) {
+        val model = stage(cancelled)
+        val manifest = readManifest()
+        val poll = { if (cancelled()) throw CancelSignal() }
+        try {
+            verifyTree(model, manifest, poll)
+        } catch (e: CancelSignal) {
+            throw e
+        } catch (e: Exception) {
+            deleteNoFollow(File(root, manifest.id))
+            throw IOException("staged model does not match manifest")
+        }
+        Verified(model, manifest.id, manifest.files.associate { it.path to it.sha })
+    }
+
+    /** Best effort. Removes a symlink itself, never its target (File.deleteRecursively follows links). */
+    private fun deleteNoFollow(dir: File) {
+        try {
+            Files.walkFileTree(dir.toPath(), object : SimpleFileVisitor<Path>() {
+                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    Files.deleteIfExists(file)
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun postVisitDirectory(d: Path, e: IOException?): FileVisitResult {
+                    Files.deleteIfExists(d)
+                    return FileVisitResult.CONTINUE
+                }
+            })
+        } catch (e: IOException) {
+            // The copy stays unusable: the next verification fails again, so the wake path stays closed.
+        }
+    }
+
+    private fun verifyTree(model: File, manifest: Manifest, poll: () -> Unit) {
+        val expected = manifest.files.associateBy { it.path }
+        val parents = expected.keys.flatMap { path ->
+            path.split('/').dropLast(1).runningReduce { a, b -> "$a/$b" }
+        }.toSet()
+        val found = HashSet<String>()
+        fun walk(dir: File, prefix: String) {
+            val children = dir.listFiles() ?: throw IOException("model directory unreadable")
+            for (child in children) {
+                poll()
+                val rel = prefix + child.name
+                val path = child.toPath()
+                when {
+                    Files.isSymbolicLink(path) -> throw IOException("symlink in model")
+                    Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) && rel in parents -> walk(child, "$rel/")
+                    Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && rel in expected -> found.add(rel)
+                    else -> throw IOException("unexpected model entry")
+                }
+            }
+        }
+        walk(model, "")
+        if (found != expected.keys) throw IOException("missing model file")
+        for (entry in manifest.files) {
+            poll()
+            val file = File(model, entry.path)
+            if (file.length() != entry.size) throw IOException("model file size differs")
+            val digest = MessageDigest.getInstance("SHA-256")
+            var total = 0L
+            FileInputStream(file).use { input ->
+                val buffer = ByteArray(1 shl 16)
+                while (true) {
+                    poll()
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    total += n
+                    if (total > entry.size) throw IOException("model file larger than manifest")
+                    digest.update(buffer, 0, n)
+                }
+            }
+            val sha = digest.digest().joinToString("") { "%02x".format(it) }
+            if (total != entry.size || sha != entry.sha) throw IOException("model file does not match manifest")
+        }
     }
 
     private fun isComplete(target: File, model: File, manifest: Manifest): Boolean {

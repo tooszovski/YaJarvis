@@ -108,6 +108,15 @@ SAFE_PATH = re.compile(r'[A-Za-z0-9_.+-]+(/[A-Za-z0-9_.+-]+)*')
 FLAT_NOTICE = re.compile(r'notices/[A-Za-z0-9_.+-]+')
 HEX64 = re.compile(r'[0-9a-f]{64}')
 NATIVE_DECL = re.compile(r'^\s*public\s+static\s+native\s+[\w.\[\]]+\s+(vosk_\w+)\s*\(', re.M)
+# C calls that the wake path binds by name outside LibVosk.java (speech/.../vosk/WakeNatives.kt).
+# The pinned C header must declare each with exactly this prototype, and the library must export it.
+C_HEADER = 'src/vosk_api.h'
+WAKE_C_DECLS = {
+    'vosk_model_find_word': re.compile(
+        r'^\s*int\s+vosk_model_find_word\s*\(\s*VoskModel\s*\*\s*\w*\s*,\s*const\s+char\s*\*\s*\w*\s*\)\s*;', re.M),
+    'vosk_recognizer_result': re.compile(
+        r'^\s*const\s+char\s*\*\s*vosk_recognizer_result\s*\(\s*VoskRecognizer\s*\*\s*\w*\s*\)\s*;', re.M),
+}
 
 
 class StageError(ValueError):
@@ -132,12 +141,15 @@ def safe(rel):
 # ----------------------------------------------------------------------------- source
 
 def read_source(archive):
-    """Returns ({java name: bytes}, COPYING bytes, [JNA native names]) of the pinned archive."""
+    """Returns ({java name: bytes}, COPYING bytes, [required export names]) of the pinned archive.
+
+    The required exports are the JNA natives of LibVosk.java plus the wake C calls, whose exact
+    prototypes the pinned C header must declare. The header is read only; it is not staged."""
     data = pathlib.Path(archive).read_bytes()
     if digest(data) != SOURCE_SHA:
         raise StageError('source archive hash mismatch')
     root = f'vosk-api-{COMMIT}/'
-    wanted = {root + 'COPYING': 'COPYING'}
+    wanted = {root + 'COPYING': 'COPYING', root + C_HEADER: C_HEADER}
     wanted.update({f'{root}android/lib/src/main/java/org/vosk/{n}.java': n + '.java' for n in JAVA_NAMES})
     found = {}
     with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as tar:
@@ -153,10 +165,17 @@ def read_source(archive):
     if missing:
         raise StageError('missing source member: ' + ', '.join(missing))
     copying = found.pop('COPYING')
+    try:
+        header = found.pop(C_HEADER).decode('utf-8')
+    except UnicodeDecodeError:
+        raise StageError(f'{C_HEADER} is not UTF-8') from None
     natives = NATIVE_DECL.findall(found['LibVosk.java'].decode('utf-8'))
     if not natives or len(set(natives)) != len(natives):
         raise StageError('cannot read the JNA natives of LibVosk.java')
-    return found, copying, natives
+    for name, decl in sorted(WAKE_C_DECLS.items()):
+        if len(decl.findall(header)) != 1:
+            raise StageError(f'{C_HEADER} does not declare the exact prototype of {name}')
+    return found, copying, natives + [n for n in sorted(WAKE_C_DECLS) if n not in natives]
 
 
 def source_files(archive):

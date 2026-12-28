@@ -1,0 +1,145 @@
+package local.yajarvis.settings
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class SettingsRepositoryTest {
+    @Test
+    fun missingStoreGivesDefaults() {
+        val repo = SettingsRepository(MemoryStore())
+        assertEquals(LoadStatus.MISSING, repo.loadStatus)
+        assertEquals(SettingsSnapshot.defaults(), repo.current())
+    }
+
+    @Test
+    fun corruptStoreGivesDefaultsAndIsNotOverwrittenOnLoad() {
+        val store = MemoryStore("garbage\n")
+        val repo = SettingsRepository(store)
+        assertEquals(LoadStatus.CORRUPT, repo.loadStatus)
+        assertEquals(SettingsSnapshot.defaults(), repo.current())
+        assertEquals(0, store.writes)
+        assertEquals("garbage\n", store.text)
+    }
+
+    @Test
+    fun unreadableStoreGivesDefaults() {
+        val store = MemoryStore().apply { throwOnRead = true }
+        val repo = SettingsRepository(store)
+        assertEquals(LoadStatus.UNREADABLE, repo.loadStatus)
+        assertEquals(SettingsSnapshot.defaults(), repo.current())
+    }
+
+    @Test
+    fun storedTextIsLoaded() {
+        val store = MemoryStore()
+        val repo = SettingsRepository(store)
+        val result = repo.update(0, mapOf("display.text_scale" to choice("large")), Writer.NATIVE)
+        assertTrue(result is UpdateResult.Applied)
+        val again = SettingsRepository(MemoryStore(store.text))
+        assertEquals(LoadStatus.STORED, again.loadStatus)
+        assertEquals(1L, again.current().revision)
+        assertEquals("large", again.current().choice(SettingsRegistry.TEXT_SCALE))
+    }
+
+    @Test
+    fun appliedUpdateBumpsRevisionAndWritesOnce() {
+        val store = MemoryStore()
+        val repo = SettingsRepository(store)
+        val result = repo.update(0, linkedMapOf("diagnostics.tts" to flag(false), "display.digits_row" to flag(false)), Writer.WEB)
+        result as UpdateResult.Applied
+        assertEquals(1L, result.snapshot.revision)
+        assertEquals(listOf("display.digits_row", "diagnostics.tts"), result.changed)
+        assertFalse(repo.current().flag(SettingsRegistry.DIAG_TTS))
+        assertFalse(repo.current().flag(SettingsRegistry.DIGITS_ROW))
+        assertEquals(1, store.writes)
+        assertEquals(SettingsCodec.encode(repo.current()), store.text)
+    }
+
+    @Test
+    fun staleRevisionChangesNothing() {
+        val store = MemoryStore()
+        val repo = SettingsRepository(store)
+        repo.update(0, mapOf("display.digits_row" to flag(false)), Writer.NATIVE)
+        val before = repo.current()
+        for (rev in listOf(0L, 2L, -1L, Long.MAX_VALUE)) {
+            val result = repo.update(rev, mapOf("display.text_scale" to choice("huge")), Writer.WEB)
+            assertEquals(UpdateResult.Stale(before), result)
+        }
+        assertEquals(before, repo.current())
+        assertEquals(1, store.writes)
+    }
+
+    @Test
+    fun oneBadEntryRejectsTheWholePatch() {
+        val store = MemoryStore()
+        val repo = SettingsRepository(store)
+        val patch = linkedMapOf(
+            "display.text_scale" to choice("huge"),
+            "display.digits_row" to flag(false),
+            "diagnostics.audio_screen" to flag(true)
+        )
+        val result = repo.update(0, patch, Writer.WEB)
+        assertEquals(
+            UpdateResult.Rejected(listOf(Rejection("diagnostics.audio_screen", RejectReason.RESTRICT_ONLY)), SettingsSnapshot.defaults()),
+            result
+        )
+        assertEquals(SettingsSnapshot.defaults(), repo.current())
+        assertEquals(0, store.writes)
+    }
+
+    @Test
+    fun rejectionWinsOverStaleRevision() {
+        val repo = SettingsRepository(MemoryStore())
+        val result = repo.update(7, mapOf("nope" to flag(true)), Writer.WEB)
+        assertTrue(result is UpdateResult.Rejected)
+    }
+
+    @Test
+    fun nativeCanTurnDiagnosticsBackOn() {
+        val repo = SettingsRepository(MemoryStore())
+        repo.update(0, mapOf("diagnostics.background_probe" to flag(false)), Writer.WEB)
+        val result = repo.update(1, mapOf("diagnostics.background_probe" to flag(true)), Writer.NATIVE)
+        assertTrue(result is UpdateResult.Applied)
+        assertTrue(repo.current().flag(SettingsRegistry.DIAG_BACKGROUND_PROBE))
+        assertEquals(2L, repo.current().revision)
+    }
+
+    @Test
+    fun noOpPatchKeepsRevisionAndDoesNotWrite() {
+        val store = MemoryStore()
+        val repo = SettingsRepository(store)
+        val result = repo.update(0, mapOf("display.text_scale" to choice("normal"), "diagnostics.tts" to flag(true)), Writer.NATIVE)
+        assertEquals(UpdateResult.Applied(SettingsSnapshot.defaults(), emptyList()), result)
+        assertEquals(0, store.writes)
+        val webNoOp = repo.update(0, mapOf("diagnostics.tts" to flag(true)), Writer.WEB)
+        assertTrue("web may not set true even as a no-op", webNoOp is UpdateResult.Rejected)
+    }
+
+    @Test
+    fun storeFailureChangesNothing() {
+        for (throwing in listOf(false, true)) {
+            val store = MemoryStore().apply { if (throwing) throwOnWrite = true else failWrites = true }
+            val repo = SettingsRepository(store)
+            val result = repo.update(0, mapOf("display.digits_row" to flag(false)), Writer.NATIVE)
+            assertEquals(UpdateResult.StoreFailed(SettingsSnapshot.defaults()), result)
+            assertEquals(SettingsSnapshot.defaults(), repo.current())
+            assertNull(store.text)
+            store.failWrites = false
+            store.throwOnWrite = false
+            assertTrue(repo.update(0, mapOf("display.digits_row" to flag(false)), Writer.NATIVE) is UpdateResult.Applied)
+        }
+    }
+
+    @Test
+    fun concurrentWritersWithTheSameRevisionGetExactlyOneApply() {
+        val repo = SettingsRepository(MemoryStore())
+        val results = java.util.Collections.synchronizedList(ArrayList<UpdateResult>())
+        val threads = (0 until 8).map { i ->
+            Thread { results += repo.update(0, mapOf("display.answer_seconds" to choice(if (i % 2 == 0) "5" else "30")), Writer.WEB) }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        assertEquals(1, results.count { it is UpdateResult.Applied && it.changed.isNotEmpty() })
+        assertEquals(1L, repo.current().revision)
+    }
+}

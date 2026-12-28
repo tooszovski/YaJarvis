@@ -5,9 +5,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.media.*
 import android.os.SystemClock
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
 import local.yajarvis.session.AudioDevice
 import local.yajarvis.session.AudioRunner
 import local.yajarvis.session.Beeper
@@ -15,7 +12,6 @@ import local.yajarvis.session.Clarifier
 import local.yajarvis.session.ForegroundAudio
 import local.yajarvis.session.Microphone
 import local.yajarvis.session.Release
-import local.yajarvis.session.ReleaseGate
 import local.yajarvis.speech.SpeechFormat
 import local.yajarvis.speech.SpeechRecognizer
 
@@ -81,13 +77,14 @@ private class AndroidDevice(private val context: Context) : AudioDevice {
  * a recreated Activity shows the release of the previous run and starts nothing until it ends,
  * and a failed release blocks every later run until the process ends. Give the same process-wide
  * [speech] and [clarifier] instances to every call. [speech] null means that speech is unavailable.
+ * TTS_CHECK and TTS_PLAY use the same gate and worker, and the process-wide watchdog bounds their release.
  */
-fun androidAudio(context: Context, speech: SpeechRecognizer?, clarifier: Clarifier): ForegroundAudio =
-    AudioRunner(AndroidDevice(context.applicationContext), worker, context.mainExecutor, gate, speech, clarifier)
-
-private val gate = ReleaseGate()
-
-private val worker = ThreadPoolExecutor(1, 1, 5, TimeUnit.SECONDS, LinkedBlockingQueue()) { task ->
-    // Prepare, capture, decode and the Rust call all run here, never on the main thread.
-    Thread(task, "yajarvis-audio")
-}.apply { allowCoreThreadTimeOut(true) }
+fun androidAudio(context: Context, speech: SpeechRecognizer?, clarifier: Clarifier): ForegroundAudio {
+    val app = context.applicationContext
+    return AudioRunner(
+        AndroidDevice(app), AudioRuntime.worker, context.mainExecutor, AudioRuntime.gate,
+        speech, clarifier,
+        tts = AndroidTts(app),
+        watchdog = AudioRuntime.alarm
+    )
+}

@@ -26,11 +26,19 @@ import stage_vosk as stage  # noqa: E402
 ROOT = f'vosk-api-{stage.COMMIT}/'
 JAVA = ROOT + 'android/lib/src/main/java/org/vosk/'
 NATIVES = ('vosk_model_new', 'vosk_recognizer_accept_waveform_s')
+WAKE_EXPORTS = ('vosk_model_find_word', 'vosk_recognizer_result')
+EXPORTS = NATIVES + WAKE_EXPORTS
 COPYING = b'fixture Apache license text\n'
 LIBVOSK = ('package org.vosk;\npublic class LibVosk {\n'
            '    public static native Pointer vosk_model_new(String path);\n'
            '    public static native boolean vosk_recognizer_accept_waveform_s(Pointer r, short[] d, int n);\n'
            '}\n').encode()
+HEADER = ('/** Check if a word can be recognized by the model\n'
+          ' * int vosk_model_find_word(VoskModel *model, const char *word); (a comment does not count)\n'
+          ' */\n'
+          'int vosk_model_find_word(VoskModel *model, const char *word);\n'
+          '\n'
+          'const char *vosk_recognizer_result(VoskRecognizer *recognizer);\n').encode()
 
 
 def sha(data):
@@ -54,14 +62,14 @@ def make_tar(members):
     return buf.getvalue()
 
 
-def source_members(libvosk=LIBVOSK):
-    members = [(ROOT + 'COPYING', COPYING)]
+def source_members(libvosk=LIBVOSK, header=HEADER):
+    members = [(ROOT + 'COPYING', COPYING), (ROOT + 'src/vosk_api.h', header)]
     for name in stage.JAVA_NAMES:
         members.append((JAVA + name + '.java', libvosk if name == 'LibVosk' else f'// {name}\n'.encode()))
     return members
 
 
-def make_elf(exports=NATIVES, needed=('libc.so', 'liblog.so'), soname='libvosk.so', align=0x4000,
+def make_elf(exports=EXPORTS, needed=('libc.so', 'liblog.so'), soname='libvosk.so', align=0x4000,
              machine=183, etype=3, api=21, ndk='r28c', build='13676358', stack_flags=6, relro=True,
              textrel=False, rpath=None, payload=b''):
     """Minimal ELF64 AArch64 shared object: PT_LOAD/NOTE/GNU_STACK/GNU_RELRO, .dynsym, .dynamic."""
@@ -245,6 +253,40 @@ class SourceTests(StageTestCase):
         self.check_archive(members + [members[1]], 'duplicate source member')
         self.check_archive([(n, None if n.endswith('Model.java') else d) for n, d in members], 'not a regular file')
         self.check_archive(source_members(libvosk=b'class LibVosk {}'), 'JNA natives')
+        self.check_archive([m for m in source_members() if not m[0].endswith('vosk_api.h')],
+                           'missing source member: src/vosk_api.h')
+
+    def test_wake_c_prototypes_must_be_exact(self):
+        p = pathlib.Path(self.tmp.name) / 'ok.tar.gz'
+        p.write_bytes(make_tar(source_members()))
+        stage.SOURCE_SHA = sha(p.read_bytes())
+        _, _, required = stage.read_source(p)
+        self.assertEqual(sorted(required), sorted(EXPORTS))
+        find = 'int vosk_model_find_word(VoskModel *model, const char *word);\n'
+        result = 'const char *vosk_recognizer_result(VoskRecognizer *recognizer);\n'
+        cases = [
+            (HEADER.replace(find.encode(), b''), 'vosk_model_find_word'),
+            (HEADER.replace(find.encode(), b'long vosk_model_find_word(VoskModel *model, const char *word);\n'),
+             'vosk_model_find_word'),
+            (HEADER.replace(find.encode(), b'int vosk_model_find_word(VoskModel *model, char *word);\n'),
+             'vosk_model_find_word'),
+            (HEADER.replace(find.encode(), b'int vosk_model_find_word(VoskModel *model, const wchar_t *word);\n'),
+             'vosk_model_find_word'),
+            (HEADER + find.encode(), 'vosk_model_find_word'),
+            (HEADER.replace(result.encode(), b'char *vosk_recognizer_result(VoskRecognizer *recognizer);\n'),
+             'vosk_recognizer_result'),
+            (HEADER.replace(result.encode(), b''), 'vosk_recognizer_result'),
+            (b'\xff' + HEADER, 'not UTF-8'),
+        ]
+        for header, pattern in cases:
+            with self.subTest(pattern=pattern, header=header[-80:]):
+                self.check_archive(source_members(header=header), pattern)
+
+    def test_header_is_not_staged(self):
+        java, assets = pathlib.Path(self.tmp.name) / 'j', pathlib.Path(self.tmp.name) / 'a'
+        stage.source(self.fx.archive, java, assets)
+        staged = [p.name for p in java.rglob('*') if p.is_file()] + [p.name for p in assets.rglob('*') if p.is_file()]
+        self.assertNotIn('vosk_api.h', staged)
 
 
 class NativeTests(StageTestCase):
@@ -439,7 +481,10 @@ class NativeTests(StageTestCase):
             (make_elf(relro=False), 'GNU_RELRO'),
             (make_elf(api=30), 'NDK ABI note mismatch: api=30'),
             (make_elf(ndk='r27d', build='13750724'), 'NDK ABI note mismatch'),
-            (make_elf(exports=NATIVES[:1]), 'does not export: vosk_recognizer_accept_waveform_s'),
+            (make_elf(exports=tuple(n for n in EXPORTS if n != 'vosk_recognizer_accept_waveform_s')),
+             'does not export: vosk_recognizer_accept_waveform_s$'),
+            (make_elf(exports=NATIVES + ('vosk_recognizer_result',)), 'does not export: vosk_model_find_word$'),
+            (make_elf(exports=NATIVES + ('vosk_model_find_word',)), 'does not export: vosk_recognizer_result$'),
             (make_elf(needed=('libc.so', 'libc++_shared.so')), 'DT_NEEDED: libc\\+\\+_shared.so'),
             (make_elf(soname='libother.so'), 'SONAME'),
             (make_elf(textrel=True), 'text relocations'),

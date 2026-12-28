@@ -404,4 +404,591 @@ class RunnerTest {
         assertEquals(1, device.log.count { it == "focus" })
         third.close()
     }
+
+    // TTS: the same gate and worker, one engine instance per run, the fixed phrase only.
+
+    private class FakeTts : TtsPlatform {
+        val log = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val utterances = java.util.Collections.synchronizedList(mutableListOf<String>())
+        @Volatile var clock = 0L
+        /** Added to [clock] by each now() call of the worker. */
+        @Volatile var tick = 0L
+        var created = true
+        /** Thrown by open after the log entry: the adapter could not confirm that no partial instance remains. */
+        var openFailure: Throwable? = null
+        /** The init status. Null: the engine never reports. */
+        var init: Boolean? = true
+        /** Report init from another thread after open returned, then report the opposite status. */
+        var lateInit = false
+        var openGate: Gate? = null
+        var speakGate: Gate? = null
+        var shutdownGate: Gate? = null
+        var granted = true
+        var installed: List<TtsVoice>? = listOf(RU)
+        var selectOk = true
+        var selected: (String?) -> TtsVoice? = { name -> installed?.firstOrNull { it.name == name } }
+        var speakOk = true
+        var fail = emptySet<String>()
+        var onFocus: () -> Unit = {}
+        /** Runs inside speak after the log entry. Default: start, then done. */
+        var onSpeak: (TtsCallbacks, String) -> Unit = { callbacks, id ->
+            callbacks.utterance(id, UtteranceEvent.START)
+            callbacks.utterance(id, UtteranceEvent.DONE)
+        }
+        @Volatile var callbacks: TtsCallbacks? = null
+        @Volatile var focusLost: (() -> Unit)? = null
+        private var chosen: String? = null
+
+        private fun step(name: String) {
+            log += name
+            if (name in fail) throw IllegalStateException(name)
+        }
+
+        override fun now(): Long {
+            clock += tick
+            return clock
+        }
+
+        override fun open(callbacks: TtsCallbacks): TtsEngine? {
+            openGate?.pass()
+            log += "open"
+            this.callbacks = callbacks
+            openFailure?.let { throw it }
+            if (!created) return null
+            val status = init
+            if (status != null && !lateInit) callbacks.initialized(status)
+            if (status != null && lateInit) Thread {
+                Thread.sleep(20)
+                callbacks.initialized(status)
+                callbacks.initialized(!status)
+            }.start()
+            return engine
+        }
+
+        override fun focus(lost: () -> Unit): Release? {
+            log += "focus"
+            onFocus()
+            if (!granted) return null
+            focusLost = lost
+            return Release { step("abandon") }
+        }
+
+        private val engine = object : TtsEngine {
+            override fun defaultEngine(): String {
+                log += "engine"
+                return "com.example.tts"
+            }
+            override fun voices(): List<TtsVoice>? {
+                log += "voices"
+                return installed
+            }
+            override fun select(name: String): Boolean {
+                log += "select:$name"
+                chosen = name
+                return selectOk
+            }
+            override fun current(): TtsVoice? {
+                log += "current"
+                return selected(chosen)
+            }
+            override fun speak(utterance: String): Boolean {
+                log += "speak"
+                utterances += utterance
+                speakGate?.pass()
+                if (!speakOk) return false
+                onSpeak(requireNotNull(callbacks), utterance)
+                return true
+            }
+            override fun stop() = step("stop")
+            override fun shutdown() {
+                shutdownGate?.pass()
+                step("shutdown")
+            }
+        }
+    }
+
+    /** A manual watchdog. The test fires the newest pending task. [delays] records each requested delay. */
+    private class Alarms : (Long, Runnable) -> AutoCloseable {
+        val pending = java.util.Collections.synchronizedList(mutableListOf<Runnable>())
+        val delays = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        override fun invoke(millis: Long, task: Runnable): AutoCloseable {
+            delays += millis
+            pending += task
+            return AutoCloseable { pending -= task }
+        }
+        fun fire() {
+            val task = synchronized(pending) {
+                assertTrue("no pending alarm", pending.isNotEmpty())
+                pending.removeAt(pending.size - 1)
+            }
+            task.run()
+        }
+    }
+
+    private val tts = FakeTts()
+    private val alarms = Alarms()
+    private val done = java.util.Collections.synchronizedList(mutableListOf<Completion>())
+
+    private fun ttsRunner(gate: ReleaseGate = this.gate, watchdog: ((Long, Runnable) -> AutoCloseable)? = alarms) =
+        AudioRunner(device, worker, { main.add(it) }, gate, pollMillis = 1, tts = tts, watchdog = watchdog)
+
+    private fun AudioRunner.voice(operation: Operation) = start(Request(operation), {}) { done += it }
+
+    private fun spoken(operation: Operation = Operation.TTS_PLAY, gate: ReleaseGate = this.gate): Completion {
+        tts.log.clear()
+        done.clear()
+        ttsRunner(gate).voice(operation)
+        deliver()
+        return done.single()
+    }
+
+    private val fullPlayback = listOf(
+        "open", "engine", "voices", "select:ru-RU-local", "current", "focus", "speak", "stop", "abandon", "shutdown"
+    )
+
+    @Test fun ttsCheckReadsVoicesWithoutSelectionOrSpeech() {
+        val completion = spoken(Operation.TTS_CHECK)
+        assertEquals(Result.TTS_ELIGIBLE, completion.result)
+        assertTrue(completion.released)
+        assertEquals(TtsReport("com.example.tts", 1, 1, 1, "ru-RU-local", confirmed = false), completion.tts)
+        assertEquals(listOf("open", "engine", "voices", "shutdown"), tts.log.toList())
+        assertTrue(tts.utterances.isEmpty())
+        assertTrue(alarms.pending.isEmpty())
+        assertFalse(gate.busy)
+        assertTrue(device.log.isEmpty())
+    }
+
+    @Test fun ttsPlaybackChecksAgainAndSpeaksTheFixedPhraseOnce() {
+        val completion = spoken()
+        assertEquals(Result.TTS_COMPLETED, completion.result)
+        assertTrue(completion.released)
+        assertTrue(completion.tts!!.confirmed)
+        assertEquals(fullPlayback, tts.log.toList())
+        assertEquals(1, tts.utterances.size)
+        assertTrue(tts.utterances.single().startsWith("yj-tts-"))
+        // A second run is a new engine instance with a new utterance ID.
+        spoken()
+        assertEquals(2, tts.utterances.size)
+        assertEquals(2, tts.utterances.toSet().size)
+        assertTrue("no microphone, no tone", device.log.isEmpty())
+    }
+
+    @Test fun ineligibleVoicesNeverReachSetVoice() {
+        val cases = mapOf(
+            "null list" to null,
+            "empty list" to emptyList(),
+            "network" to listOf(RU.copy(networkRequired = true)),
+            "not installed" to listOf(RU.copy(features = setOf(TtsVoices.NOT_INSTALLED))),
+            "features unknown" to listOf(RU.copy(features = null)),
+            "network synthesis" to listOf(RU.copy(features = setOf(TtsVoices.NETWORK_SYNTHESIS))),
+            "other language" to listOf(RU.copy(name = "en-US", language = "en", country = "US")),
+            // T4: setVoice gets a voice by name, so a duplicate name is rejected before selection in either order.
+            "duplicate: eligible, then ineligible" to listOf(RU, RU.copy(networkRequired = true)),
+            "duplicate: ineligible, then eligible" to listOf(RU.copy(features = setOf(TtsVoices.NOT_INSTALLED)), RU),
+            "duplicate: two eligible entries" to listOf(RU, RU.copy(features = setOf("embeddedTts")))
+        )
+        for ((case, voices) in cases) {
+            for (operation in listOf(Operation.TTS_CHECK, Operation.TTS_PLAY)) {
+                tts.installed = voices
+                val completion = spoken(operation)
+                assertEquals(case, Result.TTS_NO_VOICE, completion.result)
+                assertTrue(case, completion.released)
+                assertEquals(case, 0, completion.tts!!.eligible)
+                assertNull(case, completion.tts!!.voice)
+                assertEquals(case, listOf("open", "engine", "voices", "shutdown"), tts.log.toList())
+            }
+        }
+        assertTrue(tts.utterances.isEmpty())
+    }
+
+    /** T4: a duplicate name never reaches setVoice; a unique eligible voice in the same list still does. */
+    @Test fun duplicateNameIsSkippedAndAUniqueVoiceIsSelected() {
+        val unique = RU.copy(name = "ru-RU-unique")
+        for (duplicates in listOf(listOf(RU, RU.copy(networkRequired = true)), listOf(RU.copy(networkRequired = true), RU))) {
+            tts.installed = duplicates + unique
+            val completion = spoken()
+            assertEquals(Result.TTS_COMPLETED, completion.result)
+            assertEquals(1, completion.tts!!.eligible)
+            assertEquals("ru-RU-unique", completion.tts!!.voice)
+            assertTrue(tts.log.none { it == "select:ru-RU-local" })
+            assertTrue("select:ru-RU-unique" in tts.log)
+        }
+    }
+
+    @Test fun failedSelectionOrMismatchedVoiceBlocksSpeech() {
+        val cases = mapOf<String, () -> Unit>(
+            "setVoice failed" to { tts.selectOk = false },
+            "no current voice" to { tts.selected = { null } },
+            "other voice" to { tts.selected = { RU.copy(name = "ru-RU-other") } },
+            "current needs network" to { tts.selected = { RU.copy(networkRequired = true) } },
+            "current not installed" to { tts.selected = { RU.copy(features = setOf(TtsVoices.NOT_INSTALLED)) } }
+        )
+        for ((case, setup) in cases) {
+            tts.selectOk = true
+            tts.selected = { name -> tts.installed?.firstOrNull { it.name == name } }
+            setup()
+            val completion = spoken()
+            assertEquals(case, Result.TTS_NO_VOICE, completion.result)
+            assertFalse(case, completion.tts!!.confirmed)
+            // A failed setVoice ends the run before the read-back; every other case reads the client voice back.
+            val readBack = if (case == "setVoice failed") emptyList() else listOf("current")
+            assertEquals(
+                case,
+                listOf("open", "engine", "voices", "select:ru-RU-local") + readBack + "shutdown",
+                tts.log.toList()
+            )
+            assertFalse(case, "speak" in tts.log)
+        }
+        assertTrue(tts.utterances.isEmpty())
+    }
+
+    @Test fun initFailureOrMissingEngineEndsWithoutVoices() {
+        tts.init = false
+        assertEquals(Result.TTS_INIT_FAILED, spoken().result)
+        assertEquals(listOf("open", "shutdown"), tts.log.toList())
+        tts.created = false
+        val missing = spoken()
+        assertEquals(Result.TTS_INIT_FAILED, missing.result)
+        assertTrue(missing.released)
+        assertEquals(listOf("open"), tts.log.toList())
+    }
+
+    @Test fun missingInitCallbackTimesOutAndReleases() {
+        tts.init = null
+        tts.tick = 1000
+        val completion = spoken()
+        assertEquals(Result.TTS_TIMEOUT, completion.result)
+        assertTrue(completion.released)
+        assertEquals(listOf("open", "shutdown"), tts.log.toList())
+    }
+
+    @Test fun lateInitCallbackCountsOnceAndARepeatIsIgnored() {
+        tts.lateInit = true
+        assertEquals(Result.TTS_COMPLETED, spoken().result)
+        tts.init = false
+        assertEquals(Result.TTS_INIT_FAILED, spoken().result)
+    }
+
+    @Test fun foreignEarlyAndRepeatedUtteranceCallbacks() {
+        // Foreign and empty IDs never end the run. Without its own end the run times out and releases everything.
+        tts.onSpeak = { callbacks, id ->
+            callbacks.utterance("yj-tts-0", UtteranceEvent.DONE)
+            callbacks.utterance(null, UtteranceEvent.DONE)
+            callbacks.utterance(id, UtteranceEvent.START)
+            tts.tick = 1000
+        }
+        val silent = spoken()
+        assertEquals(Result.TTS_TIMEOUT, silent.result)
+        assertTrue(silent.released)
+        assertEquals(fullPlayback, tts.log.toList())
+        // The first terminal event counts; a repeat changes nothing.
+        tts.tick = 0
+        tts.onSpeak = { callbacks, id ->
+            callbacks.utterance(id, UtteranceEvent.DONE)
+            callbacks.utterance(id, UtteranceEvent.ERROR)
+        }
+        assertEquals(Result.TTS_COMPLETED, spoken().result)
+        // A late end from another thread is accepted within the budget.
+        tts.onSpeak = { callbacks, id ->
+            Thread {
+                Thread.sleep(20)
+                callbacks.utterance(id, UtteranceEvent.DONE)
+            }.start()
+        }
+        assertEquals(Result.TTS_COMPLETED, spoken().result)
+        tts.onSpeak = { callbacks, id -> callbacks.utterance(id, UtteranceEvent.ERROR) }
+        assertEquals(Result.ERROR, spoken().result)
+        tts.onSpeak = { callbacks, id -> callbacks.utterance(id, UtteranceEvent.STOPPED) }
+        assertEquals(Result.ERROR, spoken().result)
+        tts.speakOk = false
+        val refused = spoken()
+        assertEquals(Result.ERROR, refused.result)
+        assertEquals(fullPlayback, tts.log.toList())
+    }
+
+    @Test fun cancelBeforeOpenTouchesNoEngine() {
+        val hold = Gate()
+        worker.execute { hold.pass() }
+        val run = ttsRunner()
+        run.voice(Operation.TTS_PLAY)
+        hold.awaitEntered()
+        run.cancel()
+        hold.open()
+        deliver()
+        assertEquals(Result.STOPPED, done.single().result)
+        assertTrue(done.single().released)
+        assertTrue(tts.log.isEmpty())
+        assertTrue(alarms.pending.isEmpty())
+    }
+
+    @Test fun cancelDuringInitReleasesTheInstance() {
+        tts.init = null
+        tts.openGate = Gate()
+        val run = ttsRunner()
+        run.voice(Operation.TTS_PLAY)
+        tts.openGate!!.awaitEntered()
+        run.cancel()
+        assertTrue("cancel must not wait for the worker", main.isEmpty())
+        tts.openGate!!.open()
+        deliver()
+        assertEquals(Result.STOPPED, done.single().result)
+        assertEquals(listOf("open", "shutdown"), tts.log.toList())
+        // A late init of the cancelled instance changes nothing.
+        tts.callbacks!!.initialized(true)
+        settle()
+    }
+
+    @Test fun cancelDuringFocusPreventsSpeech() {
+        val run = ttsRunner()
+        tts.onFocus = { run.cancel() }
+        run.voice(Operation.TTS_PLAY)
+        deliver()
+        assertEquals(Result.STOPPED, done.single().result)
+        assertEquals(
+            listOf("open", "engine", "voices", "select:ru-RU-local", "current", "focus", "abandon", "shutdown"),
+            tts.log.toList()
+        )
+        assertTrue(tts.utterances.isEmpty())
+    }
+
+    @Test fun cancelDuringPlaybackStopsAndDropsLateEnd() {
+        tts.speakGate = Gate()
+        tts.onSpeak = { callbacks, id -> callbacks.utterance(id, UtteranceEvent.START) }
+        val run = ttsRunner()
+        run.voice(Operation.TTS_PLAY)
+        tts.speakGate!!.awaitEntered()
+        run.cancel()
+        tts.speakGate!!.open()
+        deliver()
+        assertEquals(Result.STOPPED, done.single().result)
+        assertTrue(done.single().released)
+        assertEquals(fullPlayback, tts.log.toList())
+        tts.callbacks!!.utterance(tts.utterances.single(), UtteranceEvent.DONE)
+        settle()
+        assertEquals(1, done.size)
+    }
+
+    @Test fun deniedFocusOrAnyLossEndsWithoutResume() {
+        tts.granted = false
+        val denied = spoken()
+        assertEquals(Result.NO_FOCUS, denied.result)
+        assertEquals(
+            listOf("open", "engine", "voices", "select:ru-RU-local", "current", "focus", "shutdown"), tts.log.toList()
+        )
+        assertTrue(tts.utterances.isEmpty())
+        tts.granted = true
+        tts.onSpeak = { callbacks, id ->
+            callbacks.utterance(id, UtteranceEvent.START)
+            tts.focusLost!!()
+        }
+        val lost = spoken()
+        assertEquals(Result.NO_FOCUS, lost.result)
+        assertTrue(lost.released)
+        assertEquals(fullPlayback, tts.log.toList())
+        assertEquals(1, tts.utterances.size)
+    }
+
+    @Test fun ttsExcludesEveryOtherOperationAndTheProbe() {
+        tts.speakGate = Gate()
+        tts.onSpeak = { callbacks, id -> callbacks.utterance(id, UtteranceEvent.START) }
+        val run = ttsRunner()
+        run.voice(Operation.TTS_PLAY)
+        tts.speakGate!!.awaitEntered()
+        // Runners of a recreated Activity share the gate.
+        for (request in listOf(Request(Operation.MIC), Request(Operation.TONE), Request(Operation.SPEECH),
+            Request(Operation.TEXT, "поставь таймер"), Request(Operation.TTS_CHECK), Request(Operation.TTS_PLAY))) {
+            ttsRunner().start(request, {}) { reports += it.result to it.released }
+        }
+        assertEquals(ReleaseGate.Admission.BUSY, gate.admit())
+        // A stopped run still holds the gate during its release.
+        run.cancel()
+        assertEquals(ReleaseGate.Admission.BUSY, gate.admit())
+        tts.speakGate!!.open()
+        drain()
+        assertEquals(List(6) { Result.BUSY to true }, reports)
+        assertEquals(Result.STOPPED, done.single().result)
+        assertTrue(device.log.isEmpty())
+        assertEquals(1, tts.utterances.size)
+        assertEquals(ReleaseGate.Admission.ADMITTED, gate.admit())
+        gate.withdraw()
+    }
+
+    @Test fun otherOperationsAndTheProbeExcludeTts() {
+        device.startGate = Gate()
+        start()
+        device.startGate!!.awaitEntered()
+        ttsRunner().voice(Operation.TTS_CHECK)
+        runner.cancel()
+        device.startGate!!.open()
+        drain()
+        assertEquals(Result.BUSY, done.single().result)
+        // The background probe holds an admission: TTS gets BUSY and touches nothing.
+        assertEquals(ReleaseGate.Admission.ADMITTED, gate.admit())
+        done.clear()
+        ttsRunner().voice(Operation.TTS_PLAY)
+        deliver()
+        assertEquals(Result.BUSY, done.single().result)
+        gate.withdraw()
+        assertTrue(tts.log.isEmpty())
+    }
+
+    @Test fun everyTtsReleaseStepRunsAndFailureClosesTheGate() {
+        for (failing in listOf("stop", "abandon", "shutdown")) {
+            val gate = ReleaseGate()
+            tts.fail = setOf(failing)
+            val completion = spoken(gate = gate)
+            assertEquals(failing, Result.TTS_COMPLETED, completion.result)
+            assertFalse(failing, completion.released)
+            assertEquals(failing, listOf("stop", "abandon", "shutdown"), tts.log.takeLast(3))
+            assertTrue(failing, gate.closed)
+        }
+    }
+
+    @Test fun watchdogClosesTheGateWhenReleaseDoesNotReturn() {
+        tts.init = false
+        tts.shutdownGate = Gate()
+        var notified = 0
+        val watch = runner.watch { notified++ }
+        ttsRunner().voice(Operation.TTS_PLAY)
+        tts.shutdownGate!!.awaitEntered()
+        // Before the limit the watchdog only arms again.
+        alarms.fire()
+        assertEquals(1, alarms.pending.size)
+        assertTrue(main.isEmpty())
+        assertFalse(gate.closed)
+        tts.clock = 60_000
+        alarms.fire()
+        // The worker is still blocked, so wait for the main-thread callbacks only: the closure, then the report.
+        deliver()
+        deliver()
+        assertEquals(1, notified)
+        val expired = done.single()
+        assertEquals(Result.RELEASE_FAILED, expired.result)
+        assertFalse(expired.released)
+        assertTrue(gate.closed)
+        // The timer alone never makes the gate idle: the blocked run still owns it.
+        assertTrue(gate.busy)
+        tts.log.clear()
+        done.clear()
+        ttsRunner().voice(Operation.TTS_CHECK)
+        deliver()
+        assertEquals(Result.RELEASE_FAILED, done.single().result)
+        assertTrue(tts.log.isEmpty())
+        // The blocked call returns: no second report, and the gate stays closed.
+        done.clear()
+        tts.shutdownGate!!.open()
+        drain()
+        assertTrue(done.isEmpty())
+        assertTrue(gate.closed)
+        assertFalse(gate.busy)
+        assertEquals(1, notified)
+        watch.close()
+    }
+
+    @Test fun watchdogCoversABlockedSpeakCall() {
+        tts.speakGate = Gate()
+        ttsRunner().voice(Operation.TTS_PLAY)
+        tts.speakGate!!.awaitEntered()
+        tts.clock = 60_000
+        alarms.fire()
+        deliver()
+        assertEquals(Result.RELEASE_FAILED, done.single().result)
+        assertFalse(done.single().released)
+        tts.speakGate!!.open()
+        drain()
+        assertEquals(1, done.size)
+        // The returning worker still attempts every release step.
+        assertEquals(listOf("stop", "abandon", "shutdown"), tts.log.takeLast(3))
+        assertTrue(gate.closed)
+    }
+
+    /** T5: the release budget starts at the release. A blocked release ends after that budget, not at an earlier stage limit. */
+    @Test fun releaseArmsTheWatchdogAgainAtTheReleaseLimit() {
+        for (operation in listOf(Operation.TTS_CHECK, Operation.TTS_PLAY)) {
+            val gate = ReleaseGate()
+            tts.clock = 0
+            tts.log.clear()
+            done.clear()
+            alarms.delays.clear()
+            tts.shutdownGate = Gate()
+            ttsRunner(gate).voice(operation)
+            tts.shutdownGate!!.awaitEntered()
+            assertEquals("$operation", AudioRunner.TTS_INIT_MILLIS + AudioRunner.TTS_RELEASE_MILLIS, alarms.delays.first())
+            assertEquals("$operation", AudioRunner.TTS_RELEASE_MILLIS, alarms.delays.last())
+            // The earlier alarm at the later limit is closed: only the release alarm is pending.
+            assertEquals("$operation", 1, alarms.pending.size)
+            // Before the release limit the watchdog only arms again.
+            tts.clock = AudioRunner.TTS_RELEASE_MILLIS - 1
+            alarms.fire()
+            assertEquals("$operation", 1, alarms.pending.size)
+            assertTrue("$operation", main.isEmpty())
+            assertFalse("$operation", gate.closed)
+            tts.clock = AudioRunner.TTS_RELEASE_MILLIS
+            alarms.fire()
+            deliver()
+            val expired = done.single()
+            assertEquals("$operation", Result.RELEASE_FAILED, expired.result)
+            assertFalse("$operation", expired.released)
+            assertTrue("$operation", gate.closed)
+            // The blocked call returns: no second report and no alarm left.
+            tts.shutdownGate!!.open()
+            drain()
+            assertEquals("$operation", 1, done.size)
+            assertTrue("$operation", alarms.pending.isEmpty())
+        }
+    }
+
+    /** T7: an open that throws may leave a partial instance. The run fails closed and claims no release. */
+    @Test fun throwingOpenClosesTheGateWithoutAReleaseClaim() {
+        for (failure in listOf(IllegalStateException("open"), SecurityException("open"), LinkageError("open"))) {
+            val gate = ReleaseGate()
+            tts.openFailure = failure
+            val completion = spoken(gate = gate)
+            assertEquals("$failure", Result.ERROR, completion.result)
+            assertFalse("$failure", completion.released)
+            assertEquals("$failure", listOf("open"), tts.log.toList())
+            assertTrue("$failure", gate.closed)
+            assertTrue("$failure", alarms.pending.isEmpty())
+        }
+        assertTrue(tts.utterances.isEmpty())
+    }
+
+    @Test fun ttsWithoutWatchdogFailsClosedAndWithoutEngineReportsInitFailure() {
+        ttsRunner(watchdog = null).voice(Operation.TTS_PLAY)
+        deliver()
+        assertEquals(Result.ERROR, done.single().result)
+        assertTrue(tts.log.isEmpty())
+        done.clear()
+        AudioRunner(device, worker, { main.add(it) }, gate, watchdog = alarms).voice(Operation.TTS_CHECK)
+        deliver()
+        assertEquals(Result.TTS_INIT_FAILED, done.single().result)
+        assertFalse(gate.closed)
+    }
+
+    /** End to end: the session refuses the phrase until a positive check, and the status holds no phrase. */
+    @Test fun sessionRunsCheckThenPhrase() {
+        val rendered = mutableListOf<State>()
+        val session = Session(ttsRunner(), { true }, {}, { rendered += it })
+        session.dispatch(Event.TtsPlay)
+        assertEquals(State(), rendered.last())
+        session.dispatch(Event.TtsCheck)
+        assertEquals(Operation.TTS_CHECK, rendered.last().operation)
+        drain()
+        assertEquals(Result.TTS_ELIGIBLE, rendered.last().result)
+        session.dispatch(Event.TtsPlay)
+        assertEquals(Operation.TTS_PLAY, rendered.last().operation)
+        drain()
+        val finished = rendered.last()
+        assertEquals(Result.TTS_COMPLETED, finished.result)
+        assertTrue(finished.idle)
+        val status = finished.summary("0.4")
+        assertTrue(status, status.startsWith("YJ 0.4 · TTS_COMPLETED · default com.example.tts"))
+        assertFalse(status, status.contains("Проверка"))
+        assertEquals(1, tts.utterances.size)
+        session.close()
+    }
+
+    private companion object {
+        val RU = TtsVoice("ru-RU-local", "ru", "RU", networkRequired = false, features = emptySet())
+    }
 }

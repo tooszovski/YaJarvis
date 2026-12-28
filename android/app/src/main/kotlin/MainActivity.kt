@@ -4,9 +4,15 @@ import android.Manifest
 import android.content.ClipData
 import android.content.Context
 import android.content.ClipboardManager
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -22,19 +28,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import local.yajarvis.audio.AudioRuntime
 import local.yajarvis.audio.androidAudio
 import local.yajarvis.nativeintegration.NativeClarifier
+import local.yajarvis.session.BackgroundMicProbe
 import local.yajarvis.session.Clarifier
 import local.yajarvis.session.CommandResult
 import local.yajarvis.session.Event
+import local.yajarvis.session.LeaveEvidence
 import local.yajarvis.session.Operation
+import local.yajarvis.session.OwnerAttestation
 import local.yajarvis.session.Phase
+import local.yajarvis.session.ProbeResult
+import local.yajarvis.session.ProbeStage
+import local.yajarvis.session.ProbeState
 import local.yajarvis.session.Session
 import local.yajarvis.session.Stop
 import local.yajarvis.session.State
 import local.yajarvis.session.Result
+import local.yajarvis.session.WakeGate
 import local.yajarvis.speech.SpeechRecognizer
+import local.yajarvis.speech.WakeRecognition
 import local.yajarvis.speech.vosk.VoskSpeech
+import local.yajarvis.speech.vosk.VoskWake
 
 /**
  * One recognizer for the process: after a failed native release it refuses all later work.
@@ -55,6 +71,17 @@ private fun recognizer(context: Context): SpeechRecognizer? {
     return recognizer
 }
 
+/**
+ * The process-wide wake port. [AudioRuntime.probe] calls it once, when it creates the probe. It opens nothing:
+ * the model check and the native recognizer run only on the audio worker inside one wake test. Null after a
+ * creation failure: the wake test is unavailable.
+ */
+internal fun wakeRecognition(context: Context): WakeRecognition? = try {
+    VoskWake.recognition(context)
+} catch (_: RuntimeException) {
+    null
+}
+
 class MainActivity : ComponentActivity() {
     private var state by mutableStateOf(State())
     private var granted by mutableStateOf(false)
@@ -70,7 +97,33 @@ class MainActivity : ComponentActivity() {
     private fun allowed() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED
 
+    /** The visible notification of the background probe needs this permission on API 33+. Approval starts nothing. */
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    private fun notificationsGranted() = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
     private lateinit var session: Session
+
+    /** The process-wide probe owner. This Activity only reads it and forwards explicit taps. */
+    private lateinit var probe: BackgroundMicProbe
+    private var probeState by mutableStateOf(ProbeState())
+    private var probeWatch: AutoCloseable? = null
+    private var now by mutableStateOf(0L)
+    private val ticker = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            probe.tick()
+            now = SystemClock.elapsedRealtime()
+            ticker.postDelayed(this, 500)
+        }
+    }
+
+    /** A tap counts only in a resumed Activity with window focus. */
+    private fun visible() = resumed && hasWindowFocus()
+
+    /** The platform called onUserLeaveHint after the last resume: a user gesture such as Home moves the task back. */
+    private var leaveHint = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,13 +138,24 @@ class MainActivity : ComponentActivity() {
                 granted = allowed()
             }
         )
+        // Recreation reads the probe state only. Nothing starts from recreation, a permission result or a notification.
+        probe = AudioRuntime.probe(this) { wakeRecognition(this) }
+        probeWatch = probe.watch { probeState = it }
         setContent {
             // Only the screen choice is saved. Content is never saved.
             var audio by rememberSaveable { mutableStateOf(false) }
+            // Leaving the audio screen revokes the idle owner checks and the wake admission: a return needs a new chain.
+            val leaveAudio = {
+                probe.revokeIdleGate()
+                audio = false
+            }
             BackHandler(enabled = audio || state.operation != null || state.releasing) {
                 // Back stops a run. During a release it does nothing, so the release status stays on the screen.
-                if (state.operation != null) interrupt(Stop.BACK) else if (!state.releasing) audio = false
+                if (state.operation != null) interrupt(Stop.BACK) else if (!state.releasing) leaveAudio()
             }
+            // Composed later, so it wins: Back stops an active background probe first. During its release it does
+            // nothing. After an unconfirmed release it ends the process, as the watchdog would.
+            BackHandler(enabled = probeState.active) { probe.stopActive(ProbeResult.BACK) }
             if (!audio) {
                 CommandScreen(state, command, granted, BuildConfig.VERSION_NAME, edit = ::edit, submit = ::submit,
                     speak = { dispatch(Event.Speech(allowed())) }, stop = { interrupt(Stop.USER) },
@@ -102,12 +166,63 @@ class MainActivity : ComponentActivity() {
                     })
                 return@setContent
             }
-            AudioScreen(state, granted, BuildConfig.VERSION_NAME, ::dispatch, ::closeProcess, { audio = false }) {
+            val actions = ProbeActions(::startDry, ::confirmProbe, ::startCapture, ::stopProbe, ::attestProbe, ::startWake)
+            AudioScreen(state, granted, BuildConfig.VERSION_NAME, probeState, now, actions, ::dispatch, ::closeProcess,
+                leaveAudio) {
                 getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("YaJarvis", state.summary(BuildConfig.VERSION_NAME)))
                 Toast.makeText(this, "Статус скопирован", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    /** Dry stage: the service and its notification, no microphone. Missing permissions are requested; a new tap is needed. */
+    private fun startDry() {
+        if (!state.idle) return
+        if (!allowed()) return request.launch(Manifest.permission.RECORD_AUDIO)
+        if (!notificationsGranted()) return notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val generation = probe.requestDry(visible(), allowed()) ?: return
+        launchProbe(generation, BackgroundMicService.dryIntent(this, generation))
+    }
+
+    /** The user saw the notification and its Stop after Home. Consent stays in memory only, for one capture. */
+    private fun confirmProbe() {
+        probe.confirm(probeState.generation, visible())
+    }
+
+    /** A separate visible tap after the confirmation. The service opens the microphone only after its notification is posted. */
+    private fun startCapture() {
+        if (!state.idle) return
+        val generation = probe.requestCapture(visible(), allowed()) ?: return
+        launchProbe(generation, BackgroundMicService.captureIntent(this, generation))
+    }
+
+    private fun stopProbe() = probe.stop(probeState.generation, ProbeResult.STOPPED)
+
+    /** The owner checks for the capture that is on the screen. Each check was a separate tap; nothing is preselected. */
+    private fun attestProbe(attestation: OwnerAttestation) {
+        probe.attest(probeState.generation, attestation, visible())
+    }
+
+    /**
+     * One wake test from a separate visible tap after the owner checks. Missing permissions are requested before
+     * the gate is used; a new tap is needed. The gate is used once, also when the start then fails.
+     */
+    private fun startWake() {
+        if (!state.idle) return
+        if (!allowed()) return request.launch(Manifest.permission.RECORD_AUDIO)
+        if (!notificationsGranted()) return notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val generation = probe.requestWake(visible(), allowed()) ?: return
+        launchProbe(generation, BackgroundMicService.wakeIntent(this, generation))
+    }
+
+    private fun launchProbe(generation: Long, intent: Intent) {
+        val started = try {
+            startService(intent) != null
+        } catch (_: RuntimeException) {
+            false
+        }
+        if (!started) probe.stop(generation, ProbeResult.FOREGROUND_REFUSED)
     }
 
     /**
@@ -116,6 +231,9 @@ class MainActivity : ComponentActivity() {
      * and a new process starts with a clear gate.
      */
     private fun closeProcess() {
+        // A TTS or other run of this session gets its cancel before the process ends.
+        session.close()
+        probe.lockWake()
         finishAndRemoveTask()
         Process.killProcess(Process.myPid())
     }
@@ -143,10 +261,25 @@ class MainActivity : ComponentActivity() {
         dispatch(Event.Interrupt(reason))
     }
 
+    override fun onStart() {
+        super.onStart()
+        leaveHint = false
+        // Visible again: the background count of a running capture stops here.
+        probe.returned(probe.state.generation)
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
+        leaveHint = false
         granted = allowed()
+        ticker.removeCallbacks(tick)
+        ticker.post(tick)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        leaveHint = true
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -155,23 +288,218 @@ class MainActivity : ComponentActivity() {
             granted = allowed()
             return
         }
+        // A start that the service did not yet confirm ends: nothing opens after the owner lost the screen.
+        probe.leaving()
         interrupt(Stop.WINDOW)
     }
 
     override fun onPause() {
         resumed = false
+        ticker.removeCallbacks(tick)
+        probe.leaving()
         interrupt(Stop.PAUSE)
         super.onPause()
     }
 
     override fun onStop() {
+        probe.leaving()
+        // Only a user gesture with the screen on counts as Home: not a recreation, a finish or a screen off.
+        // During the dry stage it completes the first half of the handshake; during a capture it starts the
+        // background count. It never stops the probe.
+        val userExit = LeaveEvidence.userExit(
+            userLeaveHint = leaveHint,
+            changingConfigurations = isChangingConfigurations,
+            finishing = isFinishing,
+            interactive = getSystemService(PowerManager::class.java).isInteractive
+        )
+        probe.left(probe.state.generation, userExit)
         interrupt(Stop.BACKGROUND)
         super.onStop()
     }
 
+    /** Scoped teardown: this Activity closes its own session and its own probe listener, never the process-wide probe. */
     override fun onDestroy() {
+        ticker.removeCallbacks(tick)
+        probeWatch?.close()
+        probeWatch = null
+        // A finishing owner locks the wake gate; a recreation keeps it, but the owner checks on the screen start empty.
+        if (isFinishing) probe.lockWake()
         session.close()
         super.onDestroy()
+    }
+}
+
+private class ProbeActions(
+    val dry: () -> Unit,
+    val confirm: () -> Unit,
+    val capture: () -> Unit,
+    val stop: () -> Unit,
+    val attest: (OwnerAttestation) -> Unit,
+    val wake: () -> Unit
+)
+
+/** The result line. Only [ProbeState.backgroundEvidence] speaks about the background. */
+private fun probeOutcome(state: ProbeState): String = when (state.result) {
+    ProbeResult.COMPLETED -> if (state.backgroundEvidence) {
+        "Кадры с сигналом шли до конца срока, в том числе не меньше 5 с после Home"
+    } else {
+        "Кадры с сигналом шли до конца срока · фон не подтверждён: нужно не меньше 5 с после Home и 64 000 сэмплов"
+    }
+    else -> probeOutcome(state.result)
+}
+
+private fun probeOutcome(result: ProbeResult): String = when (result) {
+    ProbeResult.READY -> "Готов"
+    ProbeResult.COMPLETED -> "Кадры с сигналом шли до конца срока"
+    ProbeResult.STOPPED -> "Остановлено"
+    ProbeResult.BACK -> "Остановлено кнопкой Back"
+    ProbeResult.TASK_REMOVED -> "Задача закрыта"
+    ProbeResult.SCREEN_OFF -> "Экран выключен"
+    ProbeResult.DEADLINE -> "Время пробного запуска вышло"
+    ProbeResult.EXPIRED -> "Время запуска или подтверждения вышло"
+    ProbeResult.LEFT_EARLY -> "Экран покинут до показа уведомления · микрофон не открывался"
+    ProbeResult.MIC_PERMISSION -> "Нет доступа к микрофону"
+    ProbeResult.NOTIFICATION -> "Уведомление скрыто или запрещено"
+    ProbeResult.NOT_VISIBLE -> "Уведомление не показано · микрофон не открывался"
+    ProbeResult.FOREGROUND_REFUSED -> "Система не разрешила службу микрофона"
+    ProbeResult.MUTED -> "Система сообщает mute микрофона"
+    ProbeResult.SILENCED -> "Система заглушила запись приложения"
+    ProbeResult.ROUTE_CHANGED -> "Сменилось устройство ввода"
+    ProbeResult.ZERO_PCM_UNKNOWN -> "Только нули · причина неизвестна"
+    ProbeResult.NO_FRAMES -> "Нет кадров"
+    ProbeResult.OVERRUN -> "Запись не завершилась сама к сроку · это не успех"
+    ProbeResult.BUSY -> "Идёт другая операция. Повтори позже."
+    ProbeResult.ERROR -> "Ошибка аудио"
+    ProbeResult.RELEASE_FAILED -> "Микрофон не освобождён"
+    ProbeResult.WAKE_DETECTED -> "Обнаружено «джарвис». Проверка завершена · микрофон и распознаватель освобождены"
+    ProbeResult.WAKE_TIMEOUT -> "«Джарвис» не обнаружен за 30 с · проверка завершена"
+    ProbeResult.WAKE_UNAVAILABLE -> "Проверка слова недоступна · модель, распознаватель или его ответ не прошли проверку"
+    ProbeResult.UNKNOWN_STATE -> "Состояние записи неизвестно · проверка остановлена"
+}
+
+private const val PROBE_INFO = "Диагностика: получает ли приложение звук микрофона, когда оно свёрнуто. " +
+    "Сначала пробный запуск без записи: появится уведомление с отсчётом и кнопкой «Стоп». " +
+    "Нажми Home, найди уведомление, вернись и подтверди. Затем отдельное нажатие читает микрофон до 30 с. " +
+    "Звук не сохраняется и не распознаётся, остаются только счётчики. Если уведомление не видно, проверка завершается. " +
+    "Выключение экрана, Back, «Стоп», закрытие задачи, отзыв разрешения, mute и смена устройства ввода тоже завершают её."
+
+private const val CAPTURE_INFO = "Следующее нажатие откроет микрофон до 30 с. Пока идёт проверка, приложение читает " +
+    "микрофон без сохранения, и уведомление со «Стоп» остаётся видимым. Если уведомление пропадёт или погаснет экран, " +
+    "проверка завершится."
+
+private const val WAKE_LOCKED = "Проверка слова «джарвис» закрыта. Она открывается только в этом процессе после " +
+    "пробного запуска с подтверждением после Home, записи с подтверждённым фоном (не меньше 5 с и 64 000 сэмплов после " +
+    "Home, микрофон освобождён) и отдельных подтверждений владельца. Это не фоновый режим и не голосовой ассистент."
+
+private const val ATTEST_INFO = "Фон подтверждён для этой записи. Отметь каждую проверку отдельно, только если сам её видел:"
+
+private const val WAKE_INFO = "Одно нажатие — одна проверка до 30 с вместе с подготовкой модели. Распознаётся офлайн " +
+    "только слово «джарвис»: без распечатки, без команд, без звука в ответ, без сети. После обнаружения или срока " +
+    "микрофон и распознаватель освобождаются, повтор сам не запускается. Точность не измерена."
+
+@Composable
+private fun ProbePanel(probe: ProbeState, now: Long, idle: Boolean, actions: ProbeActions) {
+    val seconds = ((probe.deadline - now).coerceAtLeast(0) + 999) / 1000
+    Text("Фоновый микрофон · диагностика", color = MaterialTheme.colorScheme.primary)
+    when (probe.stage) {
+        ProbeStage.IDLE -> {
+            Text(PROBE_INFO)
+            if (probe.result != ProbeResult.READY) Text(probeOutcome(probe))
+            val c = probe.counters
+            if (c.chunks > 0 || c.emptyReads > 0) {
+                Text("Фрагментов ${c.chunks} · сэмплов ${c.samples} · пустых чтений ${c.emptyReads}")
+                Text(
+                    if (probe.backgrounded) "После Home: сэмплов ${c.backgroundSamples} за ${c.backgroundMillis / 1000} с"
+                    else "Ухода с экрана кнопкой Home во время записи не было"
+                )
+                Text(if (probe.released) "Микрофон освобождён" else "Освобождение микрофона не подтверждено")
+            }
+            WakeGatePanel(probe, now, idle, actions)
+            OutlinedButton(actions.dry, Modifier.heightIn(min = 56.dp), enabled = idle && !probe.blocked) {
+                Text("Пробный запуск · без записи")
+            }
+        }
+        ProbeStage.DRY_STARTING, ProbeStage.CAPTURE_STARTING, ProbeStage.WAKE_STARTING -> {
+            Text("Показываю уведомление…")
+            Button(actions.stop, Modifier.heightIn(min = 56.dp)) { Text("Стоп") }
+        }
+        ProbeStage.DRY -> {
+            Text(
+                if (probe.left) "Видно ли уведомление «Ярвис · фоновый микрофон» с отсчётом и кнопкой «Стоп», " +
+                    "а индикатор микрофона не горит? · $seconds с"
+                else "Микрофон закрыт. Нажми Home, найди уведомление «Ярвис · фоновый микрофон» с кнопкой «Стоп», " +
+                    "проверь, что индикатор микрофона не горит, и вернись · $seconds с"
+            )
+            if (probe.left) {
+                Button(actions.confirm, Modifier.heightIn(min = 56.dp)) {
+                    Text("Вижу уведомление и «Стоп», индикатор не горит")
+                }
+            }
+            OutlinedButton(actions.stop) { Text("Стоп") }
+        }
+        ProbeStage.CONFIRMED -> {
+            Text("$CAPTURE_INFO Подтверждение действует $seconds с.")
+            Button(actions.capture, Modifier.heightIn(min = 56.dp), enabled = idle) { Text("Читать микрофон · до 30 с") }
+            OutlinedButton(actions.stop) { Text("Отмена") }
+        }
+        ProbeStage.CAPTURE -> {
+            Text(
+                "Читаю микрофон без сохранения · осталось $seconds с. Нажми Home: ответ о фоне засчитывается только " +
+                    "после не меньше 5 с и 64 000 сэмплов вне экрана."
+            )
+            Button(actions.stop, Modifier.heightIn(min = 56.dp)) { Text("Стоп") }
+        }
+        ProbeStage.WAKE -> {
+            Text("Локальная проверка слова «джарвис» · осталось $seconds с. Скажи «джарвис» один раз.")
+            Button(actions.stop, Modifier.heightIn(min = 56.dp)) { Text("Стоп") }
+        }
+        ProbeStage.RELEASING -> Text("Освобождаю микрофон и распознаватель…")
+        ProbeStage.UNRELEASED -> {
+            // No result of the run is shown: only the release error.
+            Text(UNRELEASED_INFO)
+            Button(actions.stop, Modifier.heightIn(min = 56.dp)) { Text("Стоп · закрыть приложение") }
+        }
+    }
+}
+
+private const val UNRELEASED_INFO = "Микрофон или распознаватель не освобождены. Результат проверки не засчитан, " +
+    "новые запуски заблокированы. Приложение закроется само через несколько секунд; «Стоп» закрывает его сразу."
+
+/**
+ * The wake evidence gate while the probe is idle. The owner checks are transient UI state: they start false,
+ * each needs its own tap, and a new capture or a recreated Activity starts them empty again.
+ */
+@Composable
+private fun WakeGatePanel(probe: ProbeState, now: Long, idle: Boolean, actions: ProbeActions) {
+    val seconds = ((probe.gateDeadline - now).coerceAtLeast(0) + 999) / 1000
+    when (probe.wake) {
+        WakeGate.LOCKED, WakeGate.DRY_VERIFIED -> Text(WAKE_LOCKED)
+        WakeGate.CAPTURE_VERIFIED -> {
+            var indicator by remember(probe.generation) { mutableStateOf(false) }
+            var mute by remember(probe.generation) { mutableStateOf(false) }
+            var alice by remember(probe.generation) { mutableStateOf(false) }
+            Text("$ATTEST_INFO · $seconds с")
+            Check(indicator, { indicator = it }, "Во время записи индикатор микрофона горел и погас после её конца")
+            Check(mute, { mute = it }, "Отдельной пробой проверил аппаратный mute: запись остановилась и после " +
+                "снятия mute сама не возобновилась")
+            Check(alice, { alice = it }, "Алиса работала во время пробы и после освобождения микрофона")
+            val attestation = OwnerAttestation(indicator, mute, alice)
+            Button({ actions.attest(attestation) }, Modifier.heightIn(min = 56.dp), enabled = idle && attestation.complete) {
+                Text("Подтверждаю для этой записи")
+            }
+        }
+        WakeGate.OWNER_VERIFIED -> {
+            Text("$WAKE_INFO Допуск одноразовый, действует $seconds с.")
+            Button(actions.wake, Modifier.heightIn(min = 56.dp), enabled = idle) { Text("Проверить «джарвис» · до 30 с") }
+        }
+    }
+}
+
+@Composable
+private fun Check(checked: Boolean, change: (Boolean) -> Unit, label: String) {
+    Row(Modifier.widthIn(max = 740.dp), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, change)
+        Text(label)
     }
 }
 
@@ -192,6 +520,12 @@ private fun outcome(result: Result, granted: Boolean): String = when (result) {
     Result.SPEECH_UNAVAILABLE -> "Распознавание недоступно. Набери команду."
     Result.INVALID_INPUT -> "Ввод отклонён: пустой, длиннее ${Clarifier.LIMIT} знаков или с битым символом"
     Result.BUSY -> "Предыдущая операция ещё освобождается. Повтори позже."
+    // TTS: declared capability and engine reports only. Any doubt is shown as a failure, never as a success.
+    Result.TTS_INIT_FAILED -> "TTS недоступен: движок не найден, не создан или не инициализировался"
+    Result.TTS_NO_VOICE -> "Нет заявленного установленного русского голоса без сети · фраза не произносилась"
+    Result.TTS_ELIGIBLE -> "Движок заявляет русский голос без сети · это не доказательство офлайн-синтеза"
+    Result.TTS_COMPLETED -> "Движок сообщил о конце тестовой фразы · это не доказывает, что звук был слышен"
+    Result.TTS_TIMEOUT -> "TTS не ответил вовремя · результат не подтверждён"
 }
 
 private fun phase(phase: Phase?): String = when (phase) {
@@ -217,6 +551,9 @@ private fun AudioScreen(
     state: State,
     granted: Boolean,
     version: String,
+    probe: ProbeState,
+    now: Long,
+    actions: ProbeActions,
     send: (Event) -> Unit,
     exit: () -> Unit,
     commands: () -> Unit,
@@ -227,7 +564,11 @@ private fun AudioScreen(
         Operation.MIC -> "Проверяю микрофон…"
         Operation.TONE -> "Воспроизвожу тон…"
         Operation.SPEECH, Operation.TEXT -> phase(state.phase)
-        null -> if (state.releasing) "Освобождаю аудио…"
+        Operation.TTS_CHECK -> "Проверяю голоса TTS · без звука…"
+        Operation.TTS_PLAY -> "Произношу тестовую фразу…"
+        null -> if (probe.stage == ProbeStage.UNRELEASED) probeOutcome(ProbeResult.RELEASE_FAILED)
+            else if (probe.active) "Идёт проверка фонового микрофона"
+            else if (state.releasing) "Освобождаю аудио…"
             else if (state.result == Result.READY && granted) "Готов к проверке"
             else outcome(state.result, granted)
     }
@@ -240,22 +581,35 @@ private fun AudioScreen(
             ) {
                 Text("Ярвис   /   Аудио $version", color = MaterialTheme.colorScheme.primary)
                 Text(caption, style = MaterialTheme.typography.headlineMedium)
-                if (idle) {
+                // The background probe owns the shared gate while it is active; MIC and TONE would only get BUSY.
+                if (idle && !probe.active) {
                     Button({ send(Event.Mic(granted)) }, Modifier.heightIn(min = 56.dp)) {
                         Text(if (granted) "Проверить микрофон · 3 с" else "Разрешить микрофон")
                     }
                     OutlinedButton({ send(Event.Tone) }) { Text("Проиграть тон") }
+                    // Two explicit taps: the silent capability check, then the fixed phrase only after an eligible check.
+                    // No microphone permission is requested for TTS; nothing plays by itself.
+                    OutlinedButton({ send(Event.TtsCheck) }) { Text("Проверить TTS · без звука") }
+                    OutlinedButton({ send(Event.TtsPlay) }, enabled = state.ttsEligible) {
+                        Text("Произнести тестовую фразу")
+                    }
                 } else if (state.operation != null) {
                     Button({ send(Event.Interrupt(Stop.USER)) }, Modifier.heightIn(min = 56.dp)) {
                         Text("Стоп")
                     }
-                } else if (state.blocked && !state.releasing) {
+                } else if (state.blocked) {
+                    // Also during an inherited release that never ends: closing the process is the only recovery.
                     Text(BLOCKED)
                     Button(exit, Modifier.heightIn(min = 56.dp)) { Text("Закрыть приложение") }
                 }
+                val report = state.tts
+                if (report != null && state.operation == null && !state.releasing) Text("TTS · ${report.summary()}")
                 TextButton(copy, enabled = state.operation == null && !state.releasing) { Text("Скопировать статус · ${state.summary(version)}") }
-                Text("Без сохранения звука. Проверка без распознавания.")
-                if (state.operation == null && !state.releasing) TextButton(commands) { Text("К командам") }
+                Text("Без сохранения звука. Проверка микрофона без распознавания.")
+                if (state.operation == null && (!state.releasing || probe.active)) {
+                    ProbePanel(probe, now, idle = idle, actions = actions)
+                }
+                if (state.operation == null && !state.releasing && !probe.active) TextButton(commands) { Text("К командам") }
             }
         }
     }
@@ -300,7 +654,7 @@ private fun CommandScreen(
                     Modifier.padding(vertical = 10.dp),
                     style = MaterialTheme.typography.titleLarge
                 )
-                if (state.blocked && !state.releasing) {
+                if (state.blocked) {
                     Text(BLOCKED)
                     Button(exit, Modifier.heightIn(min = 56.dp)) { Text("Закрыть приложение") }
                 }

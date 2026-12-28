@@ -16,6 +16,9 @@ files `android/lib/src/main/java/org/vosk/{LibVosk,LogLevel,Model,Recognizer,Spe
 and `COPYING`; a missing, duplicate or non-regular member fails. `org.vosk.android.*` (audio
 services of the Maven AAR) is not staged. The Java files go to the generated Java sources of every
 variant and are compiled with the module; `COPYING` becomes the APK asset `assets/VOSK-LICENSE.txt`.
+The stage also reads `src/vosk_api.h` from the same archive and does not stage it. It requires the
+exact prototypes of the two C calls of the wake path, `vosk_model_find_word` and
+`vosk_recognizer_result`; a missing or changed prototype, or invalid UTF-8 in the header, fails.
 Gradle stages into `speech/build/generated/vosk-source/java` and
 `speech/build/generated/vosk-source/assets` (output rules in 2.5). JNA 5.18.1
 stays an explicit dependency, pinned by SHA-256 (evidence in `NOTICES.md`). The build does not
@@ -117,7 +120,8 @@ The stage (`stage_vosk.py native`) checks, and fails on the first problem:
    `DT_NEEDED` only `libc.so`, `libm.so`, `libdl.so`, `liblog.so`; no `DT_RPATH` and no
    `DT_RUNPATH` entry (checked in the ELF, not only taken from the receipt); no text relocations
    (`DT_TEXTREL` or `DF_TEXTREL`); every JNA native of the staged `LibVosk.java` is an exported
-   function; no `/Users/`, `/home/`, `/root/`.
+   function, and so are the two wake calls `vosk_model_find_word` and `vosk_recognizer_result`;
+   no `/Users/`, `/home/`, `/root/`.
 8. The two output directories follow the ownership rules of 2.5. They are checked before the
    inputs are read and before any change.
 
@@ -245,6 +249,28 @@ The module binds this one call again through JNA direct mapping with an `int` re
 The consumer rule keeps the native method name for R8. This mapping is tested on the JVM only.
 The real -1 path and native behavior for short input are not proven on a device.
 
+## 4a. Wake port wiring (diagnostic only)
+
+- The app creates the port once per process: `VoskWake.recognition(context)`, through
+  `AudioRuntime.probe(context) { wakeRecognition(context) }`. Creation opens nothing.
+- Only `WakeRunner` (domain) calls the port, on the shared audio worker, under the process-wide
+  `ReleaseGate`, inside the single microphone foreground service. The runner starts only after the
+  evidence gate of `BackgroundMicProbe` (README, "Проверка слова «джарвис»").
+- `open(cancelled)` runs before the recorder opens. It hashes all 14 model files again on every call
+  (about 91 MB); that time counts inside the 30 s wake deadline. The runner passes a cancel callback
+  that is true after a stop or after the deadline.
+- `Refused` with a release other than `CONFIRMED`, a failed `session.release()`, or any failed
+  recorder release closes the gate for the rest of the process.
+- `accept` gets 1..1024 samples from one scratch buffer, which the runner clears after each call.
+  Only `NO_MATCH`, `WAKE` or `FAILURE` leaves the port. No partial or final result, no transcript,
+  no command, no playback, no network and no logging on this path.
+- At `WAKE` the runner stops reading, checks the deadline, the permission, the recording health
+  and the cancel again, then releases the recorder, then the recognizer and the model. It reports
+  a detection only after a confirmed release and without a cancel; the probe drops a report of an
+  old generation or a stopped run.
+- Not proven: native word lookup, the grammar constructor, result shapes and false accept or false
+  reject rates on a device. Native decoder memory cannot be erased.
+
 ## 5. Notices and APK gate
 
 - `NOTICES.md` (packaged as `speech-NOTICES.txt`) records the source build, the JNA evidence, the
@@ -284,7 +310,9 @@ The real -1 path and native behavior for short input are not proven on a device.
     `assets/VOSK-LICENSE.txt` and `assets/vosk-native/notices/Vosk-APACHE-2.0.txt` equal to the
     source `COPYING`; the JNA texts and supplemental notices by SHA-256; the libffi symbols in
     `libjnidispatch.so`;
-  - `org.vosk.LibVosk`, `Model`, `Recognizer` in the dex and no `org.vosk.android` class.
+  - `org.vosk.LibVosk`, `Model`, `Recognizer` in the dex and no `org.vosk.android` class;
+  - exactly one manifest `<queries>` with one intent and one action `TTS_SERVICE` (TTS
+    diagnostic), and no other query, package or provider element in it.
 - The model archive has no license file; its README stays in the packaged assets and the lock.
   The model license evidence (official catalog, Apache-2.0) is in `NOTICES.md`.
 

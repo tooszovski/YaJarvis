@@ -1,7 +1,10 @@
 package local.yajarvis.session
 
-/** MIC and TONE are the manual probes. SPEECH is one manual capture, decode and clarification. TEXT clarifies typed text. */
-enum class Operation { MIC, TONE, SPEECH, TEXT }
+/**
+ * MIC and TONE are the manual probes. SPEECH is one manual capture, decode and clarification. TEXT clarifies typed text.
+ * TTS_CHECK reads the declared voices of the default engine without sound. TTS_PLAY checks again and speaks one fixed phrase.
+ */
+enum class Operation { MIC, TONE, SPEECH, TEXT, TTS_CHECK, TTS_PLAY }
 
 /** The phase of a SPEECH or TEXT run. Probes report no phase. */
 enum class Phase { PREPARING, CAPTURING, DECODING, CLARIFYING, RELEASING }
@@ -18,7 +21,20 @@ enum class Result {
     /** The text is blank, longer than [Clarifier.LIMIT] or malformed. The core did not receive it. */
     INVALID_INPUT,
     /** Another run of this process still owns the operation gate. The request was not queued. */
-    BUSY
+    BUSY,
+    /** No TTS engine, an engine that could not be created, or an init failure. */
+    TTS_INIT_FAILED,
+    /**
+     * No usable voice: none declared as installed Russian without network, or only under a duplicate name. Or
+     * `setVoice` failed, or the client voice that `getVoice` then described was not the chosen eligible voice.
+     */
+    TTS_NO_VOICE,
+    /** The check found an eligible voice. This is declared capability, not proof of offline synthesis. */
+    TTS_ELIGIBLE,
+    /** The engine reported the end of the fixed phrase. This is not proof that the user heard it. */
+    TTS_COMPLETED,
+    /** The engine did not initialize or finish the phrase within its budget. */
+    TTS_TIMEOUT
 }
 
 /**
@@ -37,11 +53,11 @@ class Request(val operation: Operation, val text: String? = null) {
 
 /**
  * The single report of one run, after every release attempt. [answer] is present only for
- * [Result.ANSWER] with a confirmed release.
+ * [Result.ANSWER] with a confirmed release. [tts] holds the bounded diagnostic fields of a TTS run.
  */
-class Completion(val result: Result, val released: Boolean, val answer: Answer? = null) {
+class Completion(val result: Result, val released: Boolean, val answer: Answer? = null, val tts: TtsReport? = null) {
     init { require(answer == null || (released && result == Result.ANSWER)) }
-    override fun toString() = "Completion($result, released=$released, answer=${answer != null})"
+    override fun toString() = "Completion($result, released=$released, answer=${answer != null}, tts=$tts)"
 }
 
 data class State(
@@ -60,11 +76,21 @@ data class State(
      * With [releasing]: a run of an earlier Activity of this process still holds or releases resources.
      * Only [Event.Settled] ends this state; a [Event.Done] of this session cannot.
      */
-    val inherited: Boolean = false
+    val inherited: Boolean = false,
+    /** The diagnostic fields of the last finished TTS run. No phrase and no text. */
+    val tts: TtsReport? = null
 ) {
     val idle get() = operation == null && !releasing && !blocked
+
+    /** True if the last finished TTS run found an eligible voice. TTS_PLAY still checks again in its own run. */
+    val ttsEligible get() = (tts?.eligible ?: 0) > 0
+
     /** The copied diagnostic status. [version] is the version name of the installed app. */
-    fun summary(version: String) = "YJ $version · ${operation?.name ?: if (releasing) "RELEASING" else result.name}"
+    fun summary(version: String): String {
+        val base = "YJ $version · ${operation?.name ?: if (releasing) "RELEASING" else result.name}"
+        val report = tts?.takeIf { operation == null && !releasing } ?: return base
+        return "$base · ${report.summary()}"
+    }
 }
 
 sealed interface Event {
@@ -76,6 +102,10 @@ sealed interface Event {
     class Text(val text: String) : Event {
         override fun toString() = "Text(length=${text.length})"
     }
+    /** A manual tap on the silent TTS check. */
+    data object TtsCheck : Event
+    /** A manual tap on the test phrase. Ignored unless the last TTS run found an eligible voice. */
+    data object TtsPlay : Event
     /** Run [id] entered [phase]. */
     data class Progress(val id: Long, val phase: Phase) : Event
     /** Removes the shown result and answer while idle. */
@@ -83,19 +113,25 @@ sealed interface Event {
     data class Permission(val allowed: Boolean) : Event
     data class Interrupt(val reason: Stop) : Event
     /** Run [id] ended. [released] is false if a release step failed. */
-    data class Done(val id: Long, val result: Result, val released: Boolean = true, val answer: Answer? = null) : Event
+    data class Done(
+        val id: Long,
+        val result: Result,
+        val released: Boolean = true,
+        val answer: Answer? = null,
+        val tts: TtsReport? = null
+    ) : Event
     /** The process-wide release gate closed. A run of any session could not confirm release. */
     data object Unreleased : Event
     /** No run of the process is admitted now. Ends an [State.inherited] release. */
     data object Settled : Event
 }
 
-enum class Effect { NONE, REQUEST, CAPTURE, TONE, SPEECH, TEXT, CLOSE }
+enum class Effect { NONE, REQUEST, CAPTURE, TONE, SPEECH, TEXT, TTS, CLOSE }
 data class Step(val state: State, val effect: Effect = Effect.NONE)
 
 fun reduce(state: State, event: Event): Step {
     fun start(op: Operation, effect: Effect) = Step(State(op, id = state.id + 1), effect)
-    fun settle(done: Event.Done, result: Result, answer: Answer?): State {
+    fun settle(done: Event.Done, result: Result, answer: Answer?, tts: TtsReport? = null): State {
         val failed = state.blocked || !done.released || done.result == Result.RELEASE_FAILED
         // An answer exists only with a confirmed release; a stopped run keeps its stop result and no content.
         val shown = answer?.takeIf { !failed && result == Result.ANSWER }
@@ -104,13 +140,14 @@ fun reduce(state: State, event: Event): Step {
             result == Result.ANSWER && shown == null -> Result.ERROR
             else -> result
         }
-        return State(result = final, id = state.id, blocked = failed, answer = shown)
+        return State(result = final, id = state.id, blocked = failed, answer = shown, tts = tts)
     }
     if (event is Event.Unreleased) return if (state.operation != null) Step(
         State(result = Result.RELEASE_FAILED, id = state.id, releasing = true, blocked = true), Effect.CLOSE
-    ) else Step(state.copy(result = Result.RELEASE_FAILED, blocked = true, phase = null, answer = null))
+    ) else Step(state.copy(result = Result.RELEASE_FAILED, blocked = true, phase = null, answer = null, tts = null))
     if (state.operation != null) return when {
-        event is Event.Done && event.id == state.id -> Step(settle(event, event.result, event.answer), Effect.CLOSE)
+        event is Event.Done && event.id == state.id ->
+            Step(settle(event, event.result, event.answer, event.tts), Effect.CLOSE)
         event is Event.Progress && event.id == state.id -> Step(state.copy(phase = event.phase))
         event is Event.Interrupt -> Step(State(
             result = when (event.reason) {
@@ -136,9 +173,14 @@ fun reduce(state: State, event: Event): Step {
         is Event.Speech -> if (event.allowed) start(Operation.SPEECH, Effect.SPEECH)
             else Step(state.copy(answer = null), Effect.REQUEST)
         is Event.Text -> start(Operation.TEXT, Effect.TEXT)
+        Event.TtsCheck -> start(Operation.TTS_CHECK, Effect.TTS)
+        // The test phrase needs a positive earlier check. The run itself checks the voice again.
+        Event.TtsPlay -> if (state.ttsEligible) start(Operation.TTS_PLAY, Effect.TTS) else Step(state)
         // Approval updates the permission status only. It never starts capture and keeps no content.
-        is Event.Permission -> Step(state.copy(result = if (event.allowed) Result.READY else Result.DENIED, answer = null))
-        Event.Clear -> Step(state.copy(result = Result.READY, answer = null))
+        is Event.Permission -> Step(
+            state.copy(result = if (event.allowed) Result.READY else Result.DENIED, answer = null, tts = null)
+        )
+        Event.Clear -> Step(state.copy(result = Result.READY, answer = null, tts = null))
         // An interruption while idle removes the shown content.
         is Event.Interrupt -> Step(state.copy(answer = null))
         else -> Step(state)
@@ -220,12 +262,12 @@ class Session(
         state = step.state
         when (step.effect) {
             Effect.REQUEST -> if (foreground()) request()
-            Effect.CAPTURE, Effect.TONE, Effect.SPEECH, Effect.TEXT -> {
+            Effect.CAPTURE, Effect.TONE, Effect.SPEECH, Effect.TEXT, Effect.TTS -> {
                 val id = state.id
                 if (!foreground()) return dispatch(Event.Done(id, Result.STOPPED))
                 val request = Request(requireNotNull(state.operation), (event as? Event.Text)?.text)
                 audio.start(request, { dispatch(Event.Progress(id, it)) }) {
-                    dispatch(Event.Done(id, it.result, it.released, it.answer))
+                    dispatch(Event.Done(id, it.result, it.released, it.answer, it.tts))
                 }
             }
             Effect.CLOSE -> audio.cancel()

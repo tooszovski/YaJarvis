@@ -103,9 +103,79 @@ class PanelAssetsTest {
     @Test
     fun scriptAcceptsOnlyTheFirstHandshakePort() {
         assertTrue(js.contains("var HANDSHAKE = '${PanelBridge.HANDSHAKE}';"))
-        assertTrue(js.contains("if (linked || event.data !== HANDSHAKE || !event.ports || event.ports.length !== 1) {"))
+        assertTrue(js.contains("if (linked || !fromApp(event) || event.data !== HANDSHAKE || !event.ports || event.ports.length !== 1) {"))
         assertTrue(js.contains("var MAX_ID = ${PanelBridge.MAX_ID};"))
         assertTrue(js.contains("reply.type !== 'result'"))
+    }
+
+    @Test
+    fun scriptGuardsTheHandshakeSourceAndOrigin() {
+        assertEquals(1, js.occurrences("function fromApp(event) {"))
+        assertTrue(js.contains("return event.source === null && (event.origin === '' || event.origin === window.origin);"))
+        assertEquals("one message listener only", 1, js.occurrences("addEventListener('message'"))
+        assertEquals("one definition and one call", 2, js.occurrences("fromApp("))
+        assertTrue("the guard runs before the port is taken", js.indexOf("!fromApp(event)") < js.indexOf("port = event.ports[0];"))
+        assertEquals(1, js.occurrences("port = event.ports[0];"))
+        for (word in listOf("window.postMessage", "opener", "window.parent", "window.top", "'*'", "\"*\"", "document.referrer")) {
+            assertFalse("panel.js has $word", js.contains(word))
+        }
+    }
+
+    @Test
+    fun noAudioSecretOrTokenAccess() {
+        val words = listOf(
+            "audio", "speech", "microphone", "MediaRecorder", "MediaStream", "AudioContext", "webkitSpeech",
+            "token", "secret", "password", "Authorization", "Bearer", "apiKey", "api_key",
+            "settings.json", "seed.json", "yandex", "vless", "vmess", "trojan", "AIza", "sk-", "xai-", "eyJ",
+            "clipboard", "geolocation", "bluetooth", "usb", "serial", "share("
+        )
+        for ((name, content) in listOf("index.html" to html, "panel.css" to css, "panel.js" to js)) {
+            for (word in words) assertFalse("$name has $word", content.contains(word, ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun diagnosticTextsSayHideNotTurnOff() {
+        for ((name, content) in listOf("index.html" to html, "panel.js" to js)) {
+            assertFalse("$name says turn off", content.contains("выключ", ignoreCase = true))
+            assertFalse("$name says turn on", content.contains("включ", ignoreCase = true))
+        }
+        assertTrue(html.contains("<p class=\"note\">Пункты диагностики Джарвиса здесь можно только скрыть. Скрытие не останавливает уже запущенную проверку. Показать пункты снова можно только в настройках приложения.</p>"))
+        assertTrue(js.contains("restrictOn: 'Пункт показан. Здесь его можно только скрыть. Скрытие не останавливает уже запущенную проверку.',"))
+        assertTrue(js.contains("restrictOff: 'Пункт скрыт. Показать его снова можно только в настройках приложения ЯДжарвис.'"))
+    }
+
+    @Test
+    fun noLinkTextNamesTheNativeFallback() {
+        val text = "Связь с приложением не установлена: здесь изменения недоступны. Изменить настройки можно в настройках приложения ЯДжарвис."
+        assertTrue(html.contains("<p id=\"link\" class=\"note\">$text</p>"))
+        assertTrue(js.contains("noPort: '$text',"))
+    }
+
+    @Test
+    fun boundedReadStopsAtTheLimit() {
+        fun oneByteStream(size: Int) = object : java.io.InputStream() {
+            var left = size
+            override fun read(): Int = if (left-- > 0) 'a'.code else -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (len == 0) return 0
+                if (left <= 0) return -1
+                b[off] = 'a'.code.toByte()
+                left--
+                return 1
+            }
+        }
+        assertEquals(0, PanelAssets.readBounded(oneByteStream(0), 10).size)
+        assertEquals(5, PanelAssets.readBounded(oneByteStream(5), 10).size)
+        assertEquals(10, PanelAssets.readBounded(oneByteStream(10), 10).size)
+        assertEquals(10, PanelAssets.readBounded(oneByteStream(11), 10).size)
+        val big = oneByteStream(100_000)
+        assertEquals(PanelAssets.MAX_ASSET_BYTES + 1, PanelAssets.readBounded(big, PanelAssets.MAX_ASSET_BYTES + 1).size)
+        assertEquals("no byte past the limit is read", 100_000 - PanelAssets.MAX_ASSET_BYTES - 1, big.left)
+        val bytes = ByteArray(20_000) { (it % 127).toByte() }
+        assertArrayEquals(bytes, PanelAssets.readBounded(java.io.ByteArrayInputStream(bytes), 20_000))
+        assertArrayEquals(bytes.copyOf(12_345), PanelAssets.readBounded(java.io.ByteArrayInputStream(bytes), 12_345))
+        assertEquals(0, PanelAssets.readBounded(java.io.ByteArrayInputStream(bytes), 0).size)
     }
 
     @Test

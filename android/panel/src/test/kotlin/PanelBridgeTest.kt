@@ -14,6 +14,27 @@ class PanelBridgeTest {
     }
 
     @Test
+    fun handshakeTargetOriginIsTheExactPanelOrigin() {
+        assertEquals("https://panel.yajarvis.invalid", PanelBridge.HANDSHAKE_TARGET_ORIGIN)
+        assertEquals(PanelApi.ORIGIN, PanelBridge.HANDSHAKE_TARGET_ORIGIN)
+        assertFalse(PanelBridge.HANDSHAKE_TARGET_ORIGIN.contains('*'))
+        assertFalse(PanelBridge.HANDSHAKE_TARGET_ORIGIN.endsWith("/"))
+    }
+
+    @Test
+    fun bridgeWritesUseTheOriginCheckOfTheWritePath() {
+        val fixture = PanelFixture()
+        val members = mapOf("revision" to JsonValue.Num(0), "display.digits_row" to JsonValue.Bool(false))
+        for (origin in listOf(null, "", "null", "https://evil.example", "*")) {
+            val outcome = fixture.api.writeMembers(origin, members)
+            assertEquals(origin ?: "null origin", 403, outcome.status)
+            assertEquals("{\"error\":\"bad_origin\"}", outcome.json)
+        }
+        assertEquals(0, fixture.store.writes)
+        assertEquals(200, fixture.api.writeMembers(PanelBridge.HANDSHAKE_TARGET_ORIGIN, members).status)
+    }
+
+    @Test
     fun stateRequestReturnsTheReadModel() {
         val fixture = PanelFixture()
         val reply = fixture.bridge.onMessage("{\"type\":\"state\",\"id\":7}")
@@ -105,6 +126,67 @@ class PanelBridgeTest {
         assertEquals(badEnvelope(), fixture.bridge.onMessage("garbage"))
         assertEquals(0, fixture.store.writes)
         assertTrue(fixture.repository.current().flag(SettingsRegistry.DIGITS_ROW))
+    }
+
+    @Test
+    fun bridgeCloseAlsoClosesTheApi() {
+        val fixture = PanelFixture()
+        fixture.bridge.close()
+        fixture.bridge.close()
+        assertTrue(fixture.api.isClosed)
+        assertEquals(404, fixture.api.handle(getRequest("/api/state")).status)
+    }
+
+    @Test
+    fun apiCloseAlsoClosesTheBridge() {
+        val fixture = PanelFixture()
+        fixture.api.close()
+        assertTrue(fixture.bridge.isClosed)
+        assertEquals("{\"type\":\"result\",\"id\":2,\"status\":410,\"body\":{\"error\":\"closed\"}}", fixture.bridge.onMessage("{\"type\":\"state\",\"id\":2}"))
+        assertEquals(
+            "{\"type\":\"result\",\"id\":3,\"status\":410,\"body\":{\"error\":\"closed\"}}",
+            fixture.bridge.onMessage("{\"type\":\"write\",\"id\":3,\"revision\":0,\"display.digits_row\":false}")
+        )
+        assertEquals(0, fixture.store.writes)
+    }
+
+    @Test
+    fun closeFromAnotherThreadWaitsForTheRunningMessage() {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val store = PanelMemoryStore().apply { onWrite = { entered.countDown(); release.await() } }
+        val fixture = PanelFixture(store)
+        var first: String? = null
+        val sender = Thread { first = fixture.bridge.onMessage("{\"type\":\"write\",\"id\":1,\"revision\":0,\"display.digits_row\":false}") }
+        sender.start()
+        assertTrue(entered.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        val closer = Thread { fixture.bridge.close() }
+        closer.start()
+        closer.join(300)
+        assertTrue("close waits while a message runs", closer.isAlive)
+        assertFalse("the closed state is not set before the running message ends", fixture.bridge.isClosed)
+        release.countDown()
+        sender.join(10_000)
+        closer.join(10_000)
+        assertFalse(closer.isAlive)
+        assertTrue(first!!, first!!.startsWith("{\"type\":\"result\",\"id\":1,\"status\":200,"))
+        assertTrue(fixture.bridge.isClosed)
+        store.onWrite = null
+        assertEquals(
+            "{\"type\":\"result\",\"id\":2,\"status\":410,\"body\":{\"error\":\"closed\"}}",
+            fixture.bridge.onMessage("{\"type\":\"write\",\"id\":2,\"revision\":1,\"display.digits_row\":true}")
+        )
+        assertEquals(1, store.writes)
+    }
+
+    @Test
+    fun corruptStoreWriteThroughTheBridgeIsRefused() {
+        val store = PanelMemoryStore("yajarvis-settings 1\nrevision=x\n")
+        val fixture = PanelFixture(store)
+        val reply = fixture.bridge.onMessage("{\"type\":\"write\",\"id\":1,\"revision\":0,\"diagnostics.tts\":false}")
+        assertTrue(reply, reply.startsWith("{\"type\":\"result\",\"id\":1,\"status\":500,\"body\":{\"error\":\"store_failed\","))
+        assertEquals(0, store.writes)
+        assertEquals("yajarvis-settings 1\nrevision=x\n", store.text)
     }
 
     @Test

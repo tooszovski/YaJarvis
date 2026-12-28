@@ -30,6 +30,72 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun checkedReadExceptionGivesUnreadableAndDoesNotEscape() {
+        val store = MemoryStore("garbage\n").apply { throwOnRead = true; checked = true }
+        val repo = SettingsRepository(store)
+        assertEquals(LoadStatus.UNREADABLE, repo.loadStatus)
+        assertEquals(SettingsSnapshot.defaults(), repo.current())
+        assertEquals(1, store.reads)
+        assertEquals(0, store.writes)
+    }
+
+    @Test
+    fun checkedWriteExceptionGivesStoreFailedAndDoesNotEscape() {
+        val store = MemoryStore().apply { throwOnWrite = true; checked = true }
+        val repo = SettingsRepository(store)
+        val result = repo.update(0, mapOf("display.digits_row" to flag(false)), Writer.WEB)
+        assertEquals(UpdateResult.StoreFailed(SettingsSnapshot.defaults()), result)
+        assertEquals(SettingsSnapshot.defaults(), repo.current())
+        assertEquals(1, store.writes)
+        assertNull(store.text)
+    }
+
+    @Test
+    fun corruptStoreRefusesEveryWriteAndKeepsTheStoredText() {
+        val stored = SettingsCodecTestText.valid.replace("revision=3", "revision=x")
+        val store = MemoryStore(stored)
+        val repo = SettingsRepository(store)
+        assertEquals(LoadStatus.CORRUPT, repo.loadStatus)
+        assertFalse(repo.loadStatus.allowsWrites)
+        for (writer in Writer.entries) {
+            val result = repo.update(0, mapOf("display.digits_row" to flag(false)), writer)
+            assertEquals(writer.name, UpdateResult.StoreFailed(SettingsSnapshot.defaults()), result)
+        }
+        assertEquals(0, store.writes)
+        assertEquals(stored, store.text)
+        assertEquals(SettingsSnapshot.defaults(), repo.current())
+    }
+
+    @Test
+    fun unreadableStoreRefusesEveryWriteAndNeverCallsWrite() {
+        for (checked in listOf(false, true)) {
+            val store = MemoryStore(SettingsCodecTestText.valid).apply { throwOnRead = true; this.checked = checked }
+            val repo = SettingsRepository(store)
+            assertEquals(LoadStatus.UNREADABLE, repo.loadStatus)
+            store.throwOnRead = false
+            for (writer in Writer.entries) {
+                assertEquals(UpdateResult.StoreFailed(SettingsSnapshot.defaults()), repo.update(0, mapOf("diagnostics.tts" to flag(false)), writer))
+            }
+            assertEquals(0, store.writes)
+            assertEquals(SettingsCodecTestText.valid, store.text)
+            assertEquals("a new process reads the intact text", LoadStatus.STORED, SettingsRepository(store).loadStatus)
+        }
+    }
+
+    @Test
+    fun refusedLoadStillValidatesFirst() {
+        val repo = SettingsRepository(MemoryStore("garbage\n"))
+        assertTrue(repo.update(0, mapOf("diagnostics.tts" to flag(true)), Writer.WEB) is UpdateResult.Rejected)
+        assertTrue(repo.update(5, mapOf("display.digits_row" to flag(false)), Writer.NATIVE) is UpdateResult.Stale)
+        assertEquals("no-op writes nothing", UpdateResult.Applied(SettingsSnapshot.defaults(), emptyList()), repo.update(0, mapOf("diagnostics.tts" to flag(true)), Writer.NATIVE))
+    }
+
+    @Test
+    fun onlyStoredAndMissingAllowWrites() {
+        assertEquals(setOf(LoadStatus.STORED, LoadStatus.MISSING), LoadStatus.entries.filter { it.allowsWrites }.toSet())
+    }
+
+    @Test
     fun storedTextIsLoaded() {
         val store = MemoryStore()
         val repo = SettingsRepository(store)

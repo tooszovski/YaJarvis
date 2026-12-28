@@ -9,7 +9,7 @@ class SettingsCodecTest {
             "revision=0\n" +
             "display.text_scale=normal\n" +
             "display.digits_row=true\n" +
-            "display.answer_seconds=10\n" +
+            "display.answer_seconds=keep\n" +
             "commands.clarify_time=true\n" +
             "commands.clarify_youtube=true\n" +
             "commands.clarify_playlist=true\n" +
@@ -64,6 +64,15 @@ class SettingsCodecTest {
             defaultsText + "#".repeat(SettingsCodec.MAX_CHARS) + "\n"
         )
         for (text in bad) assertNull(text, SettingsCodec.decode(text))
+    }
+
+    @Test
+    fun everyAnswerOptionDecodes() {
+        for (option in listOf("keep", "5", "10", "20", "30")) {
+            val decoded = SettingsCodec.decode(defaultsText.replace("display.answer_seconds=keep", "display.answer_seconds=$option"))
+            assertEquals(option, decoded!!.choice(SettingsRegistry.ANSWER_SECONDS))
+        }
+        assertNull(SettingsCodec.decode(defaultsText.replace("display.answer_seconds=keep", "display.answer_seconds=KEEP")))
     }
 
     @Test

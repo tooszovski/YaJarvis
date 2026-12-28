@@ -4,7 +4,7 @@
   var MAX_ID = 1000000000;
   var TEXT = {
     ready: 'Настройки ЯДжарвис загружены.',
-    noPort: 'Связь с приложением ещё не установлена: изменения недоступны.',
+    noPort: 'Связь с приложением не установлена: здесь изменения недоступны. Изменить настройки можно в настройках приложения ЯДжарвис.',
     port: 'Связь с приложением установлена.',
     saving: 'Сохранение…',
     saved: 'Сохранено.',
@@ -13,8 +13,8 @@
     failed: 'Не удалось сохранить. Ничего не изменено.',
     closed: 'Панель закрыта в приложении.',
     loadFailed: 'Не удалось загрузить настройки.',
-    restrictOn: 'Здесь можно только выключить.',
-    restrictOff: 'Выключено. Включить снова можно только в настройках приложения ЯДжарвис.'
+    restrictOn: 'Пункт показан. Здесь его можно только скрыть. Скрытие не останавливает уже запущенную проверку.',
+    restrictOff: 'Пункт скрыт. Показать его снова можно только в настройках приложения ЯДжарвис.'
   };
 
   var state = null;
@@ -190,8 +190,19 @@
       });
   }
 
+  /*
+   * The app posts the handshake with the exact target origin of this page. A message from the app has no
+   * window source. A message from another window always has a source and a non-empty origin. The guard
+   * accepts no source and an origin that is empty or the own origin of the page. These values are not yet
+   * recorded on the device: if the platform gives other values, the guard ignores the handshake, the page
+   * stays read-only and the native settings stay the only place for changes (safe failure).
+   */
+  function fromApp(event) {
+    return event.source === null && (event.origin === '' || event.origin === window.origin);
+  }
+
   window.addEventListener('message', function (event) {
-    if (linked || event.data !== HANDSHAKE || !event.ports || event.ports.length !== 1) {
+    if (linked || !fromApp(event) || event.data !== HANDSHAKE || !event.ports || event.ports.length !== 1) {
       return;
     }
     linked = true;

@@ -1,5 +1,7 @@
 package local.yajarvis.panel
 
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.security.MessageDigest
 
 /** One static file of the page. The bytes are private; [bytes] returns a copy. */
@@ -34,8 +36,25 @@ object PanelAssets {
     private fun load(path: String, resource: String, contentType: String): PanelAsset {
         val stream = PanelAssets::class.java.getResourceAsStream("/$resource")
             ?: throw IllegalStateException("Missing panel asset $resource")
-        val bytes = stream.use { it.readNBytes(MAX_ASSET_BYTES + 1) }
+        val bytes = stream.use { readBounded(it, MAX_ASSET_BYTES + 1) }
         check(bytes.isNotEmpty() && bytes.size <= MAX_ASSET_BYTES) { "Bad size of panel asset $resource" }
         return PanelAsset(path, contentType, bytes)
+    }
+
+    /**
+     * Reads at most [limit] bytes, then stops. It uses only `InputStream.read(ByteArray, Int, Int)`, which exists
+     * on each API level of the app (minSdk 30). The bulk read helpers of newer API levels are not used; the
+     * source policy test forbids them. The caller closes the stream.
+     */
+    internal fun readBounded(stream: InputStream, limit: Int): ByteArray {
+        require(limit >= 0) { "Negative limit" }
+        val out = ByteArrayOutputStream(minOf(limit, 8 * 1024))
+        val buffer = ByteArray(8 * 1024)
+        while (out.size() < limit) {
+            val count = stream.read(buffer, 0, minOf(buffer.size, limit - out.size()))
+            if (count < 0) break
+            out.write(buffer, 0, count)
+        }
+        return out.toByteArray()
     }
 }

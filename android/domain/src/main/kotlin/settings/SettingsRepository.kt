@@ -2,16 +2,30 @@ package local.yajarvis.settings
 
 /**
  * Persistence port of the settings. The app adapter implements it with one private file.
- * - [read] returns the stored text, or null when nothing is stored.
+ * - [read] returns the stored text, or null when nothing is stored. It reads at most
+ *   [SettingsCodec.MAX_CHARS] + 1 characters; a longer file is returned as that bounded prefix (decode rejects it).
+ *   An I/O failure is an exception (for example `IOException`), never null: null means "no file".
  * - [write] replaces the stored text atomically (temporary file, then rename) and returns true only after the
  *   new text is durable. On false or on an exception the old text must stay.
+ * The repository catches each [Exception] of both calls and keeps neither the exception nor its message.
  */
 interface SettingsStore {
     fun read(): String?
     fun write(text: String): Boolean
 }
 
-enum class LoadStatus { STORED, MISSING, CORRUPT, UNREADABLE }
+/**
+ * Result of the load at construction.
+ * - [STORED], [MISSING]: writes are allowed. Only [MISSING] gives the defaults as the trusted start state.
+ * - [CORRUPT], [UNREADABLE]: the stored file can hold valid content that this process cannot use. The
+ *   repository shows the defaults for reads but refuses each write with [UpdateResult.StoreFailed], so the file
+ *   is never replaced silently. The app adapter does not open the panel in these states.
+ */
+enum class LoadStatus {
+    STORED, MISSING, CORRUPT, UNREADABLE;
+
+    val allowsWrites: Boolean get() = this == STORED || this == MISSING
+}
 
 sealed interface UpdateResult {
     /** The patch is applied. [changed] lists the key ids with a new value; empty means a no-op (no new revision). */
@@ -23,7 +37,10 @@ sealed interface UpdateResult {
     /** At least one entry of the patch is invalid. Nothing changed. */
     data class Rejected(val rejections: List<Rejection>, val current: SettingsSnapshot) : UpdateResult
 
-    /** The store did not accept the new text. Nothing changed. */
+    /**
+     * The store did not accept the new text, or the load status forbids writes ([LoadStatus.allowsWrites] is
+     * false, so no write was tried). Nothing changed.
+     */
     data class StoreFailed(val current: SettingsSnapshot) : UpdateResult
 }
 
@@ -32,7 +49,9 @@ sealed interface UpdateResult {
  * 1. The whole patch is validated for the writer. One invalid entry rejects the whole patch.
  * 2. The expected revision must equal the current revision.
  * 3. A patch without a change returns [UpdateResult.Applied] with no new revision and no store write.
- * 4. The new snapshot is written to the store. Only after a successful write does it become current.
+ * 4. When [loadStatus] forbids writes (CORRUPT or UNREADABLE), each valid change gives
+ *    [UpdateResult.StoreFailed] and the store is not called.
+ * 5. The new snapshot is written to the store. Only after a successful write does it become current.
  * The repository never starts an operation. Callers read [current] when they need a value.
  */
 class SettingsRepository(private val store: SettingsStore) {
@@ -47,7 +66,8 @@ class SettingsRepository(private val store: SettingsStore) {
         var unreadable = false
         val text = try {
             store.read()
-        } catch (_: RuntimeException) {
+        } catch (_: Exception) {
+            // Checked I/O exceptions included. The exception and its message are dropped on purpose.
             unreadable = true
             null
         }
@@ -70,10 +90,12 @@ class SettingsRepository(private val store: SettingsStore) {
         if (expectedRevision != current.revision) return UpdateResult.Stale(current)
         val changed = SettingsRegistry.all.filter { key -> patch[key.id].let { it != null && it != current.value(key) } }.map { it.id }
         if (changed.isEmpty()) return UpdateResult.Applied(current, emptyList())
+        if (!loadStatus.allowsWrites) return UpdateResult.StoreFailed(current)
         val next = current.next(patch)
         val saved = try {
             store.write(SettingsCodec.encode(next))
-        } catch (_: RuntimeException) {
+        } catch (_: Exception) {
+            // Checked I/O exceptions included. The exception and its message are dropped on purpose.
             false
         }
         if (!saved) return UpdateResult.StoreFailed(current)
@@ -90,8 +112,10 @@ class SettingsRepository(private val store: SettingsStore) {
  * <key id>=<true|false|option id>
  * ```
  * Decode is strict: wrong header, bad revision, unknown or repeated key, bad value, CR, missing final newline or
- * more than [MAX_CHARS] characters give null (the repository then uses the defaults and reports CORRUPT).
- * A missing key gets its default, so a later version can add keys.
+ * more than [MAX_CHARS] characters give null (the repository then shows the defaults, reports CORRUPT and
+ * refuses writes, so the stored text stays).
+ * A missing key gets its default, so a later version can add keys. Defaults fill missing keys only; they never
+ * replace a bad value.
  */
 object SettingsCodec {
     const val HEADER = "yajarvis-settings 1"

@@ -5,6 +5,7 @@ import local.yajarvis.settings.FlagKey
 import local.yajarvis.settings.RejectReason
 import local.yajarvis.settings.Rejection
 import local.yajarvis.settings.SettingValue
+import local.yajarvis.settings.SettingsAvailability
 import local.yajarvis.settings.SettingsRegistry
 import local.yajarvis.settings.SettingsRepository
 import local.yajarvis.settings.SettingsSnapshot
@@ -13,7 +14,8 @@ import local.yajarvis.settings.Writer
 
 /**
  * One request to the panel. [headers] keeps each header as the platform gives it, so the API can reject
- * duplicate names. The body is copied in and out.
+ * duplicate names. A body of at most [FlatJson.MAX_BYTES] bytes is copied in and out. A larger body is
+ * neither copied nor kept: only its size stays, and [PanelApi.handle] answers 413 for it.
  */
 class PanelRequest(
     val method: String,
@@ -21,7 +23,15 @@ class PanelRequest(
     val headers: List<Pair<String, String>> = emptyList(),
     body: ByteArray? = null
 ) {
-    private val data: ByteArray? = body?.copyOf()
+    /** Byte count of the given body; 0 when no body was given. */
+    val bodySize: Int = body?.size ?: 0
+
+    /** True when the given body has more than [FlatJson.MAX_BYTES] bytes. */
+    val isOversized: Boolean = bodySize > FlatJson.MAX_BYTES
+
+    private val data: ByteArray? = if (body == null || isOversized) null else body.copyOf()
+
+    /** A copy of the body, or null when no body was given or the body is oversized. */
     fun body(): ByteArray? = data?.copyOf()
 }
 
@@ -60,13 +70,23 @@ class WriteOutcome internal constructor(val status: Int, val json: String)
  * - `Host`, when present, must be exactly [HOST] (400); `Origin`, when present, must be exactly [ORIGIN] (403);
  *   `Sec-Fetch-Site`, when present, must be `same-origin` or `none` (403);
  * - GET must have no body (400);
- * - PUT needs `X-YaJarvis: 1` (403), `Content-Type: application/json` exactly (415), a body (400) of at most
- *   [FlatJson.MAX_BYTES] bytes (413).
+ * - PUT needs `Origin` exactly [ORIGIN] (403, also when absent), `X-YaJarvis: 1` (403),
+ *   `Content-Type: application/json` exactly (415), a body (400) of at most [FlatJson.MAX_BYTES] bytes (413).
  * Write results: 200 new state; 400 bad JSON or bad revision; 409 stale revision with the current state; 422
- * rejected patch with fixed reasons; 500 store failure with the current state. Each response has the same
- * security header set and no CORS header. Error bodies hold fixed codes only; an unknown key is never echoed.
+ * rejected patch with fixed reasons; 500 store failure (or a load status that forbids writes) with the current
+ * state. Each response has the same security header set and no CORS header. Error bodies hold fixed codes
+ * only; an unknown key is never echoed.
+ *
+ * Availability: the read model and the writes cover only the keys of [available]. Each other key is unknown to
+ * the page (422 `unknown_key`, not echoed). Pass the same value that the native screen uses.
+ *
+ * Close: after [close] returns, [handle] and [intercept] give 404 for each request and no write can start.
+ * [handle], the write path and [close] share one lock, so a write that runs when [close] is called ends first.
+ *
+ * The adapter serves this core only through request interception ([intercept]). It never binds the core to a
+ * network listener (gate A4).
  */
-class PanelApi(private val repository: SettingsRepository) {
+class PanelApi(private val repository: SettingsRepository, private val available: SettingsAvailability) {
     companion object {
         /** Synthetic origin. The `.invalid` name never resolves, so a missed interception cannot reach a network. */
         const val HOST = "panel.yajarvis.invalid"
@@ -113,6 +133,9 @@ class PanelApi(private val repository: SettingsRepository) {
         /** The exact paths that the panel answers. */
         val PATHS: List<String> get() = Route.entries.map { it.path }
 
+        /** The exact paths of the GET routes: the only paths that request interception may serve. */
+        val GET_PATHS: List<String> get() = Route.entries.filter { it.method == "GET" }.map { it.path }
+
         fun reasonPhrase(status: Int): String = when (status) {
             200 -> "OK"
             400 -> "Bad Request"
@@ -131,48 +154,82 @@ class PanelApi(private val repository: SettingsRepository) {
         internal fun errorJson(code: String): String = StringBuilder("{\"error\":").appendJsonString(code).append('}').toString()
     }
 
-    fun handle(request: PanelRequest): PanelResponse {
-        val route = Route.entries.firstOrNull { it.path == request.path } ?: return error(404, "not_found")
+    private val lock = Any()
+
+    @Volatile
+    private var closed = false
+
+    val isClosed: Boolean get() = closed
+
+    /** Ends this panel session. Idempotent. After it returns, no request is served and no write can start. */
+    fun close() {
+        synchronized(lock) { closed = true }
+    }
+
+    /**
+     * The single entry point for the adapter's request interception (gate A5). [url] is the full URL text of the
+     * request as the platform gives it (not a decoded path). Only `GET` with a URL in [PanelIntercept.URLS] reaches
+     * [handle]; each other request gets a fixed 404. The result is never null, so the adapter never passes a
+     * request on to the network.
+     */
+    fun intercept(method: String, url: String, headers: List<Pair<String, String>> = emptyList()): PanelResponse {
+        val path = PanelIntercept.match(method, url) ?: return notFound()
+        return handle(PanelRequest(method, path, headers))
+    }
+
+    /** The fixed 404 answer, with the security header set. */
+    fun notFound(): PanelResponse = error(404, "not_found")
+
+    fun handle(request: PanelRequest): PanelResponse = synchronized(lock) {
+        if (closed) return notFound()
+        val route = Route.entries.firstOrNull { it.path == request.path } ?: return notFound()
         if (request.method != route.method) return error(405, "method_not_allowed", mapOf("Allow" to route.method))
         val headers = normalize(request.headers) ?: return error(400, "bad_headers")
         headers["host"]?.let { if (it != HOST) return error(400, "bad_host") }
         headers["origin"]?.let { if (it != ORIGIN) return error(403, "bad_origin") }
         headers["sec-fetch-site"]?.let { if (it != "same-origin" && it != "none") return error(403, "cross_site") }
-        val body = request.body()
         if (route.method == "GET") {
-            if (body != null && body.isNotEmpty()) return error(400, "unexpected_body")
+            if (request.bodySize > 0) return error(400, "unexpected_body")
             route.asset?.let { return respond(200, it.contentType, it.bytes()) }
             return json(200, stateJson())
         }
+        if (headers["origin"] != ORIGIN) return error(403, "bad_origin")
         if (headers["x-yajarvis"] != MARKER_VALUE) return error(403, "missing_marker")
         if (headers["content-type"] != JSON_TYPE) return error(415, "unsupported_type")
-        if (body == null) return error(400, "missing_body")
-        val outcome = writeBody(body)
-        return json(outcome.status, outcome.json)
+        if (request.isOversized) return error(413, "too_large")
+        val body = request.body() ?: return error(400, "missing_body")
+        val outcome = writeBody(headers["origin"], body)
+        json(outcome.status, outcome.json)
     }
 
-    /** The read model of the current settings as JSON. */
-    fun stateJson(): String = PanelReadModel.json(repository.current())
+    /** The read model of the current settings as JSON: only the keys of [available]. */
+    fun stateJson(): String = PanelReadModel.json(repository.current(), available)
 
     /** Applies one flat JSON write body: `{"revision":N, "<key>": <value>, ...}`. */
-    fun writeBody(body: ByteArray): WriteOutcome {
+    private fun writeBody(origin: String?, body: ByteArray): WriteOutcome {
         if (body.size > FlatJson.MAX_BYTES) return WriteOutcome(413, errorJson("too_large"))
         return when (val parsed = FlatJson.parse(body)) {
             is FlatJsonResult.Err ->
                 if (parsed.error == JsonError.TOO_LARGE) WriteOutcome(413, errorJson("too_large"))
                 else WriteOutcome(400, badJson(parsed.error))
-            is FlatJsonResult.Ok -> writeMembers(parsed.members)
+            is FlatJsonResult.Ok -> writeMembers(origin, parsed.members)
         }
     }
 
-    /** Applies already parsed members. The bridge calls this after it removes its envelope members. */
-    internal fun writeMembers(members: Map<String, JsonValue>): WriteOutcome {
+    /**
+     * Applies already parsed members. Both write paths end here and pass the origin of the writer: the HTTP route
+     * passes its `Origin` header, the bridge passes [PanelBridge.HANDSHAKE_TARGET_ORIGIN] (the only origin that
+     * can hold the port). Each origin other than [ORIGIN] gives 403. After [close] the result is 410 `closed`.
+     */
+    internal fun writeMembers(origin: String?, members: Map<String, JsonValue>): WriteOutcome = synchronized(lock) {
+        if (closed) return WriteOutcome(410, errorJson("closed"))
+        if (origin != ORIGIN) return WriteOutcome(403, errorJson("bad_origin"))
         val revision = members["revision"] as? JsonValue.Num ?: return WriteOutcome(400, errorJson("bad_revision"))
         val patch = LinkedHashMap<String, SettingValue>()
         val rejections = ArrayList<Rejection>()
         for ((name, value) in members) {
             if (name == "revision") continue
-            if (SettingsRegistry.byId(name) == null) {
+            if (SettingsRegistry.byId(name) == null || !available.isAvailable(name)) {
                 rejections += Rejection(name, RejectReason.UNKNOWN_KEY)
                 continue
             }
@@ -182,12 +239,12 @@ class PanelApi(private val repository: SettingsRepository) {
                 is JsonValue.Num -> rejections += Rejection(name, RejectReason.WRONG_TYPE)
             }
         }
-        if (rejections.isNotEmpty()) return WriteOutcome(422, PanelReadModel.rejectedJson(rejections))
-        return when (val result = repository.update(revision.value, patch, Writer.WEB)) {
-            is UpdateResult.Applied -> WriteOutcome(200, PanelReadModel.json(result.snapshot))
-            is UpdateResult.Stale -> WriteOutcome(409, PanelReadModel.errorWithState("stale", result.current))
-            is UpdateResult.Rejected -> WriteOutcome(422, PanelReadModel.rejectedJson(result.rejections))
-            is UpdateResult.StoreFailed -> WriteOutcome(500, PanelReadModel.errorWithState("store_failed", result.current))
+        if (rejections.isNotEmpty()) return WriteOutcome(422, PanelReadModel.rejectedJson(rejections, available))
+        when (val result = repository.update(revision.value, patch, Writer.WEB)) {
+            is UpdateResult.Applied -> WriteOutcome(200, PanelReadModel.json(result.snapshot, available))
+            is UpdateResult.Stale -> WriteOutcome(409, PanelReadModel.errorWithState("stale", result.current, available))
+            is UpdateResult.Rejected -> WriteOutcome(422, PanelReadModel.rejectedJson(result.rejections, available))
+            is UpdateResult.StoreFailed -> WriteOutcome(500, PanelReadModel.errorWithState("store_failed", result.current, available))
         }
     }
 
@@ -217,24 +274,25 @@ class PanelApi(private val repository: SettingsRepository) {
 }
 
 /**
- * The safe read model. It holds only the revision and, for each registry key in registry order, fixed strings
- * from the registry and the current value. Shape:
+ * The safe read model. It holds only the revision and, for each available key in registry order, fixed strings
+ * from the registry and the current value. A key outside the availability is absent. Shape:
  * `{"revision":N,"settings":[{"key","group","groupLabel","label","web","kind","value"[,"options":[{"id","label"}]]}]}`
  * `web` is `read_write` or `restrict_only`; `kind` is `flag` or `choice`.
  */
 internal object PanelReadModel {
-    fun json(snapshot: SettingsSnapshot): String = StringBuilder().appendState(snapshot).toString()
+    fun json(snapshot: SettingsSnapshot, available: SettingsAvailability): String =
+        StringBuilder().appendState(snapshot, available).toString()
 
-    fun errorWithState(code: String, snapshot: SettingsSnapshot): String =
-        StringBuilder("{\"error\":").appendJsonString(code).append(",\"state\":").appendState(snapshot).append('}').toString()
+    fun errorWithState(code: String, snapshot: SettingsSnapshot, available: SettingsAvailability): String =
+        StringBuilder("{\"error\":").appendJsonString(code).append(",\"state\":").appendState(snapshot, available).append('}').toString()
 
-    /** Unknown keys are not echoed: such an entry has only the reason. */
-    fun rejectedJson(rejections: List<Rejection>): String = buildString {
+    /** Unknown and unavailable keys are not echoed: such an entry has only the reason. */
+    fun rejectedJson(rejections: List<Rejection>, available: SettingsAvailability): String = buildString {
         append("{\"error\":\"rejected\",\"rejected\":[")
         rejections.forEachIndexed { index, rejection ->
             if (index > 0) append(',')
             append('{')
-            val known = rejection.key?.let { SettingsRegistry.byId(it) }
+            val known = rejection.key?.let { SettingsRegistry.byId(it) }?.takeIf { available.isAvailable(it) }
             if (known != null) append("\"key\":").appendJsonString(known.id).append(',')
             append("\"reason\":").appendJsonString(rejection.reason.id)
             append('}')
@@ -242,9 +300,9 @@ internal object PanelReadModel {
         append("]}")
     }
 
-    private fun StringBuilder.appendState(snapshot: SettingsSnapshot): StringBuilder {
+    private fun StringBuilder.appendState(snapshot: SettingsSnapshot, available: SettingsAvailability): StringBuilder {
         append("{\"revision\":").append(snapshot.revision).append(",\"settings\":[")
-        SettingsRegistry.all.forEachIndexed { index, key ->
+        available.keys.forEachIndexed { index, key ->
             if (index > 0) append(',')
             append("{\"key\":").appendJsonString(key.id)
             append(",\"group\":").appendJsonString(key.group.id)

@@ -6,9 +6,13 @@ package local.yajarvis.settings
  * Rules of this package:
  * - Each value is a bool or a member of a fixed list. No free text, address or path exists.
  * - A setting never starts or stops an operation, and never changes a limit, a gate or a consent.
- *   The diagnostic settings only control whether the native screen shows the entry of a diagnostic. The
- *   diagnostic gate stays as it is.
+ * - A diagnostic flag only hides or shows the entry of a diagnostic on the native screen. When the flag is
+ *   false, the entry is hidden. A capture, probe or check that already runs continues without change; the
+ *   flag does not stop, pause or change it. The diagnostic gate stays as it is. Texts must say "hide the
+ *   entry", never "turn off the diagnostic".
  * - The registry below is the single source for the native screen, the local panel page and the validation.
+ * - No key is wired to the app yet. The app exposes a key (native screen or panel) only through
+ *   [SettingsAvailability], and only after the consumer of that key and its test exist.
  * - This package has no platform, file, network or text-format dependency. Adapters live in other modules.
  */
 
@@ -79,6 +83,7 @@ class ChoiceKey internal constructor(
 /**
  * The nine keys of the 0.5 registry (YJ-053). The defaults keep the 0.4 behaviour where 0.4 has the feature.
  * No key is wired to the app yet; each key documents the behaviour that the UI integration must implement.
+ * Until a key is wired, keep it out of [SettingsAvailability] so that no screen shows a control without effect.
  */
 object SettingsRegistry {
     /** Text size of the command screen. Not wired yet. Integration: scale the body text; "normal" = 0.4 size. */
@@ -95,16 +100,21 @@ object SettingsRegistry {
     /** Show the row of digit buttons on the command screen. Not wired yet. Default true. */
     val DIGITS_ROW = FlagKey("display.digits_row", SettingGroup.DISPLAY, WebAccess.READ_WRITE, "Ряд цифр на экране команд", true)
 
-    /** How long the command screen keeps the last answer visible. Not wired yet. Only the display changes. */
+    /**
+     * How long the command screen keeps the last answer visible. Not wired yet. Only the display changes.
+     * "keep" (default) = the 0.4 behaviour: the answer stays visible with no timer until the next answer.
+     * The other options hide the answer after that number of seconds.
+     */
     val ANSWER_SECONDS = ChoiceKey(
         "display.answer_seconds", SettingGroup.DISPLAY, "Время показа ответа",
         listOf(
+            ChoiceOption("keep", "Не скрывать"),
             ChoiceOption("5", "5 секунд"),
             ChoiceOption("10", "10 секунд"),
             ChoiceOption("20", "20 секунд"),
             ChoiceOption("30", "30 секунд")
         ),
-        "10"
+        "keep"
     )
 
     /** Local clarification of time commands. Not wired yet. Default true. */
@@ -116,13 +126,21 @@ object SettingsRegistry {
     /** Local clarification of playlist commands. Not wired yet. Default true. */
     val CLARIFY_PLAYLIST = FlagKey("commands.clarify_playlist", SettingGroup.COMMANDS, WebAccess.READ_WRITE, "Уточнять команды плейлиста", true)
 
+    /*
+     * The three diagnostic flags below hide or show an entry only. False hides the entry; it does not stop or
+     * change a capture, probe or check that already runs.
+     */
+
     /** Show the entry of the audio screen diagnostic. Not wired yet. Default true (0.4 shows it). */
     val DIAG_AUDIO_SCREEN = FlagKey("diagnostics.audio_screen", SettingGroup.DIAGNOSTICS, WebAccess.RESTRICT_ONLY, "Показывать аудиодиагностику", true)
 
     /** Show the entry of the TTS diagnostic. Not wired yet. Default true (0.4 shows it). */
     val DIAG_TTS = FlagKey("diagnostics.tts", SettingGroup.DIAGNOSTICS, WebAccess.RESTRICT_ONLY, "Показывать проверку синтеза речи", true)
 
-    /** Show the entry of the background microphone probe. Not wired yet. Default true (0.4 shows it). */
+    /**
+     * Show the entry of the background microphone probe. Not wired yet. Default true (0.4 shows it).
+     * False hides the entry only: a probe that runs keeps its capture and its microphone indicator.
+     */
     val DIAG_BACKGROUND_PROBE = FlagKey(
         "diagnostics.background_probe", SettingGroup.DIAGNOSTICS, WebAccess.RESTRICT_ONLY, "Показывать фоновую проверку микрофона", true
     )
@@ -147,6 +165,45 @@ object SettingsRegistry {
     }
 
     fun byId(id: String): SettingKey? = index[id]
+}
+
+/**
+ * The registry keys that the app may expose (integration gate A1). A key belongs here only when its consumer
+ * is wired in the app and a test covers that consumer. The native screen and the local panel show and accept
+ * only these keys; each other registry key stays stored with its value but is hidden and, for the panel,
+ * unknown. [NONE] is the state of 0.5 before the first consumer exists.
+ *
+ * Integration:
+ * 1. The app builds one value, for example `SettingsAvailability.of(listOf(SettingsRegistry.TEXT_SCALE))`.
+ * 2. The native screen renders [keys]. The panel gets the same value in its constructor.
+ * 3. When [isEmpty] is true, the app opens neither the panel nor a settings entry.
+ */
+class SettingsAvailability private constructor(private val ids: Set<String>) {
+    /** The available keys in registry order. */
+    val keys: List<SettingKey> get() = SettingsRegistry.all.filter { it.id in ids }
+
+    val isEmpty: Boolean get() = ids.isEmpty()
+
+    fun isAvailable(key: SettingKey): Boolean = key.id in ids && SettingsRegistry.byId(key.id) === key
+
+    /** Exact id lookup, as [SettingsRegistry.byId]. */
+    fun isAvailable(id: String): Boolean = id in ids
+
+    override fun equals(other: Any?): Boolean = other is SettingsAvailability && other.ids == ids
+
+    override fun hashCode(): Int = ids.hashCode()
+
+    override fun toString(): String = "SettingsAvailability(${keys.joinToString { it.id }})"
+
+    companion object {
+        val NONE: SettingsAvailability = SettingsAvailability(emptySet())
+
+        /** Each key must be a registry key. A repeated key is the same as one key. */
+        fun of(keys: Collection<SettingKey>): SettingsAvailability {
+            for (key in keys) require(SettingsRegistry.byId(key.id) === key) { "Not a registry key: ${key.id}" }
+            return SettingsAvailability(keys.mapTo(HashSet()) { it.id })
+        }
+    }
 }
 
 /** An immutable, complete set of values: one valid value for each registry key, plus the revision. */

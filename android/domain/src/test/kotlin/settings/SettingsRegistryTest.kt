@@ -30,7 +30,7 @@ class SettingsRegistryTest {
         assertEquals(0L, d.revision)
         assertEquals("normal", d.choice(SettingsRegistry.TEXT_SCALE))
         assertTrue(d.flag(SettingsRegistry.DIGITS_ROW))
-        assertEquals("10", d.choice(SettingsRegistry.ANSWER_SECONDS))
+        assertEquals("keep keeps the 0.4 answer with no timer", "keep", d.choice(SettingsRegistry.ANSWER_SECONDS))
         assertTrue(d.flag(SettingsRegistry.CLARIFY_TIME))
         assertTrue(d.flag(SettingsRegistry.CLARIFY_YOUTUBE))
         assertTrue(d.flag(SettingsRegistry.CLARIFY_PLAYLIST))
@@ -42,7 +42,37 @@ class SettingsRegistryTest {
     @Test
     fun choiceListsAreFixed() {
         assertEquals(listOf("normal", "large", "huge"), SettingsRegistry.TEXT_SCALE.options.map { it.id })
-        assertEquals(listOf("5", "10", "20", "30"), SettingsRegistry.ANSWER_SECONDS.options.map { it.id })
+        assertEquals(listOf("keep", "5", "10", "20", "30"), SettingsRegistry.ANSWER_SECONDS.options.map { it.id })
+        assertEquals("Не скрывать", SettingsRegistry.ANSWER_SECONDS.options.first().label)
+    }
+
+    @Test
+    fun diagnosticLabelsSayShowNotTurnOff() {
+        val diagnostics = SettingsRegistry.all.filter { it.group == SettingGroup.DIAGNOSTICS }
+        assertEquals(3, diagnostics.size)
+        for (key in diagnostics) {
+            assertTrue(key.label, key.label.startsWith("Показывать "))
+            assertFalse(key.label, key.label.contains("ключ", ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun availabilityIsAnExactSubsetInRegistryOrder() {
+        assertTrue(SettingsAvailability.NONE.isEmpty)
+        assertEquals(emptyList<SettingKey>(), SettingsAvailability.NONE.keys)
+        for (key in SettingsRegistry.all) assertFalse(key.id, SettingsAvailability.NONE.isAvailable(key))
+        val some = SettingsAvailability.of(listOf(SettingsRegistry.DIAG_TTS, SettingsRegistry.TEXT_SCALE, SettingsRegistry.TEXT_SCALE))
+        assertFalse(some.isEmpty)
+        assertEquals(listOf(SettingsRegistry.TEXT_SCALE, SettingsRegistry.DIAG_TTS), some.keys)
+        assertTrue(some.isAvailable(SettingsRegistry.TEXT_SCALE))
+        assertTrue(some.isAvailable("diagnostics.tts"))
+        assertFalse(some.isAvailable(SettingsRegistry.DIGITS_ROW))
+        assertFalse(some.isAvailable("DIAGNOSTICS.TTS"))
+        assertFalse(some.isAvailable("diagnostics.tts "))
+        assertFalse(some.isAvailable(""))
+        assertEquals(SettingsAvailability.of(SettingsRegistry.all), SettingsAvailability.of(SettingsRegistry.all.reversed()))
+        assertEquals(SettingsRegistry.all, SettingsAvailability.of(SettingsRegistry.all).keys)
+        assertEquals(SettingsAvailability.NONE, SettingsAvailability.of(emptyList()))
     }
 
     @Test

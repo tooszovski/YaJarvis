@@ -121,19 +121,36 @@ class PanelApiTest {
         val fixture = PanelFixture()
         val api = fixture.api
         val body = "{\"revision\":0,\"display.digits_row\":false}"
-        assertError(403, "missing_marker", api.handle(putRequest(body, listOf("Content-Type" to "application/json"))))
-        assertError(403, "missing_marker", api.handle(putRequest(body, listOf("X-YaJarvis" to "2", "Content-Type" to "application/json"))))
-        assertError(403, "missing_marker", api.handle(putRequest(body, listOf("X-YaJarvis" to "1 ", "Content-Type" to "application/json"))))
-        assertError(415, "unsupported_type", api.handle(putRequest(body, listOf("X-YaJarvis" to "1"))))
-        assertError(415, "unsupported_type", api.handle(putRequest(body, listOf("X-YaJarvis" to "1", "Content-Type" to "text/plain"))))
-        assertError(415, "unsupported_type", api.handle(putRequest(body, listOf("X-YaJarvis" to "1", "Content-Type" to "application/json; charset=utf-8"))))
-        assertError(415, "unsupported_type", api.handle(putRequest(body, listOf("X-YaJarvis" to "1", "Content-Type" to "application/x-www-form-urlencoded"))))
-        assertError(403, "bad_origin", api.handle(putRequest(body, WRITE_HEADERS + ("Origin" to "https://evil.example"))))
+        val origin = "Origin" to PanelApi.ORIGIN
+        assertError(403, "missing_marker", api.handle(putRequest(body, listOf(origin, "Content-Type" to "application/json"))))
+        assertError(403, "missing_marker", api.handle(putRequest(body, listOf(origin, "X-YaJarvis" to "2", "Content-Type" to "application/json"))))
+        assertError(403, "missing_marker", api.handle(putRequest(body, listOf(origin, "X-YaJarvis" to "1 ", "Content-Type" to "application/json"))))
+        assertError(415, "unsupported_type", api.handle(putRequest(body, listOf(origin, "X-YaJarvis" to "1"))))
+        assertError(415, "unsupported_type", api.handle(putRequest(body, listOf(origin, "X-YaJarvis" to "1", "Content-Type" to "text/plain"))))
+        assertError(415, "unsupported_type", api.handle(putRequest(body, listOf(origin, "X-YaJarvis" to "1", "Content-Type" to "application/json; charset=utf-8"))))
+        assertError(415, "unsupported_type", api.handle(putRequest(body, listOf(origin, "X-YaJarvis" to "1", "Content-Type" to "application/x-www-form-urlencoded"))))
+        assertError(400, "bad_headers", api.handle(putRequest(body, WRITE_HEADERS + ("Origin" to "https://evil.example"))))
+        assertError(403, "bad_origin", api.handle(putRequest(body, WRITE_HEADERS.filter { it.first != "Origin" } + ("Origin" to "https://evil.example"))))
         assertError(400, "missing_body", api.handle(PanelRequest("PUT", "/api/settings", WRITE_HEADERS, null)))
         assertEquals(0, fixture.store.writes)
         assertEquals(0L, fixture.repository.current().revision)
-        val ok = api.handle(putRequest(body, listOf("x-yajarvis" to "1", "content-type" to "application/json", "Origin" to PanelApi.ORIGIN)))
+        val ok = api.handle(putRequest(body, listOf("x-yajarvis" to "1", "content-type" to "application/json", "origin" to PanelApi.ORIGIN)))
         assertEquals(ok.bodyText(), 200, ok.status)
+    }
+
+    @Test
+    fun putWithoutTheExactOriginIsRefused() {
+        val fixture = PanelFixture()
+        val body = "{\"revision\":0,\"display.digits_row\":false}"
+        val rest = listOf("X-YaJarvis" to "1", "Content-Type" to "application/json")
+        assertError(403, "bad_origin", fixture.api.handle(putRequest(body, rest)))
+        for (origin in listOf("null", "", "https://panel.yajarvis.invalid/", "https://PANEL.yajarvis.invalid", "http://panel.yajarvis.invalid", "https://panel.yajarvis.invalid:443")) {
+            assertError(403, "bad_origin", fixture.api.handle(putRequest(body, rest + ("Origin" to origin))))
+        }
+        assertEquals("the origin check runs before the marker check", "{\"error\":\"bad_origin\"}", fixture.api.handle(putRequest(body, emptyList())).bodyText())
+        assertEquals(0, fixture.store.writes)
+        assertTrue(fixture.repository.current().flag(SettingsRegistry.DIGITS_ROW))
+        assertEquals("GET keeps the optional origin", 200, fixture.api.handle(getRequest("/api/state")).status)
     }
 
     @Test
@@ -145,6 +162,151 @@ class PanelApiTest {
         assertError(413, "too_large", fixture.api.handle(putRequest("{" + " ".repeat(100_000) + "}")))
         assertEquals(0, fixture.store.writes)
         assertEquals(200, fixture.api.handle(putRequest(atLimit)).status)
+    }
+
+    @Test
+    fun oversizedBodyIsNotCopiedOrKept() {
+        val big = ByteArray(1_000_000) { ' '.code.toByte() }
+        val request = PanelRequest("PUT", PanelApi.SETTINGS_PATH, WRITE_HEADERS, big)
+        assertTrue(request.isOversized)
+        assertEquals(big.size, request.bodySize)
+        assertNull("an oversized body is not retained", request.body())
+        val atLimit = PanelRequest("PUT", PanelApi.SETTINGS_PATH, WRITE_HEADERS, ByteArray(FlatJson.MAX_BYTES))
+        assertFalse(atLimit.isOversized)
+        assertEquals(FlatJson.MAX_BYTES, atLimit.body()!!.size)
+        val none = PanelRequest("PUT", PanelApi.SETTINGS_PATH, WRITE_HEADERS, null)
+        assertFalse(none.isOversized)
+        assertEquals(0, none.bodySize)
+        assertNull(none.body())
+        val fixture = PanelFixture()
+        assertError(413, "too_large", fixture.api.handle(request))
+        assertError(400, "unexpected_body", fixture.api.handle(PanelRequest("GET", "/api/state", emptyList(), big)))
+        assertEquals(0, fixture.store.writes)
+    }
+
+    @Test
+    fun interceptMatchesOnlyTheExactGetUrls() {
+        assertEquals(
+            listOf(
+                "https://panel.yajarvis.invalid/index.html", "https://panel.yajarvis.invalid/panel.css",
+                "https://panel.yajarvis.invalid/panel.js", "https://panel.yajarvis.invalid/api/state"
+            ),
+            PanelIntercept.URLS
+        )
+        assertEquals("GET", PanelIntercept.METHOD)
+        for (url in PanelIntercept.URLS) assertEquals(url, url.removePrefix(PanelApi.ORIGIN), PanelIntercept.match("GET", url))
+        val urls = listOf(
+            "", "/index.html", "index.html", "https://panel.yajarvis.invalid", "https://panel.yajarvis.invalid/",
+            "https://panel.yajarvis.invalid/api/settings", "http://panel.yajarvis.invalid/index.html",
+            "https://PANEL.yajarvis.invalid/index.html", "HTTPS://panel.yajarvis.invalid/index.html",
+            "https://panel.yajarvis.invalid:443/index.html", "https://user@panel.yajarvis.invalid/index.html",
+            "https://panel.yajarvis.invalid/index.html?x=1", "https://panel.yajarvis.invalid/index.html#a",
+            "https://panel.yajarvis.invalid/index.html/", "https://panel.yajarvis.invalid//index.html",
+            "https://panel.yajarvis.invalid/./index.html", "https://panel.yajarvis.invalid/x/../index.html",
+            "https://panel.yajarvis.invalid/%69ndex.html", "https://panel.yajarvis.invalid/api%2Fstate",
+            "https://panel.yajarvis.invalid/INDEX.HTML", "https://panel.yajarvis.invalid/index.html ",
+            " https://panel.yajarvis.invalid/index.html", "https://panel.yajarvis.invalid.evil.example/index.html",
+            "https://evil.example/index.html", "file:///android_asset/panel/index.html", "data:text/html,x",
+            "https://panel.yajarvis.invalid/settings.json", "https://panel.yajarvis.invalid/api/logs/report"
+        )
+        for (url in urls) assertNull(url, PanelIntercept.match("GET", url))
+        for (method in listOf("PUT", "POST", "HEAD", "OPTIONS", "get", "GET ", "")) {
+            for (url in PanelIntercept.URLS) assertNull("$method $url", PanelIntercept.match(method, url))
+        }
+    }
+
+    @Test
+    fun interceptServesMatchesAndGives404ForTheRest() {
+        val fixture = PanelFixture()
+        val api = fixture.api
+        val page = api.intercept("GET", PanelApi.ENTRY_URL)
+        assertEquals(200, page.status)
+        assertArrayEquals(PanelAssets.INDEX.bytes(), page.body())
+        assertEquals(api.stateJson(), api.intercept("GET", "${PanelApi.ORIGIN}/api/state").bodyText())
+        assertError(400, "bad_host", api.intercept("GET", PanelApi.ENTRY_URL, listOf("Host" to "evil.example")))
+        assertError(404, "not_found", api.intercept("PUT", "${PanelApi.ORIGIN}/api/settings", WRITE_HEADERS))
+        assertError(404, "not_found", api.intercept("GET", "${PanelApi.ORIGIN}/api/settings"))
+        assertError(404, "not_found", api.intercept("GET", "/index.html"))
+        assertError(404, "not_found", api.notFound())
+        assertEquals(0, fixture.store.writes)
+    }
+
+    @Test
+    fun closedApiGives404AndRefusesWrites() {
+        val fixture = PanelFixture()
+        assertFalse(fixture.api.isClosed)
+        fixture.api.close()
+        fixture.api.close()
+        assertTrue(fixture.api.isClosed)
+        for (path in PanelApi.PATHS) assertError(404, "not_found", fixture.api.handle(getRequest(path)))
+        for (url in PanelIntercept.URLS) assertError(404, "not_found", fixture.api.intercept("GET", url))
+        assertError(404, "not_found", fixture.api.handle(putRequest("{\"revision\":0,\"display.digits_row\":false}")))
+        assertEquals(0, fixture.store.writes)
+        assertTrue(fixture.repository.current().flag(SettingsRegistry.DIGITS_ROW))
+    }
+
+    @Test
+    fun closeWaitsForARunningWriteAndNoWriteStartsAfterIt() {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val store = PanelMemoryStore().apply { onWrite = { entered.countDown(); release.await() } }
+        val fixture = PanelFixture(store)
+        var first: PanelResponse? = null
+        val writer = Thread { first = fixture.api.handle(putRequest("{\"revision\":0,\"display.digits_row\":false}")) }
+        writer.start()
+        assertTrue(entered.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        val closer = Thread { fixture.api.close() }
+        closer.start()
+        closer.join(300)
+        assertTrue("close waits while a write holds the lock", closer.isAlive)
+        release.countDown()
+        writer.join(10_000)
+        closer.join(10_000)
+        assertFalse(closer.isAlive)
+        assertEquals(200, first!!.status)
+        store.onWrite = null
+        assertError(404, "not_found", fixture.api.handle(putRequest("{\"revision\":1,\"display.digits_row\":true}")))
+        assertEquals(1, store.writes)
+    }
+
+    @Test
+    fun onlyAvailableKeysAreReadAndWritten() {
+        val available = local.yajarvis.settings.SettingsAvailability.of(listOf(SettingsRegistry.DIAG_TTS, SettingsRegistry.TEXT_SCALE))
+        val fixture = PanelFixture(available = available)
+        val state = fixture.api.handle(getRequest("/api/state")).bodyText()
+        assertEquals(2, state.occurrences("{\"key\":"))
+        assertTrue(state.indexOf("\"key\":\"display.text_scale\"") in 0 until state.indexOf("\"key\":\"diagnostics.tts\""))
+        assertFalse(state.contains("display.digits_row"))
+        assertFalse(state.contains("diagnostics.background_probe"))
+        val hidden = fixture.api.handle(putRequest("{\"revision\":0,\"display.digits_row\":false}"))
+        assertEquals(422, hidden.status)
+        assertEquals("an unavailable key is unknown and not echoed", "{\"error\":\"rejected\",\"rejected\":[{\"reason\":\"unknown_key\"}]}", hidden.bodyText())
+        val mixed = fixture.api.handle(putRequest("{\"revision\":0,\"display.text_scale\":\"huge\",\"diagnostics.audio_screen\":false}"))
+        assertEquals("all or nothing", 422, mixed.status)
+        assertEquals(0, fixture.store.writes)
+        val ok = fixture.api.handle(putRequest("{\"revision\":0,\"display.text_scale\":\"huge\",\"diagnostics.tts\":false}"))
+        assertEquals(200, ok.status)
+        assertEquals(2, ok.bodyText().occurrences("{\"key\":"))
+        val stale = fixture.api.handle(putRequest("{\"revision\":0,\"diagnostics.tts\":false}"))
+        assertEquals(409, stale.status)
+        assertEquals(2, stale.bodyText().occurrences("{\"key\":"))
+        val none = PanelFixture(available = local.yajarvis.settings.SettingsAvailability.NONE)
+        assertEquals("{\"revision\":0,\"settings\":[]}", none.api.handle(getRequest("/api/state")).bodyText())
+        assertEquals(422, none.api.handle(putRequest("{\"revision\":0,\"display.text_scale\":\"huge\"}")).status)
+        assertEquals(0, none.store.writes)
+    }
+
+    @Test
+    fun corruptStoreGives500AndKeepsTheStoredText() {
+        val store = PanelMemoryStore("garbage\n")
+        val fixture = PanelFixture(store)
+        val response = fixture.api.handle(putRequest("{\"revision\":0,\"display.digits_row\":false}"))
+        assertEquals(500, response.status)
+        assertTrue(response.bodyText().startsWith("{\"error\":\"store_failed\",\"state\":{\"revision\":0,"))
+        val reply = fixture.bridge.onMessage("{\"type\":\"write\",\"id\":1,\"revision\":0,\"diagnostics.tts\":false}")
+        assertTrue(reply, reply.startsWith("{\"type\":\"result\",\"id\":1,\"status\":500,"))
+        assertEquals(0, store.writes)
+        assertEquals("garbage\n", store.text)
     }
 
     @Test

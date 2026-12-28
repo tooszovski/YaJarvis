@@ -2,8 +2,8 @@
 
 Inventory date: 2026-12-28. Sources: the cached Maven artifacts pinned in `INTEGRATION.md`, the model
 archive pinned in `model/vosk-model-small-ru-0.22.lock`, and symbol strings in the native libraries.
-This file records evidence only. It is not a license text. Copy the needed texts into the app
-notice assets (`THIRD_PARTY.md` and the assets that `verify-apk` checks) in the integration change.
+This file records evidence only. It is not a license text. The app packages it and the three JNA
+license texts. The texts that a binary release needs are not all available yet (see the gaps below).
 
 "Declared" means the artifact or its POM states the license. "Expected" means the component is
 identified from symbols only; confirm the license and the exact revision from the upstream source.
@@ -27,5 +27,11 @@ identified from symbols only; confirm the license and the exact revision from th
    unknown. Their upstream NOTICE status was not checked: the supplied inputs do not contain it.
 3. The model archive has no license file. The license comes from the catalog only, and a re-check of
    the catalog page timed out on 2026-12-28.
-4. Vosk signature: BLOCKED. The SHA-256 pins match Maven Central, but the retrieved signer key is
-   expired and the signature does not verify (see `INTEGRATION.md`).
+4. Vosk signature: not verified, BLOCKED. The SHA-256 pins match Maven Central. GnuPG could not check
+   the signature: `KEYEXPIRED 1699364604` (retrieved key expired 2023-11-07T13:43:24Z),
+   `ERRSIG 4A454BDCD9D47FE2 1 10 00 1765227125 9 -` and `NO_PUBKEY 4A454BDCD9D47FE2`. The signature
+   packet is from 2025-12-08T20:52:05Z. There is no `VALIDSIG`, `GOODSIG` or `BADSIG`: verification is
+   unavailable, not a demonstrated mismatch. Owner rule: only a verified signature or a build from
+   source is acceptable for a binary (details in `INTEGRATION.md`, section 2a).
+5. Independent provenance and NOTICE status of the native `libvosk.so` are unresolved. Upstream report:
+   https://github.com/alphacep/vosk-api/issues/2072.

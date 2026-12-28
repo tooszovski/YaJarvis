@@ -39,8 +39,11 @@ The experimental Android app in `android/` (local build only, device use pending
 speech recognition:
 
 - Vosk Android binding 0.3.75 (`com.alphacephei:vosk-android`, Apache-2.0 declared in the POM) with
-  `libvosk.so`. The AAR has no license or NOTICE file. Its PGP signature does not verify (expired
-  signer key); only the SHA-256 against Maven Central is checked.
+  `libvosk.so`. The AAR has no license or NOTICE file. Its PGP signature is not verified: GnuPG
+  could not check it, because the retrieved signer key expired on 2023-11-07 and has no usable
+  subkey. This is not a demonstrated mismatch. Only the SHA-256 against Maven Central matches. The
+  native provenance is unresolved (https://github.com/alphacep/vosk-api/issues/2072). No APK with
+  this binary is released.
 - JNA 5.18.1 (`net.java.dev.jna:jna`, Apache-2.0 OR LGPL-2.1-or-later) with `libjnidispatch.so`. Its
   license texts are packaged as `JNA-LICENSE.txt`, `JNA-AL2.0.txt` and `JNA-LGPL2.1.txt`.
 - The Vosk model `vosk-model-small-ru-0.22` (Apache-2.0 per the official model catalog; the archive has

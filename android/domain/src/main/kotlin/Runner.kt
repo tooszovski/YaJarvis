@@ -2,7 +2,6 @@ package local.yajarvis.session
 
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -62,9 +61,13 @@ class ReleaseGate {
     private var owned = false
     private var failed = false
     private val watchers = LinkedHashSet<() -> Unit>()
+    private val idleWatchers = LinkedHashSet<() -> Unit>()
 
     /** True after a run in this process could not confirm release. */
     val closed: Boolean get() = synchronized(lock) { failed }
+
+    /** True while a run of this process is admitted: from its admission until its release ends. */
+    val busy: Boolean get() = synchronized(lock) { admitted }
 
     /** The answer to a new request. */
     internal enum class Admission { ADMITTED, BUSY, CLOSED }
@@ -82,7 +85,13 @@ class ReleaseGate {
     }
 
     /** Ends an admission that never entered. */
-    internal fun withdraw() = synchronized(lock) { admitted = false }
+    internal fun withdraw() {
+        val idle = synchronized(lock) {
+            admitted = false
+            idleWatchers.toList()
+        }
+        idle.forEach { it() }
+    }
 
     /** Takes exclusive ownership for one run. Returns false if the gate is closed or owned. */
     internal fun enter(): Boolean = synchronized(lock) {
@@ -97,10 +106,11 @@ class ReleaseGate {
         val notify = synchronized(lock) {
             owned = false
             admitted = false
-            if (released || failed) emptyList() else {
+            // The closure goes first, so a listener never sees an idle gate before its failure.
+            (if (released || failed) emptyList() else {
                 failed = true
                 watchers.toList()
-            }
+            }) + idleWatchers.toList()
         }
         notify.forEach { it() }
     }
@@ -113,6 +123,16 @@ class ReleaseGate {
         }
         if (now) listener()
         return AutoCloseable { synchronized(lock) { watchers -= listener } }
+    }
+
+    /** Calls [listener] each time the admitted run ends; immediately if no run is admitted now. */
+    fun settled(listener: () -> Unit): AutoCloseable {
+        val now = synchronized(lock) {
+            idleWatchers += listener
+            !admitted
+        }
+        if (now) listener()
+        return AutoCloseable { synchronized(lock) { idleWatchers -= listener } }
     }
 }
 
@@ -195,7 +215,11 @@ class AudioRunner(
 
     override val unreleased get() = gate.closed
 
+    override val busy get() = gate.busy
+
     override fun watch(listener: () -> Unit): AutoCloseable = gate.watch { deliver.execute(listener) }
+
+    override fun settled(listener: () -> Unit): AutoCloseable = gate.settled { deliver.execute(listener) }
 
     override fun start(request: Request, progress: (Phase) -> Unit, report: (Completion) -> Unit) {
         check(current == null)
@@ -208,7 +232,8 @@ class AudioRunner(
         }
         try {
             worker.execute { execute(run) }
-        } catch (_: RejectedExecutionException) {
+        } catch (_: Throwable) {
+            // A worker that refuses the task in any way must not keep the admission.
             gate.withdraw()
             publish(run, Completion(Result.ERROR, true))
         }
@@ -219,8 +244,17 @@ class AudioRunner(
         current = null
     }
 
+    /**
+     * Reports once. A cancellation, for example a focus loss, can arrive after the worker formed [completion]
+     * and before the dispatch thread delivers it. The dispatch thread checks the cancellation again immediately
+     * before delivery and then drops the answer. The release status stays as the worker found it.
+     */
     private fun publish(run: Run, completion: Completion) {
-        if (run.reported.compareAndSet(false, true)) deliver.execute { run.report(completion) }
+        if (!run.reported.compareAndSet(false, true)) return
+        deliver.execute {
+            val stop = run.stopped
+            run.report(if (stop != null && completion.answer != null) Completion(stop, completion.released) else completion)
+        }
     }
 
     /**
@@ -359,6 +393,9 @@ class AudioRunner(
                 // The contract says decode never throws. If it does, the native state is unknown.
                 owned.released = false
                 return Outcome(Result.ERROR)
+            } finally {
+                // The decoder borrowed the PCM until it returned. Clear it now, before the Rust call.
+                pcm.fill(0)
             }
             if (!decoded.release.confirmed) {
                 owned.released = false
@@ -373,7 +410,7 @@ class AudioRunner(
                 Transcript.InvalidInput -> Outcome(Result.ERROR)
             }
         } finally {
-            // The decoder borrowed the PCM until it returned. Clear it only here, on the owner's path.
+            // Also clears the PCM on each exit before decode. Never earlier: the decoder borrows it.
             pcm.fill(0)
         }
     }
@@ -400,6 +437,8 @@ class AudioRunner(
             while (count < pcm.size && device.now() < until) {
                 if (!device.permitted()) return DENIED
                 run.ensureActive()
+                // The permission check can block. Check the deadline again immediately before the read.
+                if (device.now() >= until) break
                 val read = input.read(scratch)
                 if (read < 0 || read > scratch.size) return FAILED
                 val accepted = minOf(read, pcm.size - count)
@@ -443,4 +482,3 @@ class AudioRunner(
         private val CAPTURE_FAILURES = arrayOf(Result.DENIED, Result.ERROR)
     }
 }
-

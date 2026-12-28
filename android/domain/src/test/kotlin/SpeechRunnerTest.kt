@@ -170,7 +170,16 @@ class SpeechRunnerTest {
     }
 
     private fun settle() {
+        settleWorker()
+        drainMain()
+    }
+
+    /** Waits until the worker ran every task. Runs no main-thread callback. */
+    private fun settleWorker() {
         worker.submit {}.get(5, TimeUnit.SECONDS)
+    }
+
+    private fun drainMain() {
         while (true) (main.poll() ?: return).run()
     }
 
@@ -469,16 +478,140 @@ class SpeechRunnerTest {
         }
         assertFalse("decode" in log)
         assertFalse(gate.closed)
+        for (failure in listOf<() -> Unit>({ throw RejectedExecutionException() }, { throw IllegalStateException() })) {
+            val rejecting = runner(worker = { failure() })
+            rejecting.begin(Operation.SPEECH)
+            assertEquals(Result.ERROR, deliver().result)
+            rejecting.cancel()
+            runner.begin(Operation.TEXT, "включи")
+            val next = deliver()
+            assertEquals("a rejected run must not keep the admission", Result.ANSWER, next.result)
+            assertEquals(CommandResult.Reply("? включи"), next.answer!!.result)
+            runner.cancel()
+        }
+    }
+
+    /** Restores the retry case of the removed ClarifyGateTest: a failed call, then a successful call. */
+    @Test fun aFailedClarificationIsContainedAndTheNextOneSucceeds() {
         clarifyThrows = IllegalStateException("core")
         runner.begin(Operation.TEXT, "включи")
-        assertEquals(CommandResult.Error, deliver().answer!!.result)
+        val failed = deliver()
+        assertEquals(Result.ANSWER, failed.result)
+        assertEquals(CommandResult.Error, failed.answer!!.result)
+        assertTrue(failed.released)
         runner.cancel()
-        val rejecting = runner(worker = { throw RejectedExecutionException() })
-        rejecting.begin(Operation.SPEECH)
-        assertEquals(Result.ERROR, deliver().result)
-        rejecting.cancel()
+        clarifyThrows = null
+        runner.begin(Operation.TEXT, "поставь таймер")
+        val next = deliver()
+        assertEquals(CommandResult.Reply("? поставь таймер"), next.answer!!.result)
+        assertEquals(listOf("включи", "поставь таймер"), texts)
+        assertFalse(gate.closed)
+    }
+
+    /** Restores the stale failure case of the removed ClarifyGateTest. */
+    @Test fun aStaleClarificationFailureIsDroppedAndHoldsTheGateUntilItReturns() {
+        val held = Gate()
+        clarifyGate = held
+        clarifyThrows = IllegalStateException("core")
         runner.begin(Operation.TEXT, "включи")
-        assertEquals("a rejected run must not keep the admission", Result.ANSWER, deliver().result)
+        held.awaitEntered()
+        runner.cancel()
+        runner.begin(Operation.TEXT, "поставь таймер")
+        assertEquals("the stale call still owns the gate", Result.BUSY, deliver().result)
+        runner.cancel()
+        held.open()
+        val stale = deliver()
+        assertEquals(Result.STOPPED, stale.result)
+        assertNull(stale.answer)
+        assertTrue(stale.released)
+        clarifyGate = null
+        clarifyThrows = null
+        runner.begin(Operation.TEXT, "поставь таймер")
+        assertEquals(CommandResult.Reply("? поставь таймер"), deliver().answer!!.result)
+        assertEquals(listOf("включи", "поставь таймер"), texts)
+    }
+
+    /** AC8, AC9: a focus loss after the worker formed the report, but before its delivery, drops the answer. */
+    @Test fun focusLossAfterTheReportIsQueuedDropsTheAnswer() {
+        for (operation in listOf(Operation.SPEECH, Operation.TEXT)) {
+            log.clear()
+            val run = runner()
+            if (operation == Operation.SPEECH) run.begin(operation) else run.begin(operation, SPOKEN)
+            settleWorker()
+            assertFalse("the report must wait on the dispatch thread", reports.any { it.answer != null })
+            if (operation == Operation.SPEECH) device.focusLost!!() else run.cancel()
+            val done = deliver()
+            assertNull(operation.name, done.answer)
+            assertEquals(operation.name, if (operation == Operation.SPEECH) Result.NO_FOCUS else Result.STOPPED, done.result)
+            assertTrue("the release status stays", done.released)
+            run.cancel()
+            settle()
+        }
+        assertFalse(gate.closed)
+    }
+
+    /** AC12: the PCM is zero before the Rust call starts, also when the call blocks. */
+    @Test fun pcmIsZeroBeforeClarificationStarts() {
+        val held = Gate()
+        clarifyGate = held
+        runner.begin(Operation.SPEECH)
+        held.awaitEntered()
+        val pcm = speech.samples!!
+        assertTrue("PCM must be cleared after decode and before Rust", pcm.all { it == 0.toShort() })
+        runner.cancel()
+        held.open()
+        assertEquals(Result.STOPPED, deliver().result)
+    }
+
+    /** AC3: a permission check that returns after the deadline starts no further read. */
+    @Test fun noReadStartsWhenThePermissionCheckPassesTheDeadline() {
+        // Calls: 1 before focus, 2 and 3 before the recorder starts, 4 before the first read, 5 before the second.
+        device.permitted = { call ->
+            if (call == 5) device.clock += 3000
+            true
+        }
+        runner.begin(Operation.SPEECH)
+        assertEquals(Result.ANSWER, deliver().result)
+        assertEquals(1, log.count { it == "read" })
+        assertEquals(1024, speech.count)
+    }
+
+    /** AC9, AC15: a recreated Activity shows the release of the earlier run and starts nothing until it ends. */
+    @Test fun recreatedSessionShowsThePriorReleaseUntilItEnds() {
+        for (fails in listOf(false, true)) {
+            log.clear()
+            val gate = ReleaseGate()
+            val held = Gate()
+            device.gates.clear()
+            device.gates["release"] = held
+            device.fail = if (fails) setOf("release") else emptySet()
+            val first = Session(runner(gate), { true }, { fail("no permission request") }) {}
+            first.dispatch(Event.Speech(true))
+            held.awaitEntered()
+            first.close()
+            var shown = State()
+            val second = Session(runner(gate), { true }, { fail("no permission request") }) { shown = it }
+            drainMain()
+            assertTrue("fails=$fails", shown.releasing)
+            assertFalse(shown.idle)
+            assertEquals("YJ 0.3 · RELEASING", shown.summary("0.3"))
+            for (event in listOf(Event.Speech(true), Event.Text("включи"), Event.Mic(true), Event.Tone, Event.Clear,
+                Event.Permission(true), Event.Interrupt(Stop.BACK), Event.Interrupt(Stop.USER))) {
+                second.dispatch(event)
+                assertTrue(event.toString(), shown.releasing)
+                assertFalse(event.toString(), shown.idle)
+            }
+            held.open()
+            settle()
+            assertFalse(shown.releasing)
+            assertEquals(fails, shown.blocked)
+            assertEquals(if (fails) Result.RELEASE_FAILED else Result.READY, shown.result)
+            assertEquals(!fails, shown.idle)
+            assertEquals("one run only", 1, log.count { it == "prepare" })
+            assertFalse("decode" in log)
+            second.close()
+            drainMain()
+        }
     }
 
     @Test fun secondRequestIsRejectedAndNotQueued() {

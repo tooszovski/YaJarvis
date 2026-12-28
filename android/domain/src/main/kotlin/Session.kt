@@ -55,7 +55,12 @@ data class State(
     /** The reported phase of the current SPEECH or TEXT run. */
     val phase: Phase? = null,
     /** The content of the last [Result.ANSWER]. Interruptions and [Event.Clear] remove it. */
-    val answer: Answer? = null
+    val answer: Answer? = null,
+    /**
+     * With [releasing]: a run of an earlier Activity of this process still holds or releases resources.
+     * Only [Event.Settled] ends this state; a [Event.Done] of this session cannot.
+     */
+    val inherited: Boolean = false
 ) {
     val idle get() = operation == null && !releasing && !blocked
     /** The copied diagnostic status. [version] is the version name of the installed app. */
@@ -81,6 +86,8 @@ sealed interface Event {
     data class Done(val id: Long, val result: Result, val released: Boolean = true, val answer: Answer? = null) : Event
     /** The process-wide release gate closed. A run of any session could not confirm release. */
     data object Unreleased : Event
+    /** No run of the process is admitted now. Ends an [State.inherited] release. */
+    data object Settled : Event
 }
 
 enum class Effect { NONE, REQUEST, CAPTURE, TONE, SPEECH, TEXT, CLOSE }
@@ -117,7 +124,8 @@ fun reduce(state: State, event: Event): Step {
         else -> Step(state)
     }
     if (state.releasing) return when {
-        event is Event.Done && event.id == state.id -> Step(settle(event, state.result, null))
+        event is Event.Settled && state.inherited -> Step(state.copy(releasing = false, inherited = false))
+        event is Event.Done && event.id == state.id && !state.inherited -> Step(settle(event, state.result, null))
         else -> Step(state)
     }
     if (state.blocked) return Step(state)
@@ -141,6 +149,9 @@ interface ForegroundAudio {
     /** True after a run in this process could not confirm release. Only the end of the process clears it. */
     val unreleased: Boolean
 
+    /** True while a run of this process, of any Activity, is admitted: from its start until its release ends. */
+    val busy: Boolean
+
     /**
      * Calls [report] exactly once, on the dispatch thread, after the run attempted every release step.
      * If [unreleased] is true, or becomes true before the run begins, the run touches no resource and
@@ -154,6 +165,12 @@ interface ForegroundAudio {
 
     /** Calls [listener] on the dispatch thread when [unreleased] becomes true, or soon if it is true now. */
     fun watch(listener: () -> Unit): AutoCloseable
+
+    /**
+     * Calls [listener] on the dispatch thread each time [busy] becomes false, or soon if it is false now.
+     * After a failed release it runs after the [watch] listener.
+     */
+    fun settled(listener: () -> Unit): AutoCloseable
 }
 
 class Meter {
@@ -171,15 +188,28 @@ class Meter {
     }
 }
 
-/** One per Activity. Reads the process-wide release state at creation, so recreation never clears it. */
+/**
+ * One per Activity. Reads the process-wide release state at creation, so recreation never clears it.
+ * If a run of an earlier Activity still releases, the new session shows [State.releasing] and starts nothing
+ * until [ForegroundAudio.settled] reports the end of that run.
+ */
 class Session(
     private val audio: ForegroundAudio,
     private val foreground: () -> Boolean,
     private val request: () -> Unit,
     private val render: (State) -> Unit
 ) : AutoCloseable {
-    private var state = if (audio.unreleased) State(result = Result.RELEASE_FAILED, blocked = true) else State()
+    private var state = audio.busy.let { busy ->
+        State(
+            result = if (audio.unreleased) Result.RELEASE_FAILED else Result.READY,
+            blocked = audio.unreleased,
+            releasing = busy,
+            inherited = busy
+        )
+    }
     private val watch = audio.watch { dispatch(Event.Unreleased) }
+    // Registered after the read of busy: a run that ended in between is reported here.
+    private val settled = audio.settled { dispatch(Event.Settled) }
 
     init {
         render(state)
@@ -204,9 +234,10 @@ class Session(
         render(state)
     }
 
-    /** Stops the current run and stops the watch of the release gate. */
+    /** Stops the current run and stops the watches of the release gate. */
     override fun close() {
         dispatch(Event.Interrupt(Stop.DESTROY))
         watch.close()
+        settled.close()
     }
 }

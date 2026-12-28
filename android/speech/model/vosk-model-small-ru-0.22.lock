@@ -1,6 +1,6 @@
 # Pinned input for :speech:stageVoskModel. Text only; the archive and extracted files are never committed.
 # Source: https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip (model catalog: Apache-2.0).
-# Supplied source commit: 6cc1d5a2a2837e570e32eec4f0ada383a5e94d04
+# Created in the separate speech source tree at commit 6cc1d5a2a2837e570e32eec4f0ada383a5e94d04 (not in this repository).
 # Format: "archive <sha256> <bytes> <root>/" then "file <sha256> <bytes> <path below root>".
 vosk-model 1
 archive 961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4 46236750 vosk-model-small-ru-0.22/

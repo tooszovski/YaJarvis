@@ -13,8 +13,10 @@ class SpeechSessionTest {
     private var state = State()
     private val started = mutableListOf<Started>()
     private val watchers = mutableListOf<() -> Unit>()
+    private val settledWatchers = mutableListOf<() -> Unit>()
     private val audio = object : ForegroundAudio {
         override var unreleased = false
+        override var busy = false
         override fun start(request: Request, progress: (Phase) -> Unit, report: (Completion) -> Unit) {
             started += Started(request, progress, report)
         }
@@ -22,6 +24,10 @@ class SpeechSessionTest {
         override fun watch(listener: () -> Unit): AutoCloseable {
             watchers += listener
             return AutoCloseable { watchers -= listener }
+        }
+        override fun settled(listener: () -> Unit): AutoCloseable {
+            settledWatchers += listener
+            return AutoCloseable { settledWatchers -= listener }
         }
     }
     private fun session(render: (State) -> Unit = { state = it }) = Session(audio, { visible }, { requests++ }, render)
@@ -101,22 +107,65 @@ class SpeechSessionTest {
         val replaced = mutableListOf<State>()
         val first = session { replaced += it }
         first.dispatch(Event.Speech(true))
+        audio.busy = true
         val old = started.single()
         first.close()
         val recreated = session()
-        assertTrue(state.idle)
+        // The earlier run still owns the process gate: the new session shows its release, not idle.
+        assertTrue(state.releasing)
+        assertFalse(state.idle)
         old.progress(Phase.CLARIFYING)
         old.report(Completion(Result.ANSWER, true, answer))
         assertTrue(replaced.none { it.answer != null || it.phase != null })
         assertNull(state.answer)
         assertNull(state.phase)
+        assertTrue(state.releasing)
+        recreated.dispatch(Event.Text("включи"))
+        assertEquals(1, started.size)
+        audio.busy = false
+        settledWatchers.toList().forEach { it() }
+        assertTrue(state.idle)
+        assertEquals(Result.READY, state.result)
         recreated.dispatch(Event.Text("включи"))
         val next = started.last()
+        assertEquals(2, started.size)
         old.report(Completion(Result.ANSWER, true, answer))
         assertEquals(Operation.TEXT, state.operation)
         next.report(Completion(Result.BUSY, true))
         assertEquals(Result.BUSY, state.result)
         assertTrue(state.idle)
+    }
+
+    /** A settle event never ends the release of this session's own run: only its report does. */
+    @Test fun settledDoesNotEndTheOwnRelease() {
+        session.dispatch(Event.Speech(true))
+        session.dispatch(Event.Interrupt(Stop.USER))
+        settledWatchers.toList().forEach { it() }
+        assertTrue(state.releasing)
+        started.single().report(Completion(Result.STOPPED, false))
+        assertTrue(state.blocked)
+        assertEquals(Result.RELEASE_FAILED, state.result)
+    }
+
+    /** A gate failure during an inherited release keeps the block after the release ends. */
+    @Test fun inheritedReleaseThatFailsStaysBlocked() {
+        audio.busy = true
+        var shown = State()
+        val recreated = session { shown = it }
+        assertTrue(shown.releasing)
+        audio.unreleased = true
+        watchers.toList().forEach { it() }
+        assertTrue(shown.releasing)
+        audio.busy = false
+        settledWatchers.toList().forEach { it() }
+        assertFalse(shown.releasing)
+        assertTrue(shown.blocked)
+        assertEquals(Result.RELEASE_FAILED, shown.result)
+        recreated.dispatch(Event.Text("включи"))
+        assertTrue(started.isEmpty())
+        val before = settledWatchers.size
+        recreated.close()
+        assertEquals(before - 1, settledWatchers.size)
     }
 
     @Test fun pauseClearsAShownAnswer() {

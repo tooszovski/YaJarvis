@@ -78,7 +78,7 @@ private class AndroidDevice(private val context: Context) : AudioDevice {
 
 /**
  * Creates the foreground runner of one Activity. The worker and the release gate are process-wide:
- * a request from a recreated Activity is refused while the previous run still releases its resources,
+ * a recreated Activity shows the release of the previous run and starts nothing until it ends,
  * and a failed release blocks every later run until the process ends. Give the same process-wide
  * [speech] and [clarifier] instances to every call. [speech] null means that speech is unavailable.
  */

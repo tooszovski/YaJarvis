@@ -1,19 +1,19 @@
 # :speech integration
 
-The `:speech` module is delivered without shared-file edits. The integration owner applies the
-changes below in a separate change. They were applied temporarily to run the module checks and
-then restored.
+This file records how the `:speech` module is wired into the app and which evidence exists for its
+binary inputs.
 
-**Status (YJ-011):** sections 1, 2, 4 and 5 are applied in the integration change: `settings.gradle.kts`,
+**Status:** sections 1, 2, 4 and 5 are applied in this source tree: `settings.gradle.kts`,
 `gradle/verification-metadata.xml`, `app/build.gradle.kts`, the app notice assets, `verify-apk` and
-`THIRD_PARTY.md`. No ABI filter is set: the device ABI is not verified. The Vosk signature stays BLOCKED.
+`THIRD_PARTY.md`. No ABI filter is set: the device ABI is not verified. The Vosk signature is not
+verified (section 2a). Binary release and device installation stay blocked.
 
 ## 1. Build inclusion
 
 `settings.gradle.kts`:
 
 ```kotlin
-include(":app", ":domain", ":audio", ":speech")
+include(":app", ":domain", ":audio", ":native-integration", ":speech")
 ```
 
 ## 2. Dependency verification
@@ -46,20 +46,51 @@ Provenance (2026-12-28): SHA-1 of each file matches the `.sha1` on Maven Central
 also matches Central's `.sha256` and the `.module` file. JNA PGP signature is good (key
 FA7929F83AD44C4590F6CC6815C71C0A4E0B8EDD).
 
-**Vosk signature: BLOCKED.** The SHA-256 matches Maven Central. The retrieved signer key
-(key ID 4A454BDCD9D47FE2) is expired and the signature does not verify. Do not claim PGP
-verification. The owner decision on device use is pending. Until then, use the module for host
-integration and unit tests only.
+## 2a. Vosk signature: not verified, BLOCKED
+
+The SHA-256 of `vosk-android-0.3.75.aar` matches Maven Central. That shows only that this file is the
+file Central serves. It is not a signature check.
+
+GnuPG could not check the signature `vosk-android-0.3.75.aar.asc`. Status lines (`gpg --status-fd 1
+--verify`, with the retrieved public key of 4A454BDCD9D47FE2 imported into an empty keyring):
+
+```text
+[GNUPG:] NEWSIG
+[GNUPG:] KEYEXPIRED 1699364604
+[GNUPG:] KEY_CONSIDERED BD81E366B50708218FABB1DEBBC8CD3EE461F718 3
+[GNUPG:] ERRSIG 4A454BDCD9D47FE2 1 10 00 1765227125 9 -
+[GNUPG:] NO_PUBKEY 4A454BDCD9D47FE2
+```
+
+- `KEYEXPIRED 1699364604`: the retrieved key expired on 2023-11-07T13:43:24Z.
+- `KEY_CONSIDERED … 3`: GnuPG did not select the key (no usable subkey).
+- `ERRSIG … 1765227125 9 -` and `NO_PUBKEY`: no usable public key, so no check ran. The signature
+  packet was made on 2025-12-08T20:52:05Z (issuer 4A454BDCD9D47FE2, RSA, SHA-512), 25 months after
+  the expiry of the retrieved key.
+- In the retrieved key, subkey 4A454BDCD9D47FE2 (created 2021-11-07T13:43:24Z) has the capability
+  flag `e` only.
+- There is no `VALIDSIG`, no `GOODSIG` and no `BADSIG`.
+
+The result is: verification is unavailable. It is **not** a demonstrated mismatch and it is **not** a
+verified signature. Do not describe it as either.
+
+Owner rule: a Vosk binary is acceptable only with a verified signature, or as a build from source. A
+matching SHA-256 is not enough. Until one of these exists, do not install, attach or distribute an APK
+or AAR that contains the current Maven `libvosk.so`. Local host builds and tests only.
+
+Independent provenance of the native `libvosk.so` (source revision, build recipe, embedded component
+versions) and its NOTICE status are also unresolved. The upstream report is
+https://github.com/alphacep/vosk-api/issues/2072.
 
 ## 3. Model archive is a required build input
 
 Any build that packages `:speech` runs `:speech:stageVoskModel`. It reads
-`../.local/models/vosk-model-small-ru-0.22.zip` relative to `android-kotlin`, or the path in
+`../.local/models/vosk-model-small-ru-0.22.zip` relative to `android`, or the path in
 `-Pyajarvis.voskModel=<path>`. A missing, changed or unsafe archive fails the build. The archive and
 the generated assets are never committed and never downloaded by the build or the app.
-`./local-build` and CI must provide this file before the app depends on `:speech`.
+Each local build and any future CI job must provide this file.
 
-## 4. App wiring (separate task)
+## 4. App wiring
 
 - `app/build.gradle.kts`: `implementation(project(":speech"))`.
 - Decision for the owner: `defaultConfig { ndk { abiFilters += "arm64-v8a" } }` removes about
@@ -86,7 +117,8 @@ the generated assets are never committed and never downloaded by the build or th
   It returns only after both attempts.
 - A cancel request that arrives during the last native call or during the release gives `Cancelled`.
   The late text is dropped. The runner must still drop stale completions by operation id.
-- Cancellation stops staging within one 64 KiB buffer, one file fsync, or one native call.
+- Cancellation stops staging within one 64 KiB buffer, one file fsync, or one native call, plus the
+  time to delete the partial copy.
   A native call in progress (model open, accept, result, free) is not interrupted.
 - Each decode opens and closes its own native model. There is no model cache.
 
@@ -104,9 +136,13 @@ The real -1 path and native behavior for short input are not proven on a device.
 - Inventory with evidence and gaps: `speech/NOTICES.md`. It covers Vosk, JNA, the model and the
   libraries embedded in `libvosk.so` (Kaldi, OpenFst, OpenBLAS, CLAPACK, LLVM libc++/libunwind)
   and in `libjnidispatch.so` (libffi).
-- Add the notices to `THIRD_PARTY.md` and to the notice assets that `verify-apk` checks.
-- `verify-apk` accepts only `liblocal_command.so` and `libandroidx.graphics.path.so` now. Add
-  `libvosk.so` and `libjnidispatch.so` for the chosen ABI, compared with the pinned AAR contents.
+- `THIRD_PARTY.md` lists the components. The app packages `speech/NOTICES.md` as
+  `speech-NOTICES.txt` and the three JNA texts; `verify-apk` checks them. The set is not complete
+  for a binary release (see the gaps in `NOTICES.md`).
+- `verify-apk` accepts exactly `liblocal_command.so` (arm64-v8a), `libandroidx.graphics.path.so`,
+  `libvosk.so` and `libjnidispatch.so` for the four packaged ABIs, each by its pinned SHA-256. It also
+  requires 16 KiB `PT_LOAD` alignment of the arm64-v8a `liblocal_command.so`, `libvosk.so` and
+  `libjnidispatch.so`.
 - The model archive has no license file; keep its README in the packaged assets.
 
 ## 5a. Build checks
@@ -117,14 +153,19 @@ staging code. It needs no model archive and no network.
 
 ## 6. Size
 
+Measured on the host build of YJ-012 (all four ABIs, no ABI filter):
+
 | Item | Bytes |
 | --- | --- |
 | Model archive | 46,236,750 |
 | Extracted model, 14 files | 91,289,240 |
-| Model assets in AAR, compressed | 46,220,446 |
+| Model assets in the release AAR, compressed | 46,220,444 |
+| Model files in the catalog APK, stored | 46,219,591 |
 | `libvosk.so` + `libjnidispatch.so`, arm64-v8a | 10,219,320 |
 | `libvosk.so`, all four ABIs | 39,761,100 |
-| Release AAR of `:speech` | 46,250,029 |
+| Release AAR of `:speech` | 46,256,465 |
+| Catalog APK | 105,504,238 |
 
-Estimated APK growth: about 57 MB with arm64-v8a only, about 87 MB with all ABIs. The first run also
-writes 91,289,240 bytes to `noBackupFilesDir/vosk`. Measure the real APK at integration.
+The catalog APK of the base before speech was 18,651,475 bytes. An arm64-v8a-only APK is about
+30 MB smaller; this is calculated, not built. The first run also writes 91,289,240 bytes to
+`noBackupFilesDir/vosk`.

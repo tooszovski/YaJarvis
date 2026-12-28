@@ -13,6 +13,7 @@ class SessionEntryTest {
     private val watchers = mutableListOf<() -> Unit>()
     private val audio = object : ForegroundAudio {
         override var unreleased = false
+        override val busy = false
         override fun start(request: Request, progress: (Phase) -> Unit, report: (Completion) -> Unit) {
             operations += request.operation
             callbacks.add { result, released -> report(Completion(result, released)) }
@@ -22,6 +23,7 @@ class SessionEntryTest {
             watchers += listener
             return AutoCloseable { watchers -= listener }
         }
+        override fun settled(listener: () -> Unit) = AutoCloseable {}
     }
     private fun session() = Session(audio, { visible }, { requests++ }, { state = it })
     private val session = session()

@@ -40,9 +40,13 @@ enum class Result {
 /**
  * Visible content of one clarification: the accepted text and the result of the Rust core.
  * Keep it in transient memory only. [toString] hides the text so that it cannot reach logs by accident.
+ *
+ * [localEligible] is true only when the shared raw path of [AudioRunner] found the text as typed or recognized
+ * eligible for local commands ([LocalInput.eligible]), before normalization. Any other origin keeps the default
+ * false, and a local command coordinator then runs no grammar check on [text].
  */
-class Answer(val text: String, val result: CommandResult) {
-    override fun toString() = "Answer(length=${text.length}, ${result::class.simpleName})"
+class Answer(val text: String, val result: CommandResult, val localEligible: Boolean = false) {
+    override fun toString() = "Answer(length=${text.length}, ${result::class.simpleName}, local=$localEligible)"
 }
 
 /** One operation request. Only [Operation.TEXT] carries [text]. [toString] hides the text. */

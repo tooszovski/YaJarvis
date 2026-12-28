@@ -9,7 +9,9 @@ enum class TimerStop {
     /** The coordinator closed. */
     CLOSED,
     /** The monotonic clock went back. The remaining time is unknown, so the timer stops and never reports expiry. */
-    CLOCK_FAULT
+    CLOCK_FAULT,
+    /** An audio run of this process could not confirm its release, so the command gateway closed. Not an owner action. */
+    RELEASE_FAILED
 }
 
 /** The state of the one local timer. Times are on the [MonotonicClock]. */

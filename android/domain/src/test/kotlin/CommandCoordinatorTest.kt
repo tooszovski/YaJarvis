@@ -89,7 +89,7 @@ class CommandCoordinatorTest {
     }
 
     @Test fun onlyASettledConfirmedAnswerCounts() {
-        val answer = Answer("таймер на 5 минут", CommandResult.Unsupported)
+        val answer = trusted("таймер на 5 минут")
         val unsettled = listOf(
             State(operation = Operation.TEXT, id = 1),
             State(operation = Operation.SPEECH, id = 1),
@@ -326,6 +326,87 @@ class CommandCoordinatorTest {
         assertEquals(TimerState.Cancelled(300, TimerStop.CLOSED, 300_000), view.timer.state)
         assertEquals(Confirmation.INACTIVE, coordinator.cancelTimer())
         assertEquals(Confirmation.INACTIVE, coordinator.confirm(1))
+    }
+
+    @Test fun anAnswerWithoutTheRawPathFlagIsNeverParsed() {
+        for (text in listOf("таймер на 5 минут", "который час", "отмени таймер", "статус таймера")) {
+            val subject = ManualClocks().coordinator()
+            subject.observe(State(result = Result.ANSWER, id = 1, answer = Answer(text, CommandResult.Unsupported)))
+            val view = subject.view()
+            assertEquals(text, CommandNotice.NotSupported, view.notice)
+            assertNull(text, view.proposal)
+            subject.observe(State(result = Result.ANSWER, id = 2, answer = Answer(text, CommandResult.Unsupported, false)))
+            assertEquals(text, CommandNotice.NotSupported, subject.view().notice)
+            assertEquals(text, TimerState.Idle, subject.view().timer.state)
+        }
+    }
+
+    /** The review sequence: a running timer, a failed release, then a direct cancel tap. */
+    @Test fun aFailedReleaseStopsTheTimerAndRefusesEveryAction() {
+        val failures = listOf(
+            State(result = Result.RELEASE_FAILED, id = 2, blocked = true),
+            // `Event.Unreleased` during a run: the release state stays until the run reports.
+            State(result = Result.RELEASE_FAILED, id = 2, releasing = true, blocked = true),
+            // A stale render of a failed release still stops the timer: the failure is process-wide.
+            State(result = Result.RELEASE_FAILED, id = 0, blocked = true),
+        )
+        for (failed in failures) {
+            val clocks = ManualClocks()
+            val subject = clocks.coordinator()
+            subject.observe(answered(1, "таймер на 5 минут"))
+            assertEquals(Confirmation.EXECUTED, subject.confirm(subject.view().proposal!!.token))
+            subject.observe(answered(2, "отмени таймер"))
+            val token = subject.view().proposal!!.token
+            clocks.mono += 10_000
+            subject.observe(failed)
+            val view = subject.view()
+            val stopped = TimerState.Cancelled(300, TimerStop.RELEASE_FAILED, 290_000)
+            assertEquals(failed.toString(), stopped, view.timer.state)
+            assertNull(failed.toString(), view.proposal)
+            // No notice: the stop was not an owner action.
+            assertNull(failed.toString(), view.notice)
+            assertEquals("Таймер остановлен: освобождение аудио не подтверждено.", CommandText.timer(view.timer))
+            assertEquals(failed.toString(), Confirmation.INACTIVE, subject.cancelTimer())
+            assertEquals(failed.toString(), Confirmation.STALE, subject.confirm(token))
+            assertEquals(failed.toString(), stopped, subject.view().timer.state)
+        }
+    }
+
+    @Test fun directActionsNeedAnIdleSession() {
+        // Fail closed before the first render of `Session`.
+        assertEquals(Confirmation.INACTIVE, ManualClocks().coordinator().cancelTimer())
+        val next = running(300)
+        val busy = listOf(
+            State(operation = Operation.TEXT, id = next),
+            State(operation = Operation.SPEECH, id = next + 1),
+            State(result = Result.STOPPED, id = next + 1, releasing = true),
+        )
+        for (state in busy) {
+            coordinator.observe(state)
+            assertEquals(state.toString(), Confirmation.INACTIVE, coordinator.cancelTimer())
+            assertTrue(state.toString(), coordinator.view().timer.running)
+        }
+        // The release ended. The idle `Session` admits the direct cancel tap again.
+        coordinator.observe(State(result = Result.STOPPED, id = next + 1))
+        assertEquals(Confirmation.EXECUTED, coordinator.cancelTimer())
+        assertEquals(TimerState.Cancelled(300, TimerStop.USER, 300_000), coordinator.view().timer.state)
+        assertEquals(CommandNotice.TimerCancelled, coordinator.view().notice)
+    }
+
+    @Test fun aStaleRenderOfAnEarlierRunIsIgnored() {
+        val old = answered(1, "таймер на 5 минут")
+        coordinator.observe(old)
+        val first = proposal()
+        coordinator.observe(State(operation = Operation.SPEECH, id = 2))
+        assertNull(coordinator.view().proposal)
+        // A late render of run 1 brings back no proposal and admits no action during run 2.
+        coordinator.observe(old)
+        coordinator.observe(answered(1, "таймер на 10 секунд"))
+        assertNull(coordinator.view().proposal)
+        assertEquals(Confirmation.STALE, coordinator.confirm(first.token))
+        assertEquals(Confirmation.INACTIVE, coordinator.cancelTimer())
+        coordinator.observe(answered(2, "таймер на 10 секунд"))
+        assertEquals(AssistantIntent.StartTimer(10), proposal().action)
     }
 
     @Test fun texts() {

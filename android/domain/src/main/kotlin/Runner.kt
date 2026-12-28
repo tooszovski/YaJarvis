@@ -637,10 +637,14 @@ class AudioRunner(
         }
     }
 
-    /** The shared path of typed text and transcripts: one validation, one [Clarifier], no truncation. */
+    /**
+     * The shared path of typed text and transcripts: one validation, one [Clarifier], no truncation.
+     * The local command eligibility comes from [raw] before [Clarifier.accept]; only the flag leaves this call.
+     */
     private fun clarify(run: Run, raw: String): Outcome {
+        val local = LocalInput.eligible(raw)
         val text = Clarifier.accept(raw) ?: return Outcome(Result.INVALID_INPUT)
-        val clarifier = clarifier ?: return Outcome(Result.ANSWER, Answer(text, CommandResult.Unavailable))
+        val clarifier = clarifier ?: return Outcome(Result.ANSWER, Answer(text, CommandResult.Unavailable, local))
         run.phase(Phase.CLARIFYING)
         run.ensureActive()
         val result = try {
@@ -650,7 +654,7 @@ class AudioRunner(
         }
         // A cancellation during the call drops its late result.
         run.ensureActive()
-        return Outcome(Result.ANSWER, Answer(text, result))
+        return Outcome(Result.ANSWER, Answer(text, result, local))
     }
 
     companion object {

@@ -1,6 +1,5 @@
 package local.yajarvis.command
 
-import local.yajarvis.session.Answer
 import local.yajarvis.session.CommandResult
 import local.yajarvis.session.Completion
 import local.yajarvis.session.Event
@@ -19,8 +18,9 @@ class CommandSessionPathTest {
     private val audio = ScriptedAudio()
     private val session = Session(audio, foreground = { true }, request = {}, render = coordinator::observe)
 
+    /** The completion of the trusted raw path; [CommandRunnerPathTest] covers the real `AudioRunner`. */
     private fun answer(text: String, result: CommandResult = CommandResult.Unsupported) =
-        Completion(Result.ANSWER, true, Answer(text, result))
+        Completion(Result.ANSWER, true, trusted(text, result))
 
     @Test fun typedTextAndSpeechReachTheSameProposal() {
         session.dispatch(Event.Text("Поставь таймер на 5 минут."))

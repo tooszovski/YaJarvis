@@ -16,10 +16,19 @@ import local.yajarvis.session.State
  * 2. [CommandResult.Reply]: the question is shown. The text is not parsed, and nothing runs.
  * 3. [CommandResult.Error], [CommandResult.Failed], [CommandResult.Unavailable], [CommandResult.Malformed]:
  *    "Команда не выполнена". Nothing runs, also when the text matches the grammar.
- * 4. [CommandResult.Unsupported]: [IntentParser] checks the accepted text. Unsupported alone permits nothing:
- *    without a full intent the outcome is [CommandNotice.NotSupported].
+ * 4. [CommandResult.Unsupported]: [IntentParser] checks the accepted text only if [Answer.localEligible] is true.
+ *    The shared raw path of `AudioRunner` sets that flag before normalization; an answer without it (any other
+ *    origin) is [CommandNotice.NotSupported]. Unsupported alone permits nothing: without a full intent the outcome
+ *    is [CommandNotice.NotSupported].
  * 5. A [AssistantIntent.Query] shows its local result at once. An [AssistantIntent.Action] becomes a [Proposal];
  *    it runs only through [confirm] with the proposal token, once, within [proposalMillis], while the screen is active.
+ *
+ * Admission: the coordinator keeps the last observed `Session` state. [confirm] and [cancelTimer] run an action only
+ * while that state has no operation, no release in progress and no failed release, and while the screen is active.
+ * A state with a lower [State.id] than an earlier one is a stale render and changes nothing. A state with
+ * [State.blocked] (a failed release) at once drops a waiting proposal and stops a running timer with
+ * [TimerStop.RELEASE_FAILED]; that is not an owner action and shows no notice. [leave] and [close] stay independent
+ * of admission.
  *
  * Integration (app module, main thread only; the class is not thread-safe):
  * 1. Create one coordinator per command screen instance, before its `Session`. Keep it out of saved state:
@@ -51,6 +60,10 @@ class CommandCoordinator(
     private val timer = LocalTimer(monotonic)
     private var active = false
     private var closed = false
+    /** The last observed `Session` state admits an action. False until the first [observe]: fail closed. */
+    private var admitted = false
+    /** The highest [State.id] observed. A lower id is a stale render of an earlier run. */
+    private var latest = Long.MIN_VALUE
     /** The last answer this coordinator took. Identity, not equality: each run creates a new [Answer]. */
     private var source: Answer? = null
     private var reply: String? = null
@@ -84,9 +97,19 @@ class CommandCoordinator(
      * Takes each [State] that `Session` renders. Evaluates a settled answer once; a repeated render of the same
      * answer changes nothing. An answer that arrives while the screen is not active is dropped and never evaluated
      * later. A state without a settled answer (a new run, Clear, an interruption, an error) clears the outcome.
+     * A state with a lower [State.id] than an earlier state is stale and changes nothing else. A failed release
+     * ([State.blocked]) also stops a running timer; this applies to every state, also a stale one.
      */
     fun observe(state: State) {
         if (closed) return
+        if (state.blocked) {
+            admitted = false
+            clearOutcome()
+            timer.cancel(TimerStop.RELEASE_FAILED)
+        }
+        if (state.id < latest) return
+        latest = state.id
+        admitted = state.operation == null && !state.releasing && !state.blocked
         val answer = state.answer
         val settled = state.operation == null && !state.releasing && !state.blocked && state.result == Result.ANSWER
         if (!settled || answer == null) return clearOutcome()
@@ -102,6 +125,7 @@ class CommandCoordinator(
         val held = pending
         if (held == null || held.proposal.token != token) return Confirmation.STALE
         pending = null
+        if (!admitted) return Confirmation.INACTIVE
         if (!fresh(held, monotonic.millis())) {
             notice = CommandNotice.ProposalExpired
             return Confirmation.EXPIRED
@@ -119,9 +143,12 @@ class CommandCoordinator(
         return true
     }
 
-    /** The explicit tap on the timer card. Also drops a waiting proposal, so a later confirmation finds nothing. */
+    /**
+     * The explicit tap on the timer card. Also drops a waiting proposal, so a later confirmation finds nothing.
+     * Refused with [Confirmation.INACTIVE] unless the last `Session` state admits an action (see the class comment).
+     */
     fun cancelTimer(): Confirmation {
-        if (closed || !active) return Confirmation.INACTIVE
+        if (closed || !active || !admitted) return Confirmation.INACTIVE
         pending = null
         return cancel()
     }
@@ -141,7 +168,8 @@ class CommandCoordinator(
     private fun evaluate(answer: Answer) {
         when (val result = answer.result) {
             is CommandResult.Reply -> reply = result.text
-            CommandResult.Unsupported -> handle(IntentParser.parse(answer.text))
+            // Fail closed: without the raw-path flag the text is never parsed.
+            CommandResult.Unsupported -> handle(if (answer.localEligible) IntentParser.parse(answer.text) else null)
             is CommandResult.Failed, CommandResult.Malformed, CommandResult.Unavailable, CommandResult.Error ->
                 notice = CommandNotice.NotExecuted
         }

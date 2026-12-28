@@ -1,10 +1,13 @@
 package local.yajarvis.command
 
 import local.yajarvis.session.Clarifier
+import local.yajarvis.session.LocalInput
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IntentParserTest {
@@ -124,6 +127,59 @@ class IntentParserTest {
         assertEquals(Clarifier.LIMIT + 1, overLimit.length)
         assertNull(IntentParser.parse(overLimit))
         for (text in listOf("", " ", cp(0xDC00))) assertNull(IntentParser.parse(text))
+    }
+
+    @Test fun onlySpaceIsAllowedAsOuterPadding() {
+        val text = "таймер на 5 минут"
+        for (raw in listOf(" $text", "$text ", "   $text   ")) {
+            assertEquals(raw, timer(300), IntentParser.parse(raw))
+            assertTrue(raw, LocalInput.eligible(raw))
+        }
+        val trimmedByTheClarifier = listOf(
+            cp(0x000A) + text + cp(0x0009), // the review case: line break, then tab
+            cp(0x0009) + text, text + cp(0x0009),
+            cp(0x000A) + text, text + cp(0x000A),
+            cp(0x000D) + cp(0x000A) + text,
+            cp(0x00A0) + text, text + cp(0x00A0), // no-break space
+            " " + cp(0x0009) + text + " ", " " + text + cp(0x000A) + " ",
+            cp(0x2003) + text, // em space
+            cp(0x3000) + text, // ideographic space
+            cp(0x2028) + text, // line separator
+            cp(0x000B) + text, cp(0x000C) + text, cp(0x001F) + text,
+        )
+        for (raw in trimmedByTheClarifier) {
+            assertNull(raw, IntentParser.parse(raw))
+            assertFalse(raw, LocalInput.eligible(raw))
+            // The 0.4 check of the clarification still takes the trimmed text: only the local grammar is stricter.
+            assertEquals(raw, text, Clarifier.accept(raw))
+        }
+        val notTrimmed = listOf(
+            cp(0x0000) + text, text + cp(0x0000), cp(0x0085) + text, // NUL, next line
+            cp(0xFEFF) + text, text + cp(0x200B), cp(0x200E) + text, // BOM, zero width space, LRM
+        )
+        for (raw in notTrimmed) {
+            assertNull(raw, IntentParser.parse(raw))
+            assertFalse(raw, LocalInput.eligible(raw))
+        }
+    }
+
+    @Test fun theLimitCountsTheOuterPadding() {
+        val text = "таймер на 5 минут"
+        val atLimit = " ".repeat(Clarifier.LIMIT - text.length) + text
+        assertEquals(Clarifier.LIMIT, atLimit.length)
+        assertEquals(timer(300), IntentParser.parse(atLimit))
+        val split = " ".repeat(100) + text + " ".repeat(Clarifier.LIMIT - text.length - 100)
+        assertEquals(Clarifier.LIMIT, split.length)
+        assertEquals(timer(300), IntentParser.parse(split))
+        for (over in listOf(" $atLimit", "$atLimit ", " $split")) {
+            assertEquals(Clarifier.LIMIT + 1, over.length)
+            assertNull(IntentParser.parse(over))
+            assertFalse(LocalInput.eligible(over))
+            // The clarification still trims first and accepts it, as in 0.4.
+            assertEquals(text, Clarifier.accept(over))
+        }
+        assertFalse(LocalInput.eligible(" ".repeat(Clarifier.LIMIT * 4) + text))
+        for (blank in listOf("", " ", "   ")) assertFalse(LocalInput.eligible(blank))
     }
 
     @Test fun startTimerKeepsItsBounds() {

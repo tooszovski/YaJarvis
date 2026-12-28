@@ -1,6 +1,7 @@
 package local.yajarvis.command
 
 import local.yajarvis.session.Clarifier
+import local.yajarvis.session.LocalInput
 
 /**
  * The strict grammar of local commands. Typed text and Vosk transcripts take the same path.
@@ -16,7 +17,9 @@ import local.yajarvis.session.Clarifier
  * "секунда" or "минута". The parser does not check grammatical agreement between N and <unit>; the proposal shows the
  * parsed duration before anything runs.
  *
- * Normalization is narrow on purpose. The text passes [Clarifier.accept] first. One final '.', '!' or '?' is removed.
+ * Normalization is narrow on purpose. The raw text first passes [LocalInput.eligible]: at most [Clarifier.LIMIT]
+ * UTF-16 code units with its padding, and outer padding of U+0020 only. An outer tab, line break, no-break space or
+ * control character rejects the text before any trim. Then the text passes [Clarifier.accept]. One final '.', '!' or '?' is removed.
  * Upper-case Cyrillic becomes lower case, and "ё" becomes "е". Runs of U+0020 separate words. Any other character
  * rejects the whole text: a sign ("-5" never becomes "5"), a decimal mark, a non-ASCII digit, a Latin look-alike,
  * a control or invisible character, a tab, a line break or an emoji. No fuzzy match, no substring match, no lead
@@ -47,8 +50,13 @@ object IntentParser {
         "сто" to 100, "двести" to 200, "триста" to 300, "четыреста" to 400, "пятьсот" to 500, "шестьсот" to 600,
     )
 
-    /** Returns the one intent that the whole [text] expresses, or null. Never throws for any input. */
+    /**
+     * Returns the one intent that the whole raw [text] expresses, or null. Never throws for any input.
+     * [text] must be the raw input; [CommandCoordinator] parses an accepted [local.yajarvis.session.Answer.text] only
+     * when the raw path marked it [local.yajarvis.session.Answer.localEligible].
+     */
     fun parse(text: String): AssistantIntent? {
+        if (!LocalInput.eligible(text)) return null
         val accepted = Clarifier.accept(text) ?: return null
         val words = words(accepted) ?: return null
         return match(words)

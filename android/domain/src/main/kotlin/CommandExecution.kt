@@ -49,7 +49,10 @@ enum class Confirmation {
     EXPIRED,
     /** No proposal with this token waits: a duplicate tap, a newer attempt or a cleared screen. Nothing ran. */
     STALE,
-    /** The command screen is not in the foreground, or the coordinator closed. Nothing ran. */
+    /**
+     * The command screen is not in the foreground, the coordinator closed, or the last `Session` state does not
+     * admit an action: a run or a release is in progress, or a release failed. Nothing ran.
+     */
     INACTIVE
 }
 
@@ -104,6 +107,7 @@ object CommandText {
             TimerStop.USER -> "Таймер отменён."
             TimerStop.LEFT_SCREEN, TimerStop.CLOSED -> "Таймер отменён: экран команд был закрыт."
             TimerStop.CLOCK_FAULT -> "Таймер остановлен: сбой часов."
+            TimerStop.RELEASE_FAILED -> "Таймер остановлен: освобождение аудио не подтверждено."
         }
     }
 

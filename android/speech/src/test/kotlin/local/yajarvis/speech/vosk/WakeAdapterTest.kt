@@ -181,11 +181,13 @@ class WakeAdapterTest {
     }
 
     @Test fun throwingCancelCallbackCountsAsCancel() {
-        val fake = Fake()
-        var calls = 0
-        val opening = WakeAdapter(fake).open { if (++calls == 3) throw IllegalStateException("ui") else false }
-        assertEquals(refused(WakeRefusal.CANCELLED), opening)
-        assertEquals("model.close", fake.log.last())
+        for ((poll, expected) in listOf(3 to listOf("verify"), 4 to listOf("verify", "model.open", "model.close"))) {
+            val fake = Fake()
+            var calls = 0
+            val opening = WakeAdapter(fake).open { if (++calls == poll) throw IllegalStateException("ui") else false }
+            assertEquals(refused(WakeRefusal.CANCELLED), opening)
+            assertEquals("poll $poll", expected, fake.log)
+        }
     }
 
     @Test fun cancelBeforeOpenTouchesNothing() {

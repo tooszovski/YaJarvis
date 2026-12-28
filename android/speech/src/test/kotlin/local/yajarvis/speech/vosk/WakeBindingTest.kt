@@ -116,11 +116,12 @@ class WakeBindingTest {
         val forbidden = listOf(
             "setGrammar", "finalResult", "FinalResult", "partialResult", "PartialResult", "setWords",
             "setPartialWords", "vosk_recognizer_new(", "reset()", "Log.", "println", "printStackTrace",
-            "Transcript", "Decoder("
+            "Transcript"
         )
         for (name in listOf("VoskWake.kt", "WakeNatives.kt", "WakeResultJson.kt")) {
             val text = source(name)
             for (call in forbidden) assertFalse("$name contains $call", text.contains(call))
+            assertFalse("$name invokes the unrestricted Decoder", Regex("""\bDecoder\(""").containsMatchIn(text))
         }
     }
 }

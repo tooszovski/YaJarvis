@@ -92,7 +92,7 @@ class ModelStoreVerifyTest {
         for (extra in extras) {
             val root = tmp.newFolder()
             val dir = ModelStore(root, assets()).stageVerified().dir
-            val file = File(dir, extra).apply { parentFile.mkdirs(); writeText("x") }
+            val file = File(dir, extra).apply { requireNotNull(parentFile).mkdirs(); writeText("x") }
             expectRefused(extra) { ModelStore(root, assets()).stageVerified() }
             assertEquals(extra, "x", file.readText())
             assertTrue(extra, File(dir, "graph/Gr.fst").isFile)

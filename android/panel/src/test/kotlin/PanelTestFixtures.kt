@@ -42,9 +42,9 @@ class PanelFixture(
 val WRITE_HEADERS: List<Pair<String, String>> =
     listOf("Origin" to PanelApi.ORIGIN, "X-YaJarvis" to "1", "Content-Type" to "application/json")
 
-fun getRequest(path: String, headers: List<Pair<String, String>> = emptyList()) = PanelRequest("GET", path, headers)
+internal fun getRequest(path: String, headers: List<Pair<String, String>> = emptyList()) = PanelRequest("GET", path, headers)
 
-fun putRequest(body: String, headers: List<Pair<String, String>> = WRITE_HEADERS) =
+internal fun putRequest(body: String, headers: List<Pair<String, String>> = WRITE_HEADERS) =
     PanelRequest("PUT", PanelApi.SETTINGS_PATH, headers, body.toByteArray(Charsets.UTF_8))
 
 fun String.occurrences(part: String): Int {

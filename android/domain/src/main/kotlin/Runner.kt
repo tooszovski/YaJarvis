@@ -137,6 +137,30 @@ class ReleaseGate {
 }
 
 /**
+ * Resources of one run in acquisition order. [released] turns false at the first failed release.
+ * Used only on the shared worker by [AudioRunner] and [BackgroundMicRunner].
+ */
+internal class Owned {
+    private val stack = ArrayDeque<Release>()
+    var released = true
+
+    val depth get() = stack.size
+
+    fun add(release: Release) = stack.addLast(release)
+
+    /** Attempts every release above [depth], newest first, also after a failure. */
+    fun releaseTo(depth: Int) {
+        while (stack.size > depth) {
+            try {
+                stack.removeLast().release()
+            } catch (_: Throwable) {
+                released = false
+            }
+        }
+    }
+}
+
+/**
  * Runs each operation on [worker], which must be serial and shared by the whole process.
  * The run that acquires a resource is its only owner and releases it on the worker before
  * it reports. Each run reports exactly once through [deliver]: the result, whether every
@@ -186,27 +210,6 @@ class AudioRunner(
 
         /** Waits up to [millis]. Returns false if the run was cancelled. */
         fun pause(millis: Long) = !wake.await(millis, TimeUnit.MILLISECONDS)
-    }
-
-    /** Resources of one run in acquisition order. [released] turns false at the first failed release. */
-    private class Owned {
-        private val stack = ArrayDeque<Release>()
-        var released = true
-
-        val depth get() = stack.size
-
-        fun add(release: Release) = stack.addLast(release)
-
-        /** Attempts every release above [depth], newest first, also after a failure. */
-        fun releaseTo(depth: Int) {
-            while (stack.size > depth) {
-                try {
-                    stack.removeLast().release()
-                } catch (_: Throwable) {
-                    released = false
-                }
-            }
-        }
     }
 
     private class Outcome(val result: Result, val answer: Answer? = null)

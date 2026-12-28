@@ -16,8 +16,8 @@ android {
         minSdk = 30
         applicationId = "local.yajarvis.kotlin"
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
     }
     buildFeatures {
         compose = true

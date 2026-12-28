@@ -1,0 +1,86 @@
+package local.yajarvis.kotlin.app
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.os.SystemClock
+import local.yajarvis.session.ProbeStage
+import local.yajarvis.session.ProbeState
+
+/**
+ * The ongoing notification of the background probe: the visible indicator, the countdown and Stop.
+ * The probe refuses to start, and stops, when the platform does not show this notification.
+ */
+internal object BackgroundMicNotification {
+    const val ID = 4401
+    private const val CHANNEL = "background-mic-probe"
+
+    fun ensureChannel(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager.getNotificationChannel(CHANNEL) != null) return
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Проверка фонового микрофона", NotificationManager.IMPORTANCE_LOW)
+        )
+    }
+
+    /** Notification permission (API 33+), app notifications and the channel are on. */
+    fun allowed(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return false
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled()) return false
+        val channel = manager.getNotificationChannel(CHANNEL) ?: return false
+        return channel.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    /** The notification is among the active notifications of this app. */
+    fun posted(context: Context): Boolean = try {
+        context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == ID }
+    } catch (_: RuntimeException) {
+        false
+    }
+
+    fun build(context: Context, state: ProbeState): Notification {
+        val capture = state.stage == ProbeStage.CAPTURE_STARTING || state.stage == ProbeStage.CAPTURE
+        val text = when {
+            state.stage == ProbeStage.RELEASING -> "Освобождаю микрофон…"
+            capture -> "Микрофон читается без сохранения и распознавания, до 30 с. «Стоп» завершает."
+            else -> "Пробный запуск. Микрофон закрыт. «Стоп» завершает."
+        }
+        val builder = Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.launcher)
+            .setContentTitle("Ярвис · фоновый микрофон")
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_SERVICE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Without it the platform may delay the notification of a new foreground service by up to 10 s.
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        val remaining = state.deadline - SystemClock.elapsedRealtime()
+        if (state.stage != ProbeStage.RELEASING && remaining > 0) {
+            // The countdown is shown in wall time; the probe enforces the monotonic deadline itself.
+            builder.setWhen(System.currentTimeMillis() + remaining)
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+        }
+        if (state.stage != ProbeStage.RELEASING) {
+            val stop = PendingIntent.getService(
+                context, 0, BackgroundMicService.stopIntent(context, state.generation),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT
+            )
+            builder.addAction(Notification.Action.Builder(null as Icon?, "Стоп", stop).build())
+        }
+        return builder.build()
+    }
+}

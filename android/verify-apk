@@ -28,12 +28,46 @@ PYTHONDONTWRITEBYTECODE=1 python3 -I app/third_party_notices.py check-apk "$apk"
 "$b/zipalign" -c -P 16 4 "$apk"
 "$b/aapt" dump badging "$apk" > "$tmp/badging"
 "$b/aapt" dump xmltree "$apk" AndroidManifest.xml > "$tmp/manifest"
-grep -F "package: name='local.yajarvis.kotlin' versionCode='3' versionName='0.3'" "$tmp/badging"
+grep -F "package: name='local.yajarvis.kotlin' versionCode='4' versionName='0.4'" "$tmp/badging"
 grep -Fx "sdkVersion:'30'" "$tmp/badging"
 grep -Fx "targetSdkVersion:'35'" "$tmp/badging"
 grep -F "launchable-activity: name='local.yajarvis.kotlin.app.MainActivity'" "$tmp/badging"
-test "$(grep '^uses-permission' "$tmp/badging")" = "uses-permission: name='android.permission.RECORD_AUDIO'"
-if grep -E 'E: (receiver|service)|android:debuggable|E: uses-permission-sdk' "$tmp/manifest"; then exit 1; fi
+# Exact permission allowlist: the microphone, and the visible microphone foreground service of the probe.
+permissions=$(grep '^uses-permission' "$tmp/badging" | LC_ALL=C sort)
+expected=$(printf '%s\n' \
+  "uses-permission: name='android.permission.FOREGROUND_SERVICE'" \
+  "uses-permission: name='android.permission.FOREGROUND_SERVICE_MICROPHONE'" \
+  "uses-permission: name='android.permission.POST_NOTIFICATIONS'" \
+  "uses-permission: name='android.permission.RECORD_AUDIO'" | LC_ALL=C sort)
+test "$permissions" = "$expected" || { echo "Unexpected permission set: $permissions" >&2; exit 1; }
+if grep -E 'E: receiver|android:debuggable|E: uses-permission-sdk' "$tmp/manifest"; then exit 1; fi
+# Exactly one service: the unexported microphone foreground service of the background probe.
+python3 -I - "$tmp/manifest" <<'PY'
+import re
+import sys
+from pathlib import Path
+elements = []
+for line in Path(sys.argv[1]).read_text().splitlines():
+    element = re.match(r'^\s*E: ([\w-]+)', line)
+    if element:
+        elements.append((element.group(1), {}))
+        continue
+    attribute = re.match(r'^\s*A: (?:[\w-]+:)?([\w-]+)\(0x[0-9a-f]+\)=(.*)$', line)
+    if attribute and elements:
+        elements[-1][1][attribute.group(1)] = attribute.group(2)
+services = [attributes for name, attributes in elements if name == 'service']
+if len(services) != 1:
+    sys.exit(f'Expected exactly one service, found {len(services)}')
+service = services[0]
+if not service.get('name', '').startswith('"local.yajarvis.kotlin.app.BackgroundMicService"'):
+    sys.exit('Unexpected service ' + service.get('name', '<none>'))
+if service.get('exported') != '(type 0x12)0x0':
+    sys.exit('The probe service must be unexported')
+if service.get('foregroundServiceType') != '(type 0x11)0x80':
+    sys.exit('The probe service must have only foregroundServiceType microphone')
+if any(name == 'receiver' for name, _ in elements):
+    sys.exit('Unexpected receiver')
+PY
 icon=$(sed -n "s/^application-icon-160:'\(.*\)'/\1/p" "$tmp/badging")
 "$b/aapt" dump xmltree "$apk" "$icon" > "$tmp/icon"
 grep 'E: vector' "$tmp/icon"

@@ -4,9 +4,14 @@ import android.Manifest
 import android.content.ClipData
 import android.content.Context
 import android.content.ClipboardManager
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -22,13 +27,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import local.yajarvis.audio.AudioRuntime
 import local.yajarvis.audio.androidAudio
 import local.yajarvis.nativeintegration.NativeClarifier
+import local.yajarvis.session.BackgroundMicProbe
 import local.yajarvis.session.Clarifier
 import local.yajarvis.session.CommandResult
 import local.yajarvis.session.Event
 import local.yajarvis.session.Operation
 import local.yajarvis.session.Phase
+import local.yajarvis.session.ProbeResult
+import local.yajarvis.session.ProbeStage
+import local.yajarvis.session.ProbeState
 import local.yajarvis.session.Session
 import local.yajarvis.session.Stop
 import local.yajarvis.session.State
@@ -70,7 +80,30 @@ class MainActivity : ComponentActivity() {
     private fun allowed() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED
 
+    /** The visible notification of the background probe needs this permission on API 33+. Approval starts nothing. */
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    private fun notificationsGranted() = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
     private lateinit var session: Session
+
+    /** The process-wide probe owner. This Activity only reads it and forwards explicit taps. */
+    private lateinit var probe: BackgroundMicProbe
+    private var probeState by mutableStateOf(ProbeState())
+    private var probeWatch: AutoCloseable? = null
+    private var now by mutableStateOf(0L)
+    private val ticker = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            probe.tick()
+            now = SystemClock.elapsedRealtime()
+            ticker.postDelayed(this, 500)
+        }
+    }
+
+    /** A tap counts only in a resumed Activity with window focus. */
+    private fun visible() = resumed && hasWindowFocus()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,6 +118,9 @@ class MainActivity : ComponentActivity() {
                 granted = allowed()
             }
         )
+        // Recreation reads the probe state only. Nothing starts from recreation, a permission result or a notification.
+        probe = AudioRuntime.probe(this)
+        probeWatch = probe.watch { probeState = it }
         setContent {
             // Only the screen choice is saved. Content is never saved.
             var audio by rememberSaveable { mutableStateOf(false) }
@@ -92,6 +128,8 @@ class MainActivity : ComponentActivity() {
                 // Back stops a run. During a release it does nothing, so the release status stays on the screen.
                 if (state.operation != null) interrupt(Stop.BACK) else if (!state.releasing) audio = false
             }
+            // Composed later, so it wins: Back stops an active background probe first. During its release it does nothing.
+            BackHandler(enabled = probeState.active) { probe.stopActive(ProbeResult.BACK) }
             if (!audio) {
                 CommandScreen(state, command, granted, BuildConfig.VERSION_NAME, edit = ::edit, submit = ::submit,
                     speak = { dispatch(Event.Speech(allowed())) }, stop = { interrupt(Stop.USER) },
@@ -102,12 +140,46 @@ class MainActivity : ComponentActivity() {
                     })
                 return@setContent
             }
-            AudioScreen(state, granted, BuildConfig.VERSION_NAME, ::dispatch, ::closeProcess, { audio = false }) {
+            val actions = ProbeActions(::startDry, ::confirmProbe, ::startCapture, ::stopProbe)
+            AudioScreen(state, granted, BuildConfig.VERSION_NAME, probeState, now, actions, ::dispatch, ::closeProcess,
+                { audio = false }) {
                 getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("YaJarvis", state.summary(BuildConfig.VERSION_NAME)))
                 Toast.makeText(this, "Статус скопирован", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    /** Dry stage: the service and its notification, no microphone. Missing permissions are requested; a new tap is needed. */
+    private fun startDry() {
+        if (!state.idle) return
+        if (!allowed()) return request.launch(Manifest.permission.RECORD_AUDIO)
+        if (!notificationsGranted()) return notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val generation = probe.requestDry(visible(), allowed()) ?: return
+        launchProbe(generation, BackgroundMicService.dryIntent(this, generation))
+    }
+
+    /** The user saw the notification and its Stop after Home. Consent stays in memory only, for one capture. */
+    private fun confirmProbe() {
+        probe.confirm(probeState.generation, visible())
+    }
+
+    /** A separate visible tap after the confirmation. The service opens the microphone only after its notification is posted. */
+    private fun startCapture() {
+        if (!state.idle) return
+        val generation = probe.requestCapture(visible(), allowed()) ?: return
+        launchProbe(generation, BackgroundMicService.captureIntent(this, generation))
+    }
+
+    private fun stopProbe() = probe.stop(probeState.generation, ProbeResult.STOPPED)
+
+    private fun launchProbe(generation: Long, intent: Intent) {
+        val started = try {
+            startService(intent) != null
+        } catch (_: RuntimeException) {
+            false
+        }
+        if (!started) probe.stop(generation, ProbeResult.FOREGROUND_REFUSED)
     }
 
     /**
@@ -147,6 +219,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         resumed = true
         granted = allowed()
+        ticker.removeCallbacks(tick)
+        ticker.post(tick)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -160,18 +234,109 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         resumed = false
+        ticker.removeCallbacks(tick)
         interrupt(Stop.PAUSE)
         super.onPause()
     }
 
     override fun onStop() {
+        // Home during the dry stage completes the first half of the handshake. It never stops the probe.
+        probe.left(probeState.generation)
         interrupt(Stop.BACKGROUND)
         super.onStop()
     }
 
+    /** Scoped teardown: this Activity closes its own session and its own probe listener, never the process-wide probe. */
     override fun onDestroy() {
+        ticker.removeCallbacks(tick)
+        probeWatch?.close()
+        probeWatch = null
         session.close()
         super.onDestroy()
+    }
+}
+
+private class ProbeActions(
+    val dry: () -> Unit,
+    val confirm: () -> Unit,
+    val capture: () -> Unit,
+    val stop: () -> Unit
+)
+
+private fun probeOutcome(result: ProbeResult): String = when (result) {
+    ProbeResult.READY -> "Готов"
+    ProbeResult.COMPLETED -> "Кадры с сигналом шли до конца срока"
+    ProbeResult.STOPPED -> "Остановлено"
+    ProbeResult.BACK -> "Остановлено кнопкой Back"
+    ProbeResult.TASK_REMOVED -> "Задача закрыта"
+    ProbeResult.SCREEN_OFF -> "Экран выключен"
+    ProbeResult.DEADLINE -> "Время пробного запуска вышло"
+    ProbeResult.EXPIRED -> "Время запуска или подтверждения вышло"
+    ProbeResult.MIC_PERMISSION -> "Нет доступа к микрофону"
+    ProbeResult.NOTIFICATION -> "Уведомление скрыто или запрещено"
+    ProbeResult.NOT_VISIBLE -> "Уведомление не показано · микрофон не открывался"
+    ProbeResult.FOREGROUND_REFUSED -> "Система не разрешила службу микрофона"
+    ProbeResult.MUTED -> "Система сообщает mute микрофона"
+    ProbeResult.SILENCED -> "Система заглушила запись приложения"
+    ProbeResult.ROUTE_CHANGED -> "Сменилось устройство ввода"
+    ProbeResult.ZERO_PCM_UNKNOWN -> "Только нули · причина неизвестна"
+    ProbeResult.NO_FRAMES -> "Нет кадров 1 с"
+    ProbeResult.BUSY -> "Идёт другая операция. Повтори позже."
+    ProbeResult.ERROR -> "Ошибка аудио"
+    ProbeResult.RELEASE_FAILED -> "Микрофон не освобождён"
+}
+
+private const val PROBE_INFO = "Диагностика: получает ли приложение звук микрофона, когда оно свёрнуто. " +
+    "Сначала пробный запуск без записи: появится уведомление с отсчётом и кнопкой «Стоп». " +
+    "Нажми Home, найди уведомление, вернись и подтверди. Затем отдельное нажатие читает микрофон до 30 с. " +
+    "Звук не сохраняется и не распознаётся, остаются только счётчики. Если уведомление не видно, проверка завершается. " +
+    "Выключение экрана, Back, «Стоп», закрытие задачи, отзыв разрешения, mute и смена устройства ввода тоже завершают её."
+
+private const val CAPTURE_INFO = "Следующее нажатие откроет микрофон до 30 с. Пока идёт проверка, приложение читает " +
+    "микрофон без сохранения, и уведомление со «Стоп» остаётся видимым. Если уведомление пропадёт или погаснет экран, " +
+    "проверка завершится."
+
+@Composable
+private fun ProbePanel(probe: ProbeState, now: Long, idle: Boolean, actions: ProbeActions) {
+    val seconds = ((probe.deadline - now).coerceAtLeast(0) + 999) / 1000
+    Text("Фоновый микрофон · диагностика", color = MaterialTheme.colorScheme.primary)
+    when (probe.stage) {
+        ProbeStage.IDLE -> {
+            Text(PROBE_INFO)
+            if (probe.result != ProbeResult.READY) Text(probeOutcome(probe.result))
+            val c = probe.counters
+            if (c.chunks > 0 || c.emptyReads > 0) {
+                Text("Фрагментов ${c.chunks} · сэмплов ${c.samples} · пустых чтений ${c.emptyReads}")
+            }
+            OutlinedButton(actions.dry, Modifier.heightIn(min = 56.dp), enabled = idle && !probe.blocked) {
+                Text("Пробный запуск · без записи")
+            }
+        }
+        ProbeStage.DRY_STARTING, ProbeStage.CAPTURE_STARTING -> {
+            Text("Показываю уведомление…")
+            Button(actions.stop, Modifier.heightIn(min = 56.dp)) { Text("Стоп") }
+        }
+        ProbeStage.DRY -> {
+            Text(
+                if (probe.left) "Видно ли уведомление «Ярвис · фоновый микрофон» с отсчётом и кнопкой «Стоп»? · $seconds с"
+                else "Микрофон закрыт. Нажми Home, найди уведомление «Ярвис · фоновый микрофон» с кнопкой «Стоп» " +
+                    "и вернись · $seconds с"
+            )
+            if (probe.left) {
+                Button(actions.confirm, Modifier.heightIn(min = 56.dp)) { Text("Вижу уведомление и «Стоп»") }
+            }
+            OutlinedButton(actions.stop) { Text("Стоп") }
+        }
+        ProbeStage.CONFIRMED -> {
+            Text("$CAPTURE_INFO Подтверждение действует $seconds с.")
+            Button(actions.capture, Modifier.heightIn(min = 56.dp), enabled = idle) { Text("Читать микрофон · до 30 с") }
+            OutlinedButton(actions.stop) { Text("Отмена") }
+        }
+        ProbeStage.CAPTURE -> {
+            Text("Читаю микрофон без сохранения · осталось $seconds с. Можно нажать Home.")
+            Button(actions.stop, Modifier.heightIn(min = 56.dp)) { Text("Стоп") }
+        }
+        ProbeStage.RELEASING -> Text("Освобождаю микрофон…")
     }
 }
 
@@ -217,6 +382,9 @@ private fun AudioScreen(
     state: State,
     granted: Boolean,
     version: String,
+    probe: ProbeState,
+    now: Long,
+    actions: ProbeActions,
     send: (Event) -> Unit,
     exit: () -> Unit,
     commands: () -> Unit,
@@ -227,7 +395,8 @@ private fun AudioScreen(
         Operation.MIC -> "Проверяю микрофон…"
         Operation.TONE -> "Воспроизвожу тон…"
         Operation.SPEECH, Operation.TEXT -> phase(state.phase)
-        null -> if (state.releasing) "Освобождаю аудио…"
+        null -> if (probe.active) "Идёт проверка фонового микрофона"
+            else if (state.releasing) "Освобождаю аудио…"
             else if (state.result == Result.READY && granted) "Готов к проверке"
             else outcome(state.result, granted)
     }
@@ -240,7 +409,8 @@ private fun AudioScreen(
             ) {
                 Text("Ярвис   /   Аудио $version", color = MaterialTheme.colorScheme.primary)
                 Text(caption, style = MaterialTheme.typography.headlineMedium)
-                if (idle) {
+                // The background probe owns the shared gate while it is active; MIC and TONE would only get BUSY.
+                if (idle && !probe.active) {
                     Button({ send(Event.Mic(granted)) }, Modifier.heightIn(min = 56.dp)) {
                         Text(if (granted) "Проверить микрофон · 3 с" else "Разрешить микрофон")
                     }
@@ -255,7 +425,10 @@ private fun AudioScreen(
                 }
                 TextButton(copy, enabled = state.operation == null && !state.releasing) { Text("Скопировать статус · ${state.summary(version)}") }
                 Text("Без сохранения звука. Проверка без распознавания.")
-                if (state.operation == null && !state.releasing) TextButton(commands) { Text("К командам") }
+                if (state.operation == null && (!state.releasing || probe.active)) {
+                    ProbePanel(probe, now, idle = idle, actions = actions)
+                }
+                if (state.operation == null && !state.releasing && !probe.active) TextButton(commands) { Text("К командам") }
             }
         }
     }

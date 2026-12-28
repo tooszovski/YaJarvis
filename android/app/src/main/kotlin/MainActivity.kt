@@ -144,11 +144,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             // Only the screen choice is saved. Content is never saved.
             var audio by rememberSaveable { mutableStateOf(false) }
+            // Leaving the audio screen revokes the idle owner checks and the wake admission: a return needs a new chain.
+            val leaveAudio = {
+                probe.revokeIdleGate()
+                audio = false
+            }
             BackHandler(enabled = audio || state.operation != null || state.releasing) {
                 // Back stops a run. During a release it does nothing, so the release status stays on the screen.
-                if (state.operation != null) interrupt(Stop.BACK) else if (!state.releasing) audio = false
+                if (state.operation != null) interrupt(Stop.BACK) else if (!state.releasing) leaveAudio()
             }
-            // Composed later, so it wins: Back stops an active background probe first. During its release it does nothing.
+            // Composed later, so it wins: Back stops an active background probe first. During its release it does
+            // nothing. After an unconfirmed release it ends the process, as the watchdog would.
             BackHandler(enabled = probeState.active) { probe.stopActive(ProbeResult.BACK) }
             if (!audio) {
                 CommandScreen(state, command, granted, BuildConfig.VERSION_NAME, edit = ::edit, submit = ::submit,
@@ -162,7 +168,7 @@ class MainActivity : ComponentActivity() {
             }
             val actions = ProbeActions(::startDry, ::confirmProbe, ::startCapture, ::stopProbe, ::attestProbe, ::startWake)
             AudioScreen(state, granted, BuildConfig.VERSION_NAME, probeState, now, actions, ::dispatch, ::closeProcess,
-                { audio = false }) {
+                leaveAudio) {
                 getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("YaJarvis", state.summary(BuildConfig.VERSION_NAME)))
                 Toast.makeText(this, "Статус скопирован", Toast.LENGTH_SHORT).show()
@@ -448,8 +454,16 @@ private fun ProbePanel(probe: ProbeState, now: Long, idle: Boolean, actions: Pro
             Button(actions.stop, Modifier.heightIn(min = 56.dp)) { Text("Стоп") }
         }
         ProbeStage.RELEASING -> Text("Освобождаю микрофон и распознаватель…")
+        ProbeStage.UNRELEASED -> {
+            // No result of the run is shown: only the release error.
+            Text(UNRELEASED_INFO)
+            Button(actions.stop, Modifier.heightIn(min = 56.dp)) { Text("Стоп · закрыть приложение") }
+        }
     }
 }
+
+private const val UNRELEASED_INFO = "Микрофон или распознаватель не освобождены. Результат проверки не засчитан, " +
+    "новые запуски заблокированы. Приложение закроется само через несколько секунд; «Стоп» закрывает его сразу."
 
 /**
  * The wake evidence gate while the probe is idle. The owner checks are transient UI state: they start false,
@@ -552,7 +566,8 @@ private fun AudioScreen(
         Operation.SPEECH, Operation.TEXT -> phase(state.phase)
         Operation.TTS_CHECK -> "Проверяю голоса TTS · без звука…"
         Operation.TTS_PLAY -> "Произношу тестовую фразу…"
-        null -> if (probe.active) "Идёт проверка фонового микрофона"
+        null -> if (probe.stage == ProbeStage.UNRELEASED) probeOutcome(ProbeResult.RELEASE_FAILED)
+            else if (probe.active) "Идёт проверка фонового микрофона"
             else if (state.releasing) "Освобождаю аудио…"
             else if (state.result == Result.READY && granted) "Готов к проверке"
             else outcome(state.result, granted)

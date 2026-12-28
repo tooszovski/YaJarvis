@@ -564,19 +564,60 @@ class BackgroundMicSessionTest {
         assertEquals(0, terminated)
     }
 
+    /**
+     * YJ-045: an unconfirmed release keeps the serviced stage, so the service keeps its notification and Stop until
+     * the process ends. No capture result is shown. New runs are blocked.
+     */
     @Test fun releaseFailureBlocksTheProcessAndArmsTermination() {
         device.fail = setOf("release")
-        capture()
-        finish()
+        val generation = capture()
+        val report = main.poll(5, TimeUnit.SECONDS)
+        assertNotNull("no report", report)
+        report!!.run()
+        assertEquals(ProbeStage.UNRELEASED, state.stage)
+        assertTrue("the service keeps the notification", state.serviced)
         assertEquals(ProbeResult.RELEASE_FAILED, state.result)
+        assertFalse(state.released)
+        assertFalse(state.backgroundEvidence)
         assertTrue(state.blocked)
         assertTrue(gate.closed)
+        assertEquals("the service observer sees the stage", ProbeStage.UNRELEASED, rendered.last().stage)
+        assertEquals(0, terminated)
+        device.clock += BackgroundMicProbe.CAPTURE_MILLIS * 10
+        probe.tick()
+        probe.check(generation, conditions(screenOn = false))
+        assertEquals(ProbeStage.UNRELEASED, state.stage)
+        assertNull(probe.requestDry(visible = true, micPermitted = true))
+        assertEquals(ProbeStage.UNRELEASED, state.stage)
+        assertEquals(ProbeResult.RELEASE_FAILED, state.result)
+        assertEquals(0, terminated)
         val armed = alarms.filter { !it.closed }
         assertTrue(armed.any { it.millis == BackgroundMicProbe.WATCHDOG_MILLIS })
         armed.forEach { it.fire() }
         assertTrue(terminated >= 1)
-        assertNull(probe.requestDry(visible = true, micPermitted = true))
+        // A reachable Stop ends the process at once; a stale Stop does nothing.
+        val before = terminated
+        probe.stop(generation + 1, ProbeResult.STOPPED)
+        assertEquals(before, terminated)
+        probe.stop(generation, ProbeResult.STOPPED)
+        assertEquals(before + 1, terminated)
+        probe.stopActive(ProbeResult.TASK_REMOVED)
+        assertEquals(before + 2, terminated)
         assertEquals(ProbeResult.RELEASE_FAILED, state.result)
+    }
+
+    /** YJ-045: a stop after a capture settled keeps the capture result; only a wake detection is dropped. */
+    @Test fun lateStopOfASettledCaptureKeepsItsResult() {
+        val generation = capture()
+        val report = main.poll(5, TimeUnit.SECONDS)
+        assertNotNull(report)
+        probe.stopActive(ProbeResult.BACK)
+        probe.stop(generation, ProbeResult.STOPPED)
+        assertEquals(ProbeStage.CAPTURE, state.stage)
+        report!!.run()
+        assertEquals(ProbeStage.IDLE, state.stage)
+        assertEquals(ProbeResult.COMPLETED, state.result)
+        assertTrue(state.released)
     }
 
     /** The probe and the foreground runner share one gate and one worker: either refuses the other, nothing queues. */

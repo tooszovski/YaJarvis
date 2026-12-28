@@ -52,6 +52,9 @@ internal object BackgroundMicNotification {
         val capture = state.stage == ProbeStage.CAPTURE_STARTING || state.stage == ProbeStage.CAPTURE
         val wake = state.stage == ProbeStage.WAKE_STARTING || state.stage == ProbeStage.WAKE
         val text = when {
+            // Truthful: the release was not confirmed, so the indicator stays until the process ends.
+            state.stage == ProbeStage.UNRELEASED -> "Микрофон или распознаватель не освобождены. Приложение " +
+                "закроется само через несколько секунд. «Стоп» закрывает его сразу."
             state.stage == ProbeStage.RELEASING -> "Освобождаю микрофон и распознаватель…"
             capture -> "Микрофон читается без сохранения и распознавания, до 30 с. «Стоп» завершает."
             // Truthful: the wake test uses the microphone and local recognition of one word. Nothing is kept or sent.

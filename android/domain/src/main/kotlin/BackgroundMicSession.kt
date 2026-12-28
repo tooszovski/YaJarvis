@@ -23,7 +23,13 @@ enum class ProbeStage {
     /** The worker prepares the recognizer, then reads the microphone, at most [BackgroundMicProbe.WAKE_MILLIS] in total. */
     WAKE,
     /** The capture or the wake test was stopped. The worker still releases the recorder and the recognizer. */
-    RELEASING
+    RELEASING,
+    /**
+     * The worker ran every release step, but at least one was not confirmed: the recorder or the recognizer may
+     * still be open. The service keeps its notification with Stop until the watchdog ends the process. Every stop
+     * ends the process at once. Nothing new starts. Only the end of the process leaves this stage.
+     */
+    UNRELEASED
 }
 
 enum class ProbeResult {
@@ -147,7 +153,10 @@ data class ProbeState(
     val left: Boolean = false,
     /** The owner left with a user gesture during [ProbeStage.CAPTURE] of [generation]. Kept with the result. */
     val backgrounded: Boolean = false,
-    /** The last capture confirmed every release step. Kept with the result. */
+    /**
+     * The last run confirmed every release step. Kept with the result. A run that the closed gate refused opened
+     * nothing, so it is released; its result is still [ProbeResult.RELEASE_FAILED].
+     */
     val released: Boolean = false,
     val counters: ProbeCounters = ProbeCounters(),
     /** A probe in this process could not confirm release. Only the end of the process clears it. */
@@ -162,7 +171,8 @@ data class ProbeState(
     /** True for stages that the foreground service owns and shows. */
     val serviced get() = stage == ProbeStage.DRY_STARTING || stage == ProbeStage.DRY ||
         stage == ProbeStage.CAPTURE_STARTING || stage == ProbeStage.CAPTURE ||
-        stage == ProbeStage.WAKE_STARTING || stage == ProbeStage.WAKE || stage == ProbeStage.RELEASING
+        stage == ProbeStage.WAKE_STARTING || stage == ProbeStage.WAKE || stage == ProbeStage.RELEASING ||
+        stage == ProbeStage.UNRELEASED
 
     /**
      * The only answer to the background question: a finished capture that the worker completed by itself, with a
@@ -208,6 +218,10 @@ data class ProbeState(
  * The worker ends a capture or a wake test at its deadline by itself. If it does not, the probe stops it with
  * [ProbeResult.OVERRUN] after [OVERRUN_MILLIS]. A stop arms an independent watchdog: if the release is not
  * confirmed after [WATCHDOG_MILLIS], [terminate] ends this process. Nothing restarts it.
+ * A run that reports an unconfirmed release goes to [ProbeStage.UNRELEASED], not to idle: the service keeps its
+ * notification and Stop until the watchdog ends the process, and any stop ends it at once.
+ * A wake detection is published only when no stop arrived before the publication and the claimed wake deadline
+ * has not passed, also when the worker had already released.
  * The watchdog is not a hard real-time guarantee.
  */
 class BackgroundMicProbe(
@@ -460,6 +474,17 @@ class BackgroundMicProbe(
     /** Locks the wake gate without a stop, for example when the owner Activity finishes. A run continues. */
     fun lockWake(): Unit = update { evidence = null }
 
+    /**
+     * The owner leaves the audio screen (Back) while no probe runs. Revokes [WakeGate.CAPTURE_VERIFIED] and
+     * [WakeGate.OWNER_VERIFIED], so a return needs a new evidence chain. A running stage does not change here.
+     */
+    fun revokeIdleGate(): Unit = update {
+        val held = evidence?.stage
+        if (current.stage == ProbeStage.IDLE && (held == WakeGate.CAPTURE_VERIFIED || held == WakeGate.OWNER_VERIFIED)) {
+            evidence = null
+        }
+    }
+
     /** Ends stages and gate stages whose deadline passed. Safe to call often. */
     fun tick(): Unit = update { expire() }
 
@@ -480,19 +505,29 @@ class BackgroundMicProbe(
 
     private fun finished(generation: Long, completion: ProbeCompletion): Unit = update {
         if (generation != current.generation) return@update
+        // A stop that came after the worker settled, while this report was queued (see [halt]).
+        val lateStop = handle?.stopped
         handle = null
-        val failed = !completion.released || completion.result == ProbeResult.RELEASE_FAILED
+        // Unconfirmed: the recorder or the recognizer may still be open. A refusal of the closed gate opened nothing.
+        val unreleased = !completion.released
+        val failed = unreleased || completion.result == ProbeResult.RELEASE_FAILED
         // A stop reason given before the end stays, unless the release failed. Only a run that ended by
         // itself reports its own result, so the deadline can never turn a stop into a success, and a late
         // wake detection during a stop is never shown.
         val result = when {
             failed -> ProbeResult.RELEASE_FAILED
             current.stage == ProbeStage.RELEASING -> current.result
+            // The worker had settled when the stop came, and its report was queued: the stop drops the wake.
+            completion.result == ProbeResult.WAKE_DETECTED && lateStop != null -> lateStop
+            // The original wake deadline is checked again at the publication.
+            completion.result == ProbeResult.WAKE_DETECTED && clock() >= wakeDeadline -> ProbeResult.WAKE_TIMEOUT
             else -> completion.result
         }
+        wakeDeadline = 0
         current = current.copy(
-            stage = ProbeStage.IDLE, result = result, deadline = 0, left = false,
-            released = !failed, counters = completion.counters, blocked = current.blocked || failed
+            stage = if (unreleased) ProbeStage.UNRELEASED else ProbeStage.IDLE, result = result, deadline = 0,
+            left = false, released = completion.released, counters = completion.counters,
+            blocked = current.blocked || failed
         )
         // Only the capture of the verified dry stage, with background evidence, opens the owner checks.
         val held = evidence
@@ -513,11 +548,17 @@ class BackgroundMicProbe(
             // A stop while idle locks the wake gate. A stop during a release only waits for it.
             ProbeStage.IDLE -> evidence = null
             ProbeStage.RELEASING -> Unit
+            // The release was not confirmed. The end of the process is the only recovery, so a stop ends it now.
+            ProbeStage.UNRELEASED -> terminate()
             ProbeStage.CAPTURE, ProbeStage.WAKE -> {
                 evidence = null
                 val run = handle ?: return end(ProbeResult.ERROR)
-                // The worker already ended by itself and released; its report is on the way and decides the result.
-                if (run.settled) return
+                // The worker already ended by itself and released; its report is on the way. A capture keeps its
+                // own result. For a wake test the stop is recorded, so [finished] drops a queued detection.
+                if (run.settled) {
+                    if (current.stage == ProbeStage.WAKE) run.cancel(reason)
+                    return
+                }
                 run.cancel(reason)
                 current = current.copy(stage = ProbeStage.RELEASING, result = reason, deadline = 0)
                 arm(WATCHDOG_MILLIS, run)
@@ -530,7 +571,7 @@ class BackgroundMicProbe(
         val now = clock()
         evidence?.let { if (it.expires > 0 && now >= it.expires) evidence = null }
         val stage = current.stage
-        if (stage == ProbeStage.IDLE || stage == ProbeStage.RELEASING) return
+        if (stage == ProbeStage.IDLE || stage == ProbeStage.RELEASING || stage == ProbeStage.UNRELEASED) return
         when (stage) {
             // The worker enforces these deadlines. This is only the backstop for a worker that did not end.
             ProbeStage.CAPTURE, ProbeStage.WAKE -> if (now >= current.deadline + OVERRUN_MILLIS) halt(ProbeResult.OVERRUN)

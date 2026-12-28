@@ -50,11 +50,11 @@ class WakeGateTest {
         worker.shutdownNow()
     }
 
-    private fun finish(probe: BackgroundMicProbe = this.probe) {
+    private fun finish(probe: BackgroundMicProbe = this.probe, stage: ProbeStage = ProbeStage.IDLE) {
         val task = main.poll(5, TimeUnit.SECONDS)
         assertNotNull("no report", task)
         task!!.run()
-        assertEquals(ProbeStage.IDLE, probe.state.stage)
+        assertEquals(stage, probe.state.stage)
     }
 
     private fun verifiedDry(probe: BackgroundMicProbe = this.probe): Long {
@@ -68,7 +68,9 @@ class WakeGateTest {
     }
 
     /** A capture of the verified dry stage. [away] makes the owner leave with a user gesture before the first read. */
-    private fun captured(probe: BackgroundMicProbe = this.probe, away: Boolean = true): Long {
+    private fun captured(
+        probe: BackgroundMicProbe = this.probe, away: Boolean = true, stage: ProbeStage = ProbeStage.IDLE
+    ): Long {
         verifiedDry(probe)
         val hold = WakeStep()
         device.readHold = hold
@@ -78,7 +80,7 @@ class WakeGateTest {
         hold.awaitEntered()
         if (away) probe.left(generation, userExit = true)
         hold.open()
-        finish(probe)
+        finish(probe, stage)
         return generation
     }
 
@@ -193,9 +195,12 @@ class WakeGateTest {
 
     @Test fun captureReleaseFailureLocksTheGateAndBlocks() {
         device.failRelease = true
-        captured()
+        captured(stage = ProbeStage.UNRELEASED)
         assertEquals(ProbeResult.RELEASE_FAILED, state.result)
         assertTrue(state.blocked)
+        assertTrue(state.serviced)
+        assertFalse(state.released)
+        assertFalse(state.backgroundEvidence)
         assertEquals(WakeGate.LOCKED, state.wake)
         assertNull(probe.requestWake(visible = true, micPermitted = true))
     }
@@ -360,17 +365,155 @@ class WakeGateTest {
         finish()
     }
 
+    /**
+     * YJ-045: an unconfirmed wake release stays serviced until the process ends. It shows no detection, blocks new
+     * runs, keeps a reachable Stop that ends the process, and only the watchdog or a stop ends it.
+     */
     @Test fun wakeReleaseFailureBlocksTheProcess() {
         port.release = SpeechRelease.FAILED
         ownerVerified()
-        startWake()
-        finish()
+        val generation = startWake()
+        finish(stage = ProbeStage.UNRELEASED)
         assertEquals(ProbeResult.RELEASE_FAILED, state.result)
+        assertTrue("the service keeps the notification", state.serviced)
+        assertTrue(state.active)
+        assertFalse(state.released)
         assertTrue(state.blocked)
         assertTrue(gate.closed)
-        alarms.filter { !it.closed }.forEach { it.fire() }
-        assertTrue(terminated >= 1)
+        assertEquals(WakeGate.LOCKED, state.wake)
+        assertEquals(0, terminated)
+        // Ticks, checks and a stale stop do not leave the stage.
+        device.clock += BackgroundMicProbe.WAKE_MILLIS * 10
+        probe.tick()
+        probe.check(generation, ProbeConditions(screenOn = false, micPermitted = false, notificationsAllowed = false, indicatorPosted = false))
+        probe.stop(generation + 1, ProbeResult.STOPPED)
+        probe.leaving()
+        assertEquals(ProbeStage.UNRELEASED, state.stage)
+        assertEquals(0, terminated)
         assertNull(probe.requestDry(visible = true, micPermitted = true))
+        assertNull(probe.requestWake(visible = true, micPermitted = true))
+        assertFalse(probe.attest(generation, all, visible = true))
+        assertEquals(ProbeStage.UNRELEASED, state.stage)
+        assertEquals(ProbeResult.RELEASE_FAILED, state.result)
+        // The watchdog of the failed release ends the process.
+        val armed = alarms.filter { !it.closed }
+        assertTrue(armed.any { it.millis == BackgroundMicProbe.WATCHDOG_MILLIS })
+        armed.forEach { it.fire() }
+        assertTrue(terminated >= 1)
+        // The Stop of the notification or the screen ends the process at once.
+        val before = terminated
+        probe.stop(generation, ProbeResult.STOPPED)
+        assertEquals(before + 1, terminated)
+        assertEquals(ProbeStage.UNRELEASED, state.stage)
+        assertEquals(ProbeResult.RELEASE_FAILED, state.result)
+    }
+
+    /** YJ-045: a closed gate refuses the wake run before any open. The release is confirmed, so the service may leave. */
+    @Test fun gateRefusalWithAConfirmedReleaseIsIdleAndBlocked() {
+        ownerVerified()
+        val generation = requireNotNull(probe.requestWake(visible = true, micPermitted = true))
+        assertTrue(probe.claim(ProbeKind.WAKE, generation))
+        gate.fail()
+        assertTrue(probe.shown(generation, posted = true))
+        finish()
+        assertEquals(ProbeResult.RELEASE_FAILED, state.result)
+        assertFalse(state.serviced)
+        assertTrue("nothing opened, so nothing is held", state.released)
+        assertTrue(state.blocked)
+        assertEquals(0, port.opens)
+        alarms.forEach { it.fire() }
+        assertEquals("no termination for a confirmed release", 0, terminated)
+        assertNull(probe.requestDry(visible = true, micPermitted = true))
+    }
+
+    /** YJ-045: the worker settled and its report is queued; a Stop before the publication drops the detection. */
+    @Test fun stopAfterTheSettledWakeDropsTheQueuedDetection() {
+        // The count of accepted chunks continues across runs: every chunk is a wake here.
+        port.outcome = { WakeOutcome.WAKE }
+        ownerVerified()
+        val generation = startWake()
+        val report = main.poll(5, TimeUnit.SECONDS)
+        assertNotNull("no report", report)
+        assertEquals(ProbeStage.WAKE, state.stage)
+        probe.stop(generation, ProbeResult.STOPPED)
+        assertEquals("the release already ended", ProbeStage.WAKE, state.stage)
+        report!!.run()
+        assertEquals(ProbeStage.IDLE, state.stage)
+        assertEquals(ProbeResult.STOPPED, state.result)
+        assertTrue(state.released)
+        assertEquals(WakeGate.LOCKED, state.wake)
+        assertEquals(0, terminated)
+
+        // Back and a lost condition behave the same.
+        ownerVerified()
+        startWake()
+        val queued = main.poll(5, TimeUnit.SECONDS)
+        assertNotNull("no report", queued)
+        probe.stopActive(ProbeResult.BACK)
+        queued!!.run()
+        assertEquals(ProbeResult.BACK, state.result)
+    }
+
+    /** YJ-045: a detection published at or after the claimed deadline is a timeout. A stop still has precedence. */
+    @Test fun wakePublishedAfterTheDeadlineIsATimeout() {
+        port.outcome = { WakeOutcome.WAKE }
+        ownerVerified()
+        startWake()
+        val report = main.poll(5, TimeUnit.SECONDS)
+        assertNotNull("no report", report)
+        device.clock = state.deadline
+        report!!.run()
+        assertEquals(ProbeStage.IDLE, state.stage)
+        assertEquals(ProbeResult.WAKE_TIMEOUT, state.result)
+        assertTrue(state.released)
+
+        ownerVerified()
+        val generation = startWake()
+        val stopped = main.poll(5, TimeUnit.SECONDS)
+        assertNotNull("no report", stopped)
+        probe.stop(generation, ProbeResult.STOPPED)
+        device.clock = state.deadline
+        stopped!!.run()
+        assertEquals(ProbeResult.STOPPED, state.result)
+    }
+
+    /** YJ-045: a release that ends after the deadline gives a timeout through the runner and the probe together. */
+    @Test fun wakeWithADelayedReleasePastTheDeadlineIsATimeout() {
+        port.outcome = { WakeOutcome.WAKE }
+        val slow = WakeStep()
+        port.releaseHold = slow
+        ownerVerified()
+        startWake()
+        slow.awaitEntered()
+        device.clock = state.deadline
+        slow.open()
+        finish()
+        assertEquals(ProbeResult.WAKE_TIMEOUT, state.result)
+        assertTrue(state.released)
+        assertFalse(gate.busy)
+    }
+
+    /** YJ-045: Back from the audio screen revokes the idle owner checks and the wake admission. */
+    @Test fun backFromTheAudioScreenRevokesTheIdleGate() {
+        val generation = evidence()
+        probe.revokeIdleGate()
+        assertEquals(WakeGate.LOCKED, state.wake)
+        assertFalse(probe.attest(generation, all, visible = true))
+
+        ownerVerified()
+        probe.revokeIdleGate()
+        assertEquals(WakeGate.LOCKED, state.wake)
+        assertEquals(0L, state.gateDeadline)
+        assertNull(probe.requestWake(visible = true, micPermitted = true))
+        assertEquals(0, port.opens)
+        assertFalse(gate.busy)
+
+        // A running stage is not changed here: the probe Back handler stops it instead.
+        val dry = verifiedDry()
+        probe.revokeIdleGate()
+        assertEquals(ProbeStage.CONFIRMED, state.stage)
+        assertEquals(WakeGate.DRY_VERIFIED, state.wake)
+        assertEquals(dry, state.generation)
     }
 
     /** The wake test and every other operation share one gate: either refuses the other, nothing queues. */

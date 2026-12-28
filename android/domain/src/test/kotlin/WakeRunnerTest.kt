@@ -144,6 +144,49 @@ class WakeRunnerTest {
         assertEquals(ProbeResult.WAKE_TIMEOUT, deliver().result)
     }
 
+    /** YJ-045: the deadline is checked again after the release; cancel and release failure keep their precedence. */
+    @Test fun wakeWhoseReleaseEndsAfterTheDeadlineIsATimeout() {
+        port.outcome = { WakeOutcome.WAKE }
+        val slow = WakeStep()
+        port.releaseHold = slow
+        val handle = begin(deadline = 30_000)
+        slow.awaitEntered()
+        assertTrue("the candidate was before the deadline", device.clock < 30_000)
+        device.clock = 30_000
+        slow.open()
+        val done = deliver()
+        assertEquals(ProbeResult.WAKE_TIMEOUT, done.result)
+        assertTrue(done.released)
+        assertTrue(handle.releaseConfirmed)
+        assertFalse(gate.busy)
+        assertEquals(listOf("stop", "release", "wake-release"), device.log.takeLast(3))
+
+        // A cancel during the slow release still names the result.
+        device.clock = 0
+        val cancelled = WakeStep()
+        port.releaseHold = cancelled
+        val stopped = begin(deadline = 30_000)
+        cancelled.awaitEntered()
+        stopped.cancel(ProbeResult.BACK)
+        device.clock = 30_000
+        cancelled.open()
+        assertEquals(ProbeResult.BACK, deliver().result)
+
+        // A release failure past the deadline stays a release failure.
+        device.clock = 0
+        val failing = WakeStep()
+        port.releaseHold = failing
+        port.release = SpeechRelease.FAILED
+        begin(deadline = 30_000)
+        failing.awaitEntered()
+        device.clock = 30_000
+        failing.open()
+        val failed = deliver()
+        assertEquals(ProbeResult.RELEASE_FAILED, failed.result)
+        assertFalse(failed.released)
+        assertTrue(gate.closed)
+    }
+
     @Test fun lateWakeDuringACancelIsDropped() {
         val accept = WakeStep()
         port.acceptHold = accept

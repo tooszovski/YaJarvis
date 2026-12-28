@@ -24,7 +24,7 @@ import local.yajarvis.speech.WakeRefusal
  *    and on every exit path. Only an enum leaves the port.
  * 5. At the first [WakeOutcome.WAKE] the run stops reading. It checks the deadline, the permission, the
  *    recording health and the cancel again, then releases the recorder and the recognizer. Only a run with a
- *    confirmed release and no cancel reports [ProbeResult.WAKE_DETECTED].
+ *    confirmed release, no cancel and a release that ended before the deadline reports [ProbeResult.WAKE_DETECTED].
  *
  * Every release step runs on the worker, also after a failed step: the recorder stop, the recorder release,
  * then the recognizer and the model. An unconfirmed release closes [gate]. A cancel never touches a resource
@@ -98,11 +98,20 @@ class WakeRunner(
                 cancelled -> stopped ?: ProbeResult.STOPPED
                 // A wake candidate that met a cancel before or during the release is dropped.
                 result == ProbeResult.WAKE_DETECTED && stopped != null -> stopped
+                // A slow release can pass the original deadline: then the candidate is a timeout.
+                result == ProbeResult.WAKE_DETECTED && !beforeDeadline(deadline) -> ProbeResult.WAKE_TIMEOUT
                 else -> result
             }
             // No PCM, no text and no counters leave the run.
             deliver.execute { report(ProbeCompletion(final, owned.released, ProbeCounters())) }
         }
+    }
+
+    /** False also when the clock fails, so a doubt is never a detection. */
+    private fun beforeDeadline(deadline: Long): Boolean = try {
+        device.now() < deadline
+    } catch (_: RuntimeException) {
+        false
     }
 
     private fun listen(handle: BackgroundMicRunner.Handle, owned: Owned, deadline: Long): ProbeResult {

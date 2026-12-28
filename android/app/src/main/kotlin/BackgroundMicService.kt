@@ -114,6 +114,10 @@ class BackgroundMicService : Service() {
         indicatorPosted = BackgroundMicNotification.posted(this)
     )
 
+    /**
+     * Leaves the foreground only when the probe leaves the serviced stages. After an unconfirmed release the probe
+     * stays in [ProbeStage.UNRELEASED], which is serviced: the notification with Stop stays until the process ends.
+     */
     private fun render(state: ProbeState) {
         if (generation == 0L) return
         if (state.generation != generation || !state.serviced) return finish()
@@ -124,7 +128,7 @@ class BackgroundMicService : Service() {
         }
     }
 
-    /** Leaves the foreground and removes the notification. The release, if any, already ended. */
+    /** Leaves the foreground and removes the notification. The release, if any, already ended with confirmation. */
     private fun finish() {
         handler.removeCallbacksAndMessages(null)
         generation = 0L
@@ -144,6 +148,7 @@ class BackgroundMicService : Service() {
         watch?.close()
         watch = null
         generation = 0L
+        // After an unconfirmed release this stop ends the process: no hidden recorder stays without the service.
         if (serving != 0L) probe.stop(serving, ProbeResult.ERROR)
         super.onDestroy()
     }

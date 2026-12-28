@@ -183,12 +183,12 @@ internal class ModelStore(private val root: File, private val asset: (String) ->
             val rel = child.fileName.toString()
             val a = attributes(child) ?: continue
             when {
-                rel == COMPLETE && a.isRegularFile -> out += child
+                rel == COMPLETE && a.isRegularFile -> out.add(child)
                 rel == MODEL && a.isDirectory -> walkModel(child, "", manifest, out, poll)
                 else -> throw UnknownLayout("$name/$rel")
             }
         }
-        out += dir
+        out.add(dir)
         return out
     }
 
@@ -199,11 +199,11 @@ internal class ModelStore(private val root: File, private val asset: (String) ->
             val a = attributes(child) ?: continue
             when {
                 a.isDirectory && rel in manifest.parents -> walkModel(child, "$rel/", manifest, out, poll)
-                a.isRegularFile && rel in manifest.paths -> out += child
+                a.isRegularFile && rel in manifest.paths -> out.add(child)
                 else -> throw UnknownLayout("$MODEL/$rel")
             }
         }
-        out += dir
+        out.add(dir)
     }
 
     /** unlink/rmdir of the exact paths from [knownEntries]. A directory that is not empty stays. */

@@ -9,6 +9,7 @@ import local.yajarvis.remote.RemoteAdmission
 import local.yajarvis.remote.RemoteBinding
 import local.yajarvis.remote.TransportError
 import local.yajarvis.remote.TransportResult
+import local.yajarvis.remote.WireRequest
 import local.yajarvis.remote.response
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,10 +26,28 @@ class ExternalAiCoordinatorTest {
             for (p in AiProvider.entries) put(p.credential, CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 5))
         }
         var reply: () -> TransportResult = { response(200, AiFixtures.ok(config.provider)) }
-        val transport = RecordingTransport { _, _ -> reply() }
+
+        /** What the key store holds when the adapter reads the value. Absent: the state the coordinator sees. */
+        val stored = HashMap<CredentialSlot, CredentialState>()
+
+        /** Requests that passed the atomic generation check of the transport contract, so they left the device. */
+        val sent = mutableListOf<WireRequest>()
+        val transport = RecordingTransport { request, _ ->
+            // The atomic binding of RemoteTransport: compare the generation in the same step as the value read.
+            val held = stored[request.credential] ?: keys.getValue(request.credential)
+            if (held.status != CredentialStatus.CONFIGURED_UNVERIFIED || held.generation != request.credentialGeneration) {
+                TransportResult.Failure(TransportError.CREDENTIAL_CHANGED, mayHaveBeenSent = false)
+            } else {
+                sent += request
+                reply()
+            }
+        }
         val admission = RemoteAdmission()
+
+        /** Runs before each credential read of the coordinator; a test uses it to change state between checks. */
+        var onCredentialRead: () -> Unit = {}
         val coordinator = ExternalAiCoordinator(
-            clock, { config }, { keys.getValue(it) }, RemoteBinding.Connected(transport), registry, admission
+            clock, { config }, { onCredentialRead(); keys.getValue(it) }, RemoteBinding.Connected(transport), registry, admission
         )
 
         init {
@@ -100,6 +119,7 @@ class ExternalAiCoordinatorTest {
             val request = rig.transport.requests.single()
             assertSame(provider.host, request.host)
             assertSame(provider.credential, request.credential)
+            assertEquals(5, request.credentialGeneration)
             assertTrue(rig.transport.remaining.single() in 1..30_000L)
             assertFalse(rig.admission.active)
         }
@@ -180,6 +200,65 @@ class ExternalAiCoordinatorTest {
         val outcome = rig.coordinator.send(rig.approve())
         assertTrue((outcome as AiOutcome.Cancelled).mayHaveReachedProvider)
         assertEquals("Ожидание остановлено; провайдер мог получить текст и начислить оплату", AiText.outcome(outcome))
+    }
+
+    @Test
+    fun aLateValidAnswerAfterStopEditOrLeaveIsNeverShown() {
+        val actions: List<(ExternalAiCoordinator) -> Unit> = listOf(
+            { it.stopWaiting() },
+            { it.invalidate() },
+            { it.leave() }
+        )
+        for ((index, action) in actions.withIndex()) {
+            val rig = Rig()
+            rig.reply = {
+                action(rig.coordinator)
+                response(200, AiFixtures.OPENAI_OK)
+            }
+            val outcome = rig.coordinator.send(rig.approve())
+            // The answer decodes to valid text, but it belongs to an abandoned attempt.
+            assertTrue("action $index: $outcome", outcome is AiOutcome.Cancelled)
+            assertTrue((outcome as AiOutcome.Cancelled).mayHaveReachedProvider)
+            assertEquals(1, rig.sent.size)
+        }
+    }
+
+    @Test
+    fun aKeyReplacedBeforeTheAdapterReadsItIsNeverUsed() {
+        val rig = Rig()
+        val ask = rig.approve()
+        rig.stored[CredentialSlot.OPENAI_OWNER_KEY] = CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 6)
+        assertEquals(AiBlock.STALE, blocked(rig.coordinator.send(ask)))
+        assertEquals(5, rig.transport.requests.single().credentialGeneration)
+        assertTrue(rig.sent.isEmpty())
+        assertFalse(rig.admission.active)
+
+        val removed = Rig()
+        val removedAsk = removed.approve()
+        removed.stored[CredentialSlot.OPENAI_OWNER_KEY] = CredentialState(CredentialStatus.MISSING, 6)
+        assertEquals(AiBlock.STALE, blocked(removed.coordinator.send(removedAsk)))
+        assertTrue(removed.sent.isEmpty())
+    }
+
+    @Test
+    fun aChangeAfterTheFirstSendCheckIsCaughtBeforeTheTransport() {
+        val changes: List<Pair<(Rig) -> Unit, AiBlock>> = listOf(
+            { r: Rig -> r.keys[CredentialSlot.OPENAI_OWNER_KEY] = CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 6) } to AiBlock.STALE,
+            { r: Rig -> r.keys[CredentialSlot.OPENAI_OWNER_KEY] = CredentialState(CredentialStatus.MISSING, 6) } to AiBlock.CREDENTIAL_MISSING,
+            { r: Rig -> r.config = r.config.copy(generation = 4) } to AiBlock.STALE,
+            { r: Rig -> r.config = r.config.copy(enabled = false) } to AiBlock.DISABLED
+        )
+        for ((index, pair) in changes.withIndex()) {
+            val (change, reason) = pair
+            val rig = Rig()
+            val ask = rig.approve()
+            // The first read in send() sees the approved state; the change lands before the last check.
+            var reads = 0
+            rig.onCredentialRead = { if (++reads == 2) change(rig) }
+            assertEquals("change $index", reason, blocked(rig.coordinator.send(ask)))
+            assertTrue(rig.transport.requests.isEmpty())
+            assertFalse(rig.admission.active)
+        }
     }
 
     @Test

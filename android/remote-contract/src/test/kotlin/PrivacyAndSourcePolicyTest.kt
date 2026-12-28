@@ -16,6 +16,7 @@ import local.yajarvis.remote.ai.TypedDraft
 import local.yajarvis.remote.scenario.CatalogResult
 import local.yajarvis.remote.scenario.ScenarioCodec
 import local.yajarvis.remote.scenario.ScenarioFailure
+import local.yajarvis.remote.scenario.ScenarioId
 import local.yajarvis.remote.scenario.ScenarioOutcome
 import local.yajarvis.remote.scenario.ScenarioRefusal
 import local.yajarvis.remote.scenario.ScenarioText
@@ -81,10 +82,11 @@ class PrivacyAndSourcePolicyTest {
         // Status and generation only.
         assertEquals(setOf("status", "generation"), CredentialState::class.java.declaredFields.map { it.name }.toSet())
         // No request carries a credential header; the transport adds it from a scoped accessor.
-        val requests = listOf(ScenarioCodec.catalogRequest()) + AiProvider.entries.map { provider ->
+        val requests = listOf(ScenarioCodec.catalogRequest(1)) + AiProvider.entries.map { provider ->
             AiCodecs.of(provider).request(
                 ModelProfile(provider, "synthetic-${provider.name.lowercase()}", "synthetic-model", "Синтетическая"),
-                "x"
+                "x",
+                1
             )
         }
         for (request in requests) {
@@ -98,7 +100,7 @@ class PrivacyAndSourcePolicyTest {
 
     @Test
     fun scenarioAndAiNamespacesNeverShareASlot() {
-        assertEquals(CredentialNamespace.SCENARIOS, ScenarioCodec.catalogRequest().credential.namespace)
+        assertEquals(CredentialNamespace.SCENARIOS, ScenarioCodec.catalogRequest(1).credential.namespace)
         for (provider in AiProvider.entries) assertEquals(CredentialNamespace.EXTERNAL_AI, provider.credential.namespace)
         assertEquals(AiProvider.entries.size, AiProvider.entries.map { it.credential }.toSet().size)
     }
@@ -129,9 +131,41 @@ class PrivacyAndSourcePolicyTest {
             for (token in forbidden) assertFalse("${file.name} contains $token", text.contains(token, ignoreCase = true))
             assertFalse("${file.name} declares a test double", doubles.containsMatchIn(text))
             // Only the codecs build requests, so a caller can never pass a host, a path or a header.
-            if (text.contains("WireRequest(") && file.name !in setOf("ScenarioCodec.kt", "AiCodecs.kt")) {
+            if (CONSTRUCTOR_CALL.containsMatchIn(text) && file.name !in setOf("ScenarioCodec.kt", "AiCodecs.kt")) {
                 throw AssertionError("${file.name} builds a WireRequest")
             }
         }
+    }
+
+    @Test
+    fun constructorGuardFindsEveryCallFormAndNothingElse() {
+        // Positive fixtures: each form that calls or references the constructor.
+        val calls = listOf(
+            "WireRequest(", "WireRequest (", "WireRequest\n(", "= local.yajarvis.remote.WireRequest(host",
+            "::WireRequest", ":: WireRequest", "map(::WireRequest)"
+        )
+        for (call in calls) assertTrue(call, CONSTRUCTOR_CALL.containsMatchIn(call))
+        // Negative fixtures: the declaration, type uses, KDoc links, other names and the redacted toString form.
+        val others = listOf(
+            "class WireRequest internal constructor(",
+            "fun request(model: ModelProfile): WireRequest {",
+            "val list: List<WireRequest> = emptyList()",
+            "[WireRequest.credentialGeneration]",
+            "MyWireRequest(",
+            "\"WireRequest[\$method \${host.authority}\$path, body=\$bodySize bytes]\""
+        )
+        for (other in others) assertFalse(other, CONSTRUCTOR_CALL.containsMatchIn(other))
+        // The redacted form of a real request does not look like a constructor call.
+        val id = requireNotNull(ScenarioId.parse("aaaaaaaa-0000-4000-8000-000000000001"))
+        for (request in listOf(ScenarioCodec.catalogRequest(1), ScenarioCodec.launchRequest(id, 1))) {
+            val text = request.toString()
+            assertTrue(text, text.startsWith("WireRequest["))
+            assertFalse(text, CONSTRUCTOR_CALL.containsMatchIn(text))
+        }
+    }
+
+    private companion object {
+        /** A call or a reference of the WireRequest constructor. Strings are not exempt: the redacted form avoids it. */
+        val CONSTRUCTOR_CALL = Regex("""\bWireRequest\s*\(|::\s*WireRequest\b""")
     }
 }

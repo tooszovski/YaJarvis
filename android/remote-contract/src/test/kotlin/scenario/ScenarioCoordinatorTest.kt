@@ -27,8 +27,24 @@ class ScenarioCoordinatorTest {
             ScenarioFixtures.bind(ScenarioAllowlist.empty(7), ScenarioSlot.ONE, ScenarioFixtures.ID1, ScenarioFixtures.loaded())
         var catalogReply: () -> TransportResult = { response(200, ScenarioFixtures.catalog()) }
         var launchReply: (CancelSignal) -> TransportResult = { response(200, ScenarioFixtures.ACCEPTED) }
+
+        /**
+         * What the credential store holds at the moment the adapter reads the value. Null: the same state that the
+         * coordinator sees. A test sets it to model a replacement after the last coordinator check.
+         */
+        var stored: CredentialState? = null
+
+        /** Requests that passed the atomic generation check of the transport contract, so they left the device. */
+        val sent = mutableListOf<WireRequest>()
         val transport = RecordingTransport { request, cancel ->
-            if (request.method == HttpMethod.GET) catalogReply() else launchReply(cancel)
+            // The atomic binding of RemoteTransport: compare the generation in the same step as the value read.
+            val held = stored ?: credential
+            if (held.status != CredentialStatus.CONFIGURED_UNVERIFIED || held.generation != request.credentialGeneration) {
+                TransportResult.Failure(TransportError.CREDENTIAL_CHANGED, mayHaveBeenSent = false)
+            } else {
+                sent += request
+                if (request.method == HttpMethod.GET) catalogReply() else launchReply(cancel)
+            }
         }
         val admission = RemoteAdmission()
         val coordinator = ScenarioCoordinator(clock, { list }, { credential }, RemoteBinding.Connected(transport), admission)
@@ -37,7 +53,9 @@ class ScenarioCoordinatorTest {
             coordinator.enterForeground()
         }
 
+        /** Launch requests that reached the transport, sent or refused by its generation check. */
         val posts: List<WireRequest> get() = transport.requests.filter { it.method == HttpMethod.POST }
+        val sentPosts: List<WireRequest> get() = sent.filter { it.method == HttpMethod.POST }
 
         fun approve(slot: ScenarioSlot = ScenarioSlot.ONE): ScenarioApproval {
             val preview = (coordinator.preview(slot) as ScenarioPreviewResult.Ready).preview
@@ -79,6 +97,8 @@ class ScenarioCoordinatorTest {
         assertEquals("Яндекс принял запрос запуска сценария. Результат устройств не проверен", ScenarioText.outcome(outcome))
         assertEquals(listOf(HttpMethod.GET, HttpMethod.POST), rig.transport.requests.map { it.method })
         assertEquals("/v1.0/scenarios/${ScenarioFixtures.ID1}/actions", rig.posts.single().path)
+        // Both requests carry the approved credential generation for the atomic check of the transport.
+        assertEquals(listOf(7L, 7L), rig.transport.requests.map { it.credentialGeneration })
         assertTrue(rig.transport.remaining.all { it in 1..ScenarioCoordinator.ATTEMPT_MILLIS })
         assertTrue(!rig.admission.active)
     }
@@ -287,6 +307,108 @@ class ScenarioCoordinatorTest {
         }
         assertSame(ScenarioOutcome.Unknown, rig.coordinator.launch(rig.approve()))
         assertTrue(seenCancelled)
+    }
+
+    @Test
+    fun aLateValidAcceptanceAfterLeavingIsUnknown() {
+        // A valid HTTP 200 "ok" with a request_id, and other decided answers, all arriving after leave().
+        val replies = listOf(
+            response(200, ScenarioFixtures.ACCEPTED),
+            response(200, """{"status":"error","request_id":"r"}"""),
+            response(404, "{}")
+        )
+        for (reply in replies) {
+            val rig = Rig()
+            rig.launchReply = {
+                rig.coordinator.leave()
+                reply
+            }
+            val outcome = rig.coordinator.launch(rig.approve())
+            assertSame(reply.toString(), ScenarioOutcome.Unknown, outcome)
+            assertEquals(1, rig.sentPosts.size)
+        }
+        // The same without the check GET.
+        val clock = FakeClock()
+        val list = ScenarioFixtures.bind(ScenarioAllowlist.empty(7), ScenarioSlot.ONE, ScenarioFixtures.ID1, ScenarioFixtures.loaded())
+        lateinit var coordinator: ScenarioCoordinator
+        val transport = RecordingTransport { _, _ ->
+            coordinator.leave()
+            response(200, ScenarioFixtures.ACCEPTED)
+        }
+        coordinator = ScenarioCoordinator(
+            clock, { list }, { CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 7) },
+            RemoteBinding.Connected(transport), verifyBeforeLaunch = false
+        )
+        coordinator.enterForeground()
+        val preview = (coordinator.preview(ScenarioSlot.ONE) as ScenarioPreviewResult.Ready).preview
+        val approval = (coordinator.confirm(preview) as ScenarioConfirmResult.Approved).approval
+        assertSame(ScenarioOutcome.Unknown, coordinator.launch(approval))
+    }
+
+    @Test
+    fun anAllowlistChangeDuringTheCheckBlocksThePost() {
+        val changes: List<(Rig) -> Unit> = listOf(
+            { it.list = it.list.unbind(ScenarioSlot.ONE) },
+            { it.list = ScenarioFixtures.bind(it.list.unbind(ScenarioSlot.ONE), ScenarioSlot.ONE, ScenarioFixtures.ID2, ScenarioFixtures.loaded()) },
+            // A change of another slot is a new revision too: the approval named the old revision.
+            { it.list = ScenarioFixtures.bind(it.list, ScenarioSlot.TWO, ScenarioFixtures.ID2, ScenarioFixtures.loaded()) }
+        )
+        for (change in changes) {
+            val rig = Rig()
+            rig.catalogReply = {
+                change(rig)
+                response(200, ScenarioFixtures.catalog())
+            }
+            assertEquals(ScenarioRefusal.STALE, refusal(rig.coordinator.launch(rig.approve())))
+            assertTrue(rig.posts.isEmpty())
+            assertTrue(!rig.admission.active)
+        }
+    }
+
+    @Test
+    fun aCredentialChangeDuringTheCheckBlocksThePost() {
+        val cases = listOf(
+            CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 8) to ScenarioRefusal.STALE,
+            CredentialState(CredentialStatus.MISSING, 8) to ScenarioRefusal.NOT_CONFIGURED,
+            CredentialState(CredentialStatus.REJECTED, 7) to ScenarioRefusal.ACCESS_REJECTED,
+            CredentialState(CredentialStatus.STORAGE_UNAVAILABLE, 7) to ScenarioRefusal.STORAGE_UNAVAILABLE
+        )
+        for ((state, reason) in cases) {
+            val rig = Rig()
+            rig.catalogReply = {
+                rig.credential = state
+                response(200, ScenarioFixtures.catalog())
+            }
+            assertEquals(state.toString(), reason, refusal(rig.coordinator.launch(rig.approve())))
+            assertTrue(rig.posts.isEmpty())
+        }
+    }
+
+    @Test
+    fun aCredentialReplacedBeforeTheAdapterReadsItIsNeverUsed() {
+        // After the last coordinator check, before the adapter reads the value of the launch request.
+        val atPost = Rig()
+        atPost.catalogReply = {
+            atPost.stored = CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 8)
+            response(200, ScenarioFixtures.catalog())
+        }
+        assertEquals(ScenarioRefusal.STALE, refusal(atPost.coordinator.launch(atPost.approve())))
+        assertEquals(7, atPost.posts.single().credentialGeneration)
+        assertTrue(atPost.sentPosts.isEmpty())
+
+        // Before the adapter reads the value of the check GET: nothing leaves, no POST follows.
+        val atGet = Rig()
+        val approval = atGet.approve()
+        atGet.stored = CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 8)
+        assertEquals(ScenarioRefusal.STALE, refusal(atGet.coordinator.launch(approval)))
+        assertTrue(atGet.sent.isEmpty())
+        assertTrue(atGet.posts.isEmpty())
+
+        // A catalog load with a replaced key is refused as stale, not reported as a network failure.
+        val load = Rig()
+        load.stored = CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 8)
+        assertEquals(ScenarioRefusal.STALE, (load.coordinator.loadCatalog() as CatalogResult.Refused).reason)
+        assertTrue(load.sent.isEmpty())
     }
 
     @Test

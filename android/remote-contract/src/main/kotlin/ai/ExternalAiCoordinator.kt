@@ -23,7 +23,11 @@ import local.yajarvis.remote.exchange
  * recreation. [send] blocks: call it on a worker, never on the main thread.
  *
  * The coordinator never receives a transcript, a history, a tool, a scenario, the panel state or a credential.
- * After the send, a cancellation only stops the wait: the provider may already have the text.
+ * Immediately before the send it checks again the configuration, the key status and generation, the foreground
+ * state and the epoch. The request carries the approved key generation; the transport must compare it atomically
+ * when it reads the key (see [local.yajarvis.remote.RemoteTransport]). After the send, a cancellation only stops
+ * the wait: the provider may already have the text. A result after a stop, an edit or leaving the screen is
+ * [AiOutcome.Cancelled], never [AiOutcome.Text].
  */
 class ExternalAiCoordinator(
     private val clock: MonotonicClock,
@@ -113,44 +117,73 @@ class ExternalAiCoordinator(
             if (!foreground) return AiOutcome.Blocked(AiBlock.NOT_FOREGROUND)
             val now = clock.nowMillis()
             if (now >= ask.expiresAtMillis) return AiOutcome.Blocked(AiBlock.EXPIRED)
-            val current = ask.epoch == epoch && ask.configurationGeneration == config.generation &&
-                ask.credentialGeneration == state.generation && ask.provider == config.provider &&
-                registry.find(config.provider, config.modelProfileId)?.id == ask.model.id
-            if (!current) return AiOutcome.Blocked(AiBlock.STALE)
+            if (!matches(ask, config, state)) return AiOutcome.Blocked(AiBlock.STALE)
             if (!admission.enter()) return AiOutcome.Blocked(AiBlock.BUSY)
             inFlight = signal
             now
         }
         try {
-            val request = AiCodecs.of(ask.provider).request(ask.model, ask.text)
-            // The scope check does not trust the codec table: provider host and own namespace only.
+            val request = AiCodecs.of(ask.provider).request(ask.model, ask.text, ask.credentialGeneration)
+            // The scope check does not trust the codec table: provider host, own namespace, approved generation.
             if (request.host != ask.provider.host || request.credential != ask.provider.credential ||
-                request.credential.namespace != CredentialNamespace.EXTERNAL_AI
+                request.credential.namespace != CredentialNamespace.EXTERNAL_AI ||
+                request.credentialGeneration != ask.credentialGeneration
             ) return AiOutcome.ProtocolFailure
+            // The last check before the send. The transport repeats the key generation check atomically.
+            readmit(ask, signal)?.let { return it }
             val result = exchange(connected.transport, request, signal, clock, start + request.budget.totalMillis)
             val reached = when (result) {
                 is TransportResult.Response -> true
                 is TransportResult.Failure -> result.mayHaveBeenSent
             }
-            // A late result after a stop, an edit or leaving the screen is dropped.
-            if (signal.cancelled) return AiOutcome.Cancelled(reached)
-            return when (result) {
-                is TransportResult.Failure ->
-                    if (result.error == TransportError.CANCELLED) AiOutcome.Cancelled(reached)
-                    else AiOutcome.TransportFailure(reached)
+            val outcome = when (result) {
+                is TransportResult.Failure -> when {
+                    result.error == TransportError.CREDENTIAL_CHANGED && !result.mayHaveBeenSent ->
+                        AiOutcome.Blocked(AiBlock.STALE)
+                    result.error == TransportError.CANCELLED -> AiOutcome.Cancelled(reached)
+                    else -> AiOutcome.TransportFailure(reached)
+                }
                 is TransportResult.Response -> {
-                    val outcome = AiCodecs.decode(ask.provider, result.status, result.body())
-                    if (outcome == AiOutcome.AuthenticationRejected) {
-                        synchronized(lock) { rejected[ask.provider.credential] = state.generation }
+                    val decoded = AiCodecs.decode(ask.provider, result.status, result.body())
+                    // A rejection blocks this key generation even when the result comes late.
+                    if (decoded == AiOutcome.AuthenticationRejected) {
+                        synchronized(lock) { rejected[ask.provider.credential] = ask.credentialGeneration }
                     }
-                    outcome
+                    decoded
                 }
             }
+            // The final lifecycle check, after the decode: a result after a stop, an edit or leaving the screen
+            // is never shown. The provider may have the text and may charge for it.
+            if (outcome !is AiOutcome.Blocked && abandoned(ask, signal)) return AiOutcome.Cancelled(reached)
+            return outcome
         } finally {
             synchronized(lock) { if (inFlight === signal) inFlight = null }
             admission.exit()
         }
     }
+
+    /** Call under [lock]. The approval still matches the configuration, the key generation and the epoch. */
+    private fun matches(ask: ApprovedTextAsk, config: AiConfiguration, state: CredentialState): Boolean =
+        ask.epoch == epoch && ask.configurationGeneration == config.generation &&
+            ask.credentialGeneration == state.generation && ask.provider == config.provider &&
+            registry.find(config.provider, config.modelProfileId)?.id == ask.model.id
+
+    /** The admission check immediately before the send. Null when the approval still holds; nothing was sent. */
+    private fun readmit(ask: ApprovedTextAsk, signal: CancelSignal): AiOutcome? {
+        val state = credentials.state(ask.provider.credential)
+        val config = configuration.current()
+        block(config, state)?.let { return AiOutcome.Blocked(it) }
+        synchronized(lock) {
+            if (signal.cancelled) return AiOutcome.Cancelled(mayHaveReachedProvider = false)
+            if (!foreground) return AiOutcome.Blocked(AiBlock.NOT_FOREGROUND)
+            if (!matches(ask, config, state)) return AiOutcome.Blocked(AiBlock.STALE)
+        }
+        return null
+    }
+
+    /** True after [stopWaiting], [invalidate] or [leave] for this approval. */
+    private fun abandoned(ask: ApprovedTextAsk, signal: CancelSignal): Boolean =
+        signal.cancelled || synchronized(lock) { epoch != ask.epoch || !foreground }
 
     private fun drop(leaving: Boolean) {
         val signal = synchronized(lock) {

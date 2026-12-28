@@ -24,7 +24,8 @@ import local.yajarvis.remote.wellFormedUtf16
  * protocol failure; nothing is executed and nothing is sent back to the provider.
  */
 internal interface AiCodec {
-    fun request(model: ModelProfile, text: String): WireRequest
+    /** [credentialGeneration]: the approved key generation. The transport refuses another one before the send. */
+    fun request(model: ModelProfile, text: String, credentialGeneration: Long): WireRequest
 
     /** Decodes an HTTP 200 body. HTTP 200 alone is not a success. */
     fun decode(body: ByteArray): AiOutcome
@@ -64,13 +65,13 @@ internal object AiCodecs {
 internal object OpenAiCodec : AiCodec {
     const val PATH = "/v1/responses"
 
-    override fun request(model: ModelProfile, text: String): WireRequest {
+    override fun request(model: ModelProfile, text: String, credentialGeneration: Long): WireRequest {
         require(model.provider == AiProvider.OPENAI)
         val body = "{\"model\":${StrictJson.quote(model.wireModel)},\"input\":${StrictJson.quote(text)}," +
             "\"store\":false,\"stream\":false,\"max_output_tokens\":${AiCodecs.MAX_OUTPUT_TOKENS}}"
         return WireRequest(
             RemoteHost.OPENAI, HttpMethod.POST, PATH, AuthScheme.BEARER,
-            CredentialSlot.OPENAI_OWNER_KEY, AiCodecs.json(body), RemoteBudget.EXTERNAL_AI
+            CredentialSlot.OPENAI_OWNER_KEY, credentialGeneration, AiCodecs.json(body), RemoteBudget.EXTERNAL_AI
         )
     }
 
@@ -121,13 +122,13 @@ internal object GeminiCodec : AiCodec {
 
     fun path(model: ModelProfile): String = "/v1beta/models/${model.wireModel}:generateContent"
 
-    override fun request(model: ModelProfile, text: String): WireRequest {
+    override fun request(model: ModelProfile, text: String, credentialGeneration: Long): WireRequest {
         require(model.provider == AiProvider.GEMINI)
         val body = "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":${StrictJson.quote(text)}}]}]," +
             "\"generationConfig\":{\"candidateCount\":1,\"maxOutputTokens\":${AiCodecs.MAX_OUTPUT_TOKENS}}}"
         return WireRequest(
             RemoteHost.GEMINI, HttpMethod.POST, path(model), AuthScheme.GOOGLE_API_KEY,
-            CredentialSlot.GEMINI_OWNER_KEY, AiCodecs.json(body), RemoteBudget.EXTERNAL_AI
+            CredentialSlot.GEMINI_OWNER_KEY, credentialGeneration, AiCodecs.json(body), RemoteBudget.EXTERNAL_AI
         )
     }
 
@@ -175,14 +176,14 @@ internal object GeminiCodec : AiCodec {
 internal object GrokCodec : AiCodec {
     const val PATH = "/v1/chat/completions"
 
-    override fun request(model: ModelProfile, text: String): WireRequest {
+    override fun request(model: ModelProfile, text: String, credentialGeneration: Long): WireRequest {
         require(model.provider == AiProvider.GROK)
         val body = "{\"model\":${StrictJson.quote(model.wireModel)}," +
             "\"messages\":[{\"role\":\"user\",\"content\":${StrictJson.quote(text)}}]," +
             "\"stream\":false,\"deferred\":false,\"n\":1,\"max_completion_tokens\":${AiCodecs.MAX_OUTPUT_TOKENS}}"
         return WireRequest(
             RemoteHost.GROK, HttpMethod.POST, PATH, AuthScheme.BEARER,
-            CredentialSlot.GROK_OWNER_KEY, AiCodecs.json(body), RemoteBudget.EXTERNAL_AI
+            CredentialSlot.GROK_OWNER_KEY, credentialGeneration, AiCodecs.json(body), RemoteBudget.EXTERNAL_AI
         )
     }
 

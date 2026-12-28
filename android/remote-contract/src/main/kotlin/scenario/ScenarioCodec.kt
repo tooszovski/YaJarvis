@@ -57,17 +57,23 @@ object ScenarioCodec {
 
     fun launchPath(id: ScenarioId): String = "/v1.0/scenarios/${id.value}/actions"
 
-    fun catalogRequest(): WireRequest = WireRequest(
+    /** [credentialGeneration]: the token generation that the transport must find in the slot, or send nothing. */
+    fun catalogRequest(credentialGeneration: Long): WireRequest = WireRequest(
         RemoteHost.YANDEX_IOT, HttpMethod.GET, CATALOG_PATH, AuthScheme.BEARER,
-        CredentialSlot.YANDEX_SCENARIO_TOKEN, null, RemoteBudget.YANDEX_CATALOG
+        CredentialSlot.YANDEX_SCENARIO_TOKEN, credentialGeneration, null, RemoteBudget.YANDEX_CATALOG
     )
 
-    fun launchRequest(id: ScenarioId): WireRequest = WireRequest(
+    /** [credentialGeneration]: the approved token generation. The transport refuses another one before the send. */
+    fun launchRequest(id: ScenarioId, credentialGeneration: Long): WireRequest = WireRequest(
         RemoteHost.YANDEX_IOT, HttpMethod.POST, launchPath(id), AuthScheme.BEARER,
-        CredentialSlot.YANDEX_SCENARIO_TOKEN, ByteArray(0), RemoteBudget.YANDEX_LAUNCH
+        CredentialSlot.YANDEX_SCENARIO_TOKEN, credentialGeneration, ByteArray(0), RemoteBudget.YANDEX_LAUNCH
     )
 
-    /** Extracts only scenarios[].id/name/is_active. A duplicate ID makes the whole catalog malformed. */
+    /**
+     * Extracts only scenarios[].id/name/is_active. A duplicate ID makes the whole catalog malformed. Each
+     * syntactically valid ID counts before the name and is_active checks, so an entry with a bad name or flag
+     * cannot hide a second entry of the same ID: the catalog is then ambiguous and refused.
+     */
     fun decodeCatalog(status: Int, body: ByteArray, credentialGeneration: Long): CatalogResult {
         httpFailure(status)?.let { return CatalogResult.Failed(it) }
         val root = parseOrNull(body, RemoteBudget.YANDEX_CATALOG.json).obj()
@@ -85,13 +91,14 @@ object ScenarioCodec {
         for (item in list) {
             val fields = item.obj()
             val id = fields?.get("id").str()?.let { ScenarioId.parse(it) }
+            // Counted before any other field check: a duplicate of a valid ID is refused in every order.
+            if (id != null && !seen.add(id)) return CatalogResult.Failed(ScenarioFailure.MALFORMED_RESPONSE)
             val name = fields?.get("name").str()
             val active = fields?.get("is_active").bool()
             if (id == null || name == null || active == null || PlainText.problem(name, MAX_NAME_UNITS) != null) {
                 skipped++
                 continue
             }
-            if (!seen.add(id)) return CatalogResult.Failed(ScenarioFailure.MALFORMED_RESPONSE)
             entries += CatalogEntry(id, name, active)
         }
         return CatalogResult.Loaded(ScenarioCatalog(entries, skipped, credentialGeneration))

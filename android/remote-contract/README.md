@@ -8,7 +8,7 @@ Pure JVM contracts for two remote features of YaJarvis 0.5: launching an owner-a
 
 | Package | File | Content |
 |---|---|---|
-| `local.yajarvis.remote` | `RemoteContract.kt` | `MonotonicClock`, `CancelSignal`, `RemoteBinding`, `RemoteAdmission`, `CredentialSlot`/`CredentialStatus`/`CredentialState`/`CredentialStatusSource`, `RemoteBudget`, `RemoteHost`, `AuthScheme`, `WireRequest` (internal constructor), `RemoteTransport` (port only), `TransportResult` |
+| `local.yajarvis.remote` | `RemoteContract.kt` | `MonotonicClock`, `CancelSignal`, `RemoteBinding`, `RemoteAdmission`, `CredentialSlot`/`CredentialStatus`/`CredentialState`/`CredentialStatusSource`, `RemoteBudget`, `RemoteHost`, `AuthScheme`, `WireRequest` (internal constructor; slot and approved credential generation, no value), `RemoteTransport` (port only, atomic credential binding required), `TransportResult`, `TransportError.CREDENTIAL_CHANGED` |
 | | `StrictJson.kt` | Strict bounded RFC 8259 parser and string quoting |
 | | `PlainText.kt` | Bounds and hidden-character checks |
 | `local.yajarvis.remote.scenario` | `Scenario.kt` | `ScenarioId`, `ScenarioSlot`, `CatalogEntry`, `ScenarioCatalog`, `ScenarioAllowlist`, `AllowlistSource` |
@@ -31,10 +31,20 @@ Pure JVM contracts for two remote features of YaJarvis 0.5: launching an owner-a
 7. Show `AiOutcome.Text.value` only as plain Compose `Text`. It is not an intent.
 8. Keep everything off the web panel: no token, model choice, prompt, answer or action goes into `/api/state`, `/api/settings` or WebMessagePort.
 
+## Admission, credential binding and late results (YJ-078)
+
+These rules are contract code and tests with test-only transports. They are not a connected implementation and do not show that a connected build works.
+
+- **Recheck before the send.** After the check GET and before the scenario POST, the coordinator reads again the credential status and generation, the allowlist revision and binding, the foreground state and the epoch. An unbind, a new binding of any slot, a replaced or removed credential or `leave()` during the GET makes the approval stale: the POST is not sent and the outcome is `Refused`. The AI coordinator makes the same check immediately before its POST.
+- **Generation bound to the request.** Every `WireRequest` carries `credentialGeneration`, the generation that the owner approved. A connected transport must read the credential value through one atomic store call that also compares this generation (read-then-compare is not enough). On a mismatch, an empty slot or an unavailable store it sends nothing and returns `Failure(CREDENTIAL_CHANGED, mayHaveBeenSent = false)`; the coordinators map that to `STALE`. The coordinator recheck alone cannot close the window up to the value read; only this transport and store contract can.
+- **Late results.** A result that arrives after `leave()` (scenario), or after `stopWaiting()`, `invalidate()` or `leave()` (AI), is checked after the decode. A scenario result is then `Unknown` (the scenario may have run), never `Accepted` or `Rejected`. An AI result is `Cancelled(mayHaveReachedProvider = true)` (the provider may charge), never `Text`. A transport failure that certainly did not leave the device stays `NotSent`/`Cancelled(false)`.
+- **Duplicate IDs.** The catalog decoder counts each syntactically valid scenario ID before it checks name and `is_active`. Any repeat of a valid ID, in any order and with any malformed entry, makes the whole catalog `MALFORMED_RESPONSE`. Invalid IDs are skipped and not counted.
+- **Unchanged.** No retry, no fallback, no queue. An unknown scenario outcome is never retried. The default build stays `UnavailableInBuild` with `CredentialStatusSource.NONE` and an empty `ModelRegistry.REVIEWED`.
+
 ## Known gaps, stated on purpose
 
-- **No transport.** `RemoteTransport` is a documented port. The HTTPS client, single send, redirect refusal, streamed body limit and cancellation are untested until a dependency review picks a client.
-- **No credential store.** `CredentialStatusSource` exposes only status and generation. Keystore storage and provisioning belong to a separate connected module.
+- **No transport.** `RemoteTransport` is a documented port. The HTTPS client, single send, redirect refusal, streamed body limit, cancellation and the atomic credential binding are untested until a dependency review picks a client.
+- **No credential store.** `CredentialStatusSource` exposes only status and generation. Keystore storage, provisioning and the atomic "value if generation" read that the transport needs belong to a separate connected module.
 - **No reviewed model.** `ModelRegistry.REVIEWED` is empty, so even a connected binding answers `MODEL_UNREVIEWED`. Adding a profile is a reviewed patch with the documentation date.
 - **No allowlist persistence.** `ScenarioAllowlist` is in memory. The connected repository restores it and clears it when the credential generation changes.
 - **Strict JSON is our own code.** It refuses rather than repairs. Provider fields beyond those that the decoders read are ignored, except unknown Gemini part keys and OpenAI item types, which are refused.

@@ -50,13 +50,14 @@ class AiCodecTest {
 
     @Test
     fun openAiRequestIsTheMinimalResponsesCall() {
-        val request = OpenAiCodec.request(AiFixtures.OPENAI, "Привет, Джарвис")
+        val request = OpenAiCodec.request(AiFixtures.OPENAI, "Привет, Джарвис", 5)
         assertSame(RemoteHost.OPENAI, request.host)
         assertEquals("api.openai.com", request.host.authority)
         assertEquals(HttpMethod.POST, request.method)
         assertEquals("/v1/responses", request.path)
         assertSame(AuthScheme.BEARER, request.auth)
         assertSame(CredentialSlot.OPENAI_OWNER_KEY, request.credential)
+        assertEquals(5, request.credentialGeneration)
         assertEquals("application/json", request.contentType)
         assertEquals(
             """{"model":"synthetic-model-a","input":"Привет, Джарвис","store":false,"stream":false,"max_output_tokens":512}""",
@@ -66,7 +67,7 @@ class AiCodecTest {
 
     @Test
     fun geminiRequestUsesTheHeaderKeyAndTheReviewedModelPath() {
-        val request = GeminiCodec.request(AiFixtures.GEMINI, "Привет, Джарвис")
+        val request = GeminiCodec.request(AiFixtures.GEMINI, "Привет, Джарвис", 5)
         assertEquals("generativelanguage.googleapis.com", request.host.authority)
         assertEquals("/v1beta/models/synthetic-model-b:generateContent", request.path)
         assertSame(AuthScheme.GOOGLE_API_KEY, request.auth)
@@ -83,7 +84,7 @@ class AiCodecTest {
 
     @Test
     fun grokRequestUsesTheDocumentedHost() {
-        val request = GrokCodec.request(AiFixtures.GROK, "Привет, Джарвис")
+        val request = GrokCodec.request(AiFixtures.GROK, "Привет, Джарвис", 5)
         assertEquals("api.grok.com", request.host.authority)
         assertEquals("/v1/chat/completions", request.path)
         assertSame(AuthScheme.BEARER, request.auth)
@@ -97,20 +98,20 @@ class AiCodecTest {
 
     @Test
     fun requestTextIsEscapedAndStaysUnderTheBodyLimit() {
-        val request = OpenAiCodec.request(AiFixtures.OPENAI, "Скажи \"да\" \\ нет")
+        val request = OpenAiCodec.request(AiFixtures.OPENAI, "Скажи \"да\" \\ нет", 5)
         // Raw string: the expected JSON is ,"input":"Скажи \"да\" \\ нет", with JSON escapes.
         val expected = ""","input":"Скажи \"да\" \\ нет","""
         assertTrue(bodyText(request)!!.contains(expected))
         // The worst case of 256 quotes doubles in JSON and still fits in 4 KiB.
-        val worst = GrokCodec.request(AiFixtures.GROK, "\"".repeat(256))
+        val worst = GrokCodec.request(AiFixtures.GROK, "\"".repeat(256), 5)
         assertTrue(worst.bodySize <= 4 * 1024)
     }
 
     @Test
     fun aCodecRefusesAModelOfAnotherProvider() {
-        assertThrows(IllegalArgumentException::class.java) { OpenAiCodec.request(AiFixtures.GEMINI, "x") }
-        assertThrows(IllegalArgumentException::class.java) { GeminiCodec.request(AiFixtures.GROK, "x") }
-        assertThrows(IllegalArgumentException::class.java) { GrokCodec.request(AiFixtures.OPENAI, "x") }
+        assertThrows(IllegalArgumentException::class.java) { OpenAiCodec.request(AiFixtures.GEMINI, "x", 5) }
+        assertThrows(IllegalArgumentException::class.java) { GeminiCodec.request(AiFixtures.GROK, "x", 5) }
+        assertThrows(IllegalArgumentException::class.java) { GrokCodec.request(AiFixtures.OPENAI, "x", 5) }
     }
 
     @Test

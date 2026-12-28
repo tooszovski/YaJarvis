@@ -121,7 +121,8 @@ enum class AuthScheme(val headerName: String, val valuePrefix: String) {
 
 /**
  * One closed operation. Only the codecs of this module create it (internal constructor), so a caller cannot pass
- * an arbitrary host, path or header. It holds the credential slot, never the credential value.
+ * an arbitrary host, path or header. It holds the credential slot and the credential generation that the owner
+ * approved, never the credential value. The transport must refuse it when the slot holds another generation.
  */
 class WireRequest internal constructor(
     val host: RemoteHost,
@@ -129,6 +130,7 @@ class WireRequest internal constructor(
     val path: String,
     val auth: AuthScheme,
     val credential: CredentialSlot,
+    val credentialGeneration: Long,
     body: ByteArray?,
     val budget: RemoteBudget
 ) {
@@ -155,9 +157,13 @@ class WireRequest internal constructor(
             contentType?.let { add("Content-Type" to it) }
         }
 
-    /** No body content: the body of an AI ask is user text. */
+    /**
+     * No body content: the body of an AI ask is user text. Square brackets on purpose: the redacted form must not
+     * look like a constructor call, because the source policy test refuses constructor calls outside the codecs.
+     */
     override fun toString() =
-        "WireRequest($method ${host.authority}$path, auth=${auth.headerName}, slot=$credential, body=$bodySize bytes)"
+        "WireRequest[$method ${host.authority}$path, auth=${auth.headerName}, slot=$credential, " +
+            "generation=$credentialGeneration, body=$bodySize bytes]"
 
     private companion object {
         fun safePath(path: String): Boolean {
@@ -179,12 +185,32 @@ class WireRequest internal constructor(
  * cache, no proxy override); keep the connect time under [RemoteBudget.connectMillis] and the full attempt under
  * [remainingMillis]; read the body as a stream and stop above [RemoteBudget.maxResponseBytes]; refuse a compressed
  * body; abort when [cancel] turns true; and report [TransportResult.Failure.mayHaveBeenSent] truthfully.
+ *
+ * Credential binding (required, atomic): the coordinator checks the approval, the allowlist and the credential
+ * generation immediately before the call, but the credential can change between that check and the send. So the
+ * transport must read the credential value of [WireRequest.credential] through one atomic store operation that
+ * also compares the stored generation with [WireRequest.credentialGeneration], for example
+ * `valueIfGeneration(slot, expected)`. If the slot is empty, the generation differs or the store is unavailable,
+ * the transport must send nothing and return `Failure(CREDENTIAL_CHANGED, mayHaveBeenSent = false)`. It must
+ * never read the slot first and compare later, and never fall back to the current value.
  */
 fun interface RemoteTransport {
     fun execute(request: WireRequest, cancel: CancelSignal, remainingMillis: Long): TransportResult
 }
 
-enum class TransportError { CONNECT, TLS, TIMEOUT, CONNECTION_LOST, BODY_TOO_LARGE, REDIRECT_REFUSED, COMPRESSED_REFUSED, CANCELLED }
+enum class TransportError {
+    CONNECT,
+    TLS,
+    TIMEOUT,
+    CONNECTION_LOST,
+    BODY_TOO_LARGE,
+    REDIRECT_REFUSED,
+    COMPRESSED_REFUSED,
+    CANCELLED,
+
+    /** The slot no longer holds [WireRequest.credentialGeneration]. Valid only with `mayHaveBeenSent = false`. */
+    CREDENTIAL_CHANGED
+}
 
 sealed interface TransportResult {
     /** One HTTP answer. [identityEncoding] is false when the server sent a compressed body. */

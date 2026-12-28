@@ -43,7 +43,8 @@ internal object ScenarioFixtures {
 class ScenarioCodecTest {
     @Test
     fun catalogRequestIsTheDocumentedGet() {
-        val request = ScenarioCodec.catalogRequest()
+        val request = ScenarioCodec.catalogRequest(7)
+        assertEquals(7, request.credentialGeneration)
         assertSame(RemoteHost.YANDEX_IOT, request.host)
         assertEquals("api.iot.yandex.net", request.host.authority)
         assertEquals(443, request.host.port)
@@ -60,7 +61,8 @@ class ScenarioCodecTest {
 
     @Test
     fun launchRequestIsOneSegmentWithEmptyBody() {
-        val request = ScenarioCodec.launchRequest(ScenarioId.parse(ScenarioFixtures.ID1)!!)
+        val request = ScenarioCodec.launchRequest(ScenarioId.parse(ScenarioFixtures.ID1)!!, 7)
+        assertEquals(7, request.credentialGeneration)
         assertEquals(HttpMethod.POST, request.method)
         assertEquals("/v1.0/scenarios/${ScenarioFixtures.ID1}/actions", request.path)
         assertEquals(0, request.body()!!.size)
@@ -106,6 +108,33 @@ class ScenarioCodecTest {
         assertEquals(ScenarioFailure.SERVER_ERROR, failure(500, "{}"))
         assertEquals(ScenarioFailure.RATE_LIMITED, failure(429, "{}"))
         assertEquals(ScenarioFailure.MALFORMED_RESPONSE, failure(302, "{}"))
+    }
+
+    @Test
+    fun aDuplicateValidIdIsRefusedEvenWhenOneEntryIsMalformed() {
+        fun decode(vararg items: String) =
+            ScenarioCodec.decodeCatalog(200, """{"status":"ok","scenarios":[${items.joinToString(",")}]}""".toByteArray(), 1)
+        val good = """{"id":"a1","name":"A","is_active":true}"""
+        // The same ID with a bad name (a tab), an inactive flag, a missing name or a non-boolean flag.
+        val shadows = listOf(
+            """{"id":"a1","name":"B""" + "\\t" + """C","is_active":false}""",
+            """{"id":"a1","is_active":false}""",
+            """{"id":"a1","name":"B","is_active":"no"}""",
+            """{"id":"a1","name":"B"}"""
+        )
+        for (shadow in shadows) {
+            for (order in listOf(arrayOf(good, shadow), arrayOf(shadow, good))) {
+                val result = decode(*order)
+                assertEquals(order.joinToString(), ScenarioFailure.MALFORMED_RESPONSE, (result as CatalogResult.Failed).failure)
+            }
+        }
+        // Two malformed entries of one valid ID are ambiguous too.
+        assertTrue(decode(shadows[0], shadows[1]) is CatalogResult.Failed)
+        // An invalid ID is skipped, not counted: two such entries are not a duplicate.
+        val bad = """{"id":"../x","name":"B","is_active":true}"""
+        val loaded = decode(good, bad, bad) as CatalogResult.Loaded
+        assertEquals(listOf("a1"), loaded.catalog.entries.map { it.id.value })
+        assertEquals(2, loaded.catalog.skipped)
     }
 
     @Test

@@ -97,7 +97,8 @@ class RunnerTest {
         worker.shutdownNow()
     }
 
-    private fun AudioRunner.begin(operation: Operation = Operation.MIC) = start(operation) { r, ok -> reports += r to ok }
+    private fun AudioRunner.begin(operation: Operation = Operation.MIC) =
+        start(Request(operation), {}) { reports += it.result to it.released }
     private fun start(operation: Operation = Operation.MIC) = runner.begin(operation)
 
     /** Runs the next main-thread callback, as the Android main looper would. */
@@ -250,16 +251,20 @@ class RunnerTest {
         assertTrue(runner.unreleased)
     }
 
-    @Test fun nextRunWaitsForPreviousRelease() {
+    /** Admission: a request while the previous run still releases is refused, not queued. */
+    @Test fun nextRunIsRefusedUntilPreviousRelease() {
         val gate = Gate()
         device.startGate = gate
         start()
         gate.awaitEntered()
         runner.cancel()
         start(Operation.TONE)
-        assertEquals(listOf("focus", "open", "start"), device.log.toList())
+        deliver()
+        assertEquals(listOf(Result.BUSY to true), reports)
+        runner.cancel()
         gate.open()
         deliver()
+        start(Operation.TONE)
         deliver()
         runner.cancel()
         settle()
@@ -268,7 +273,7 @@ class RunnerTest {
                 "focus", "beeper", "play", "stopTone", "releaseTone", "abandon"),
             device.log
         )
-        assertEquals(listOf(Result.STOPPED to true, Result.TONE_END to true), reports)
+        assertEquals(listOf(Result.BUSY to true, Result.STOPPED to true, Result.TONE_END to true), reports)
     }
 
     /** Finding 1: failure before recreation. The recreated runner sees it and touches nothing. */
@@ -300,8 +305,8 @@ class RunnerTest {
         assertEquals(Result.RELEASE_FAILED to true, reports.last())
     }
 
-    /** Finding 1: failure during recreation. A run queued behind the failing run never starts. */
-    @Test fun queuedRunAfterFailedReleaseTouchesNothing() {
+    /** Finding 1: failure during recreation. A run requested during the failing run is refused and never starts. */
+    @Test fun refusedRunDuringFailedReleaseTouchesNothing() {
         device.fail = setOf("abandon")
         device.startGate = Gate()
         start()
@@ -315,8 +320,13 @@ class RunnerTest {
         device.startGate!!.open()
         drain()
         assertEquals(listOf("focus", "open", "start", "stop", "release", "abandon"), device.log.toList())
-        assertEquals(listOf(Result.STOPPED to false, Result.RELEASE_FAILED to true), reports)
+        assertEquals(listOf(Result.BUSY to true, Result.STOPPED to false), reports)
         assertEquals(1, notified)
+        recreated.cancel()
+        recreated.begin(Operation.TONE)
+        drain()
+        assertEquals(Result.RELEASE_FAILED to true, reports.last())
+        assertEquals(6, device.log.size)
         watch.close()
     }
 
@@ -354,20 +364,25 @@ class RunnerTest {
         assertEquals(listOf("focus", "beeper", "play", "stopTone", "releaseTone", "abandon"), device.log.toList())
     }
 
-    /** End to end: Session, Activity recreation, queued run, failed release, stale result. */
+    /** End to end: Session, Activity recreation during a release, failed release, stale result. */
     @Test fun recreatedSessionKeepsFailureAndIgnoresStaleResult() {
+        val stale = mutableListOf<State>()
         val rendered = mutableListOf<State>()
-        fun session() = Session(runner(), { true }, {}, { rendered += it })
+        fun session(into: MutableList<State>) = Session(runner(), { true }, {}, { into += it })
         device.fail = setOf("release")
         device.startGate = Gate()
-        val first = session()
+        val first = session(stale)
         first.dispatch(Event.Mic(true))
         device.startGate!!.awaitEntered()
         first.close()
-        val second = session()
-        assertTrue(rendered.last().idle)
+        val second = session(rendered)
+        // The first run still owns the gate: the new Activity shows its release and starts nothing.
+        assertTrue(rendered.last().releasing)
+        assertFalse(rendered.last().idle)
         second.dispatch(Event.Mic(true))
-        assertEquals(Operation.MIC, rendered.last().operation)
+        second.dispatch(Event.Interrupt(Stop.BACK))
+        assertNull(rendered.last().operation)
+        assertTrue(rendered.last().releasing)
         device.startGate!!.open()
         drain()
         val failed = rendered.last()
@@ -375,13 +390,14 @@ class RunnerTest {
         assertTrue(failed.blocked)
         assertFalse(failed.releasing)
         assertEquals(1, device.log.count { it == "focus" })
+        assertTrue(stale.none { it.result == Result.SIGNAL })
         second.dispatch(Event.Tone)
         second.dispatch(Event.Mic(true))
         second.dispatch(Event.Permission(true))
         drain()
         assertEquals(failed, rendered.last())
         second.close()
-        val third = session()
+        val third = session(rendered)
         assertTrue(rendered.last().blocked)
         third.dispatch(Event.Tone)
         drain()

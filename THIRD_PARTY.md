@@ -35,4 +35,24 @@ Its REALITY TLS fork is vendored with upstream licenses in `jarvis/vendor/realit
 the Chrome 133 profile follows uTLS (BSD notice in `jarvis/modules/vpn/UTLS-LICENSE.txt`)
 and uses RustCrypto ML-KEM (MIT OR Apache-2.0).
 
+The experimental Android app in `android/` (local build only, device use pending) adds offline
+speech recognition:
+
+- Vosk Android binding 0.3.75 (`com.alphacephei:vosk-android`, Apache-2.0 declared in the POM) with
+  `libvosk.so`. The AAR has no license or NOTICE file. Its PGP signature is not verified: GnuPG
+  could not check it, because the retrieved signer key expired on 2023-11-07 and has no usable
+  subkey. This is not a demonstrated mismatch. Only the SHA-256 against Maven Central matches. The
+  native provenance is unresolved (https://github.com/alphacep/vosk-api/issues/2072). No APK with
+  this binary is released.
+- JNA 5.18.1 (`net.java.dev.jna:jna`, Apache-2.0 OR LGPL-2.1-or-later) with `libjnidispatch.so`. Its
+  license texts are packaged as `JNA-LICENSE.txt`, `JNA-AL2.0.txt` and `JNA-LGPL2.1.txt`.
+- The Vosk model `vosk-model-small-ru-0.22` (Apache-2.0 per the official model catalog; the archive has
+  no license file), pinned in `android/speech/model/vosk-model-small-ru-0.22.lock` and never committed.
+- Libraries embedded in the native binaries and identified from symbols only: Kaldi, OpenFst, OpenBLAS,
+  CLAPACK, LLVM libc++/libunwind (in `libvosk.so`) and libffi (in `libjnidispatch.so`). Their versions
+  and exact license texts are not confirmed.
+
+The evidence and the open gaps are in [android/speech/NOTICES.md](android/speech/NOTICES.md); the app
+packages that file as `speech-NOTICES.txt`.
+
 License texts for bundled fonts, model components and bundled dependencies are collected under `LICENSES/`. Release archives include these notices alongside the binaries.

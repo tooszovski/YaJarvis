@@ -28,6 +28,12 @@ fun interface Clarifier {
         const val LIMIT = 256
 
         /**
+         * The one input check of typed text and transcripts. Removes outer whitespace and keeps the
+         * interior text. Returns null if the result is [malformed]. Never truncates.
+         */
+        fun accept(text: String): String? = text.trim().takeUnless(::malformed)
+
+        /**
          * Malformed input is blank text, text longer than [LIMIT] UTF-16 code units,
          * or text with an unpaired surrogate. A clarifier returns [CommandResult.Malformed] for it.
          */

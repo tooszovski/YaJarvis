@@ -9,7 +9,7 @@ trap 'rm -rf "$tmp"' EXIT
 "$b/zipalign" -c -P 16 4 "$apk"
 "$b/aapt" dump badging "$apk" > "$tmp/badging"
 "$b/aapt" dump xmltree "$apk" AndroidManifest.xml > "$tmp/manifest"
-grep -F "package: name='local.yajarvis.kotlin' versionCode='2' versionName='0.2'" "$tmp/badging"
+grep -F "package: name='local.yajarvis.kotlin' versionCode='3' versionName='0.3'" "$tmp/badging"
 grep -Fx "sdkVersion:'30'" "$tmp/badging"
 grep -Fx "targetSdkVersion:'35'" "$tmp/badging"
 grep -F "launchable-activity: name='local.yajarvis.kotlin.app.MainActivity'" "$tmp/badging"
@@ -18,22 +18,44 @@ if grep -E 'E: (receiver|service)|android:debuggable|E: uses-permission-sdk' "$t
 icon=$(sed -n "s/^application-icon-160:'\(.*\)'/\1/p" "$tmp/badging")
 "$b/aapt" dump xmltree "$apk" "$icon" > "$tmp/icon"
 grep 'E: vector' "$tmp/icon"
-python3 - "$apk" core/target/jni/arm64-v8a/liblocal_command.so <<'PY'
+python3 -I - "$apk" core/target/jni/arm64-v8a/liblocal_command.so speech/model/vosk-model-small-ru-0.22.lock <<'PY'
 from pathlib import Path
 from zipfile import ZipFile
 from hashlib import sha256
 import sys
 apk = Path(sys.argv[1])
 core = Path(sys.argv[2]).read_bytes()
+lock = Path(sys.argv[3]).read_text().splitlines()
 graphics_path_1_0_1 = {
     'arm64-v8a': '41e9a793c43a0f4fddb19e33f346bace464f30f888ba7b9eaf96294ea115bfb6',
     'armeabi-v7a': '41399eba6fc2a60f6f14642375c1824f3cf25eb8fec7397d753730a3ceda3e2b',
     'x86': 'eb0570b41fd3bff25d8204a967c03bd7550719e768b791f680cc40cbe35f29af',
     'x86_64': '4e56c996f13670e70082658de7880c4020eabf4f25e43387f88ed78a713fc9f0',
 }
+# Native libraries of the pinned AARs (gradle/verification-metadata.xml): vosk-android 0.3.75 and jna 5.18.1.
+vosk_0_3_75 = {
+    'arm64-v8a': '06965ebb4e5eb3a9e4a815755e178d9553392e3fe8d3d368ac46952ad3694173',
+    'armeabi-v7a': 'a89defe2b093be392c793fd9fe21c65dd0a86818de9e42eef51b76db92549181',
+    'x86': 'ecc56ef0a441f2bab6ff34401f4b6935576fd58e9f41d207026efabd748b3982',
+    'x86_64': '139c42691fae9f5a65c390c0a1311fac1fc9119be662469f32e1af6cefbe496f',
+}
+jna_5_18_1 = {
+    'arm64-v8a': 'abc26e994517bcaa3309acdb0a27373864086c7569c89d3087b8626fada9ef06',
+    'armeabi-v7a': '9652282ef31834281229370a354d56c1522fe36e93625169df99b3e346f76092',
+    'x86': 'd10fcc75029621a88fa6020807e7ba82ff434a01ead396cf0e36c50e6c393118',
+    'x86_64': '3809247e9b804a05ed8377b87d545cf5b5e97f960f75e725bc8497b40260e417',
+}
+# Notice texts copied byte for byte from jna-5.18.1.aar!classes.jar!META-INF.
+jna_texts = {
+    'assets/JNA-LICENSE.txt': '07c938b23950ab7d47a24ef35f9f5da3a05ae164278dc959ad6994135ed59ff1',
+    'assets/JNA-AL2.0.txt': '0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594',
+    'assets/JNA-LGPL2.1.txt': 'eea173a556abac0370461e57e12aab266894ea6be3874c2be05fd87871f75449',
+}
 with ZipFile(apk) as app:
     expected = {f'lib/{abi}/libandroidx.graphics.path.so': digest for abi, digest in graphics_path_1_0_1.items()}
     expected['lib/arm64-v8a/liblocal_command.so'] = sha256(core).hexdigest()
+    expected.update({f'lib/{abi}/libvosk.so': digest for abi, digest in vosk_0_3_75.items()})
+    expected.update({f'lib/{abi}/libjnidispatch.so': digest for abi, digest in jna_5_18_1.items()})
     actual = {n: sha256(app.read(n)).hexdigest() for n in app.namelist() if n.endswith('.so')}
     if actual != expected:
         sys.exit('Unexpected native libraries')
@@ -43,23 +65,66 @@ with ZipFile(apk) as app:
     if lib.compress_type != 0:
         sys.exit('Compressed core library')
     # ELF64, little endian, AArch64, every PT_LOAD aligned to 16 KiB.
-    if core[:6] != b'\x7fELF\x02\x01' or int.from_bytes(core[18:20], 'little') != 183:
+    def load_alignments(elf):
+        if elf[:6] != b'\x7fELF\x02\x01' or int.from_bytes(elf[18:20], 'little') != 183:
+            return None
+        phoff, phsize, phnum = (int.from_bytes(elf[32:40], 'little'), int.from_bytes(elf[54:56], 'little'),
+                                int.from_bytes(elf[56:58], 'little'))
+        heads = [elf[phoff + i * phsize:phoff + (i + 1) * phsize] for i in range(phnum)]
+        return [int.from_bytes(h[48:56], 'little') for h in heads if int.from_bytes(h[0:4], 'little') == 1]
+    aligns = load_alignments(core)
+    if aligns is None:
         sys.exit('Core library is not ELF64 AArch64')
-    phoff, phsize, phnum = (int.from_bytes(core[32:40], 'little'), int.from_bytes(core[54:56], 'little'),
-                            int.from_bytes(core[56:58], 'little'))
-    loads = [core[phoff + i * phsize:phoff + (i + 1) * phsize] for i in range(phnum)]
-    loads = [h for h in loads if int.from_bytes(h[0:4], 'little') == 1]
-    if not loads or any(int.from_bytes(h[48:56], 'little') != 16384 for h in loads):
+    if not aligns or any(a != 16384 for a in aligns):
         sys.exit('Core library is not 16 KiB aligned')
     if b'\0Java_local_yajarvis_nativeintegration_NativeClarifier_clarifyNative\0' not in core:
         sys.exit('Missing JNI export')
     if not any(b'Llocal/yajarvis/nativeintegration/NativeClarifier;' in app.read(n)
                for n in app.namelist() if n.endswith('.dex')):
         sys.exit('Missing NativeClarifier class')
+    for name in ('Llocal/yajarvis/speech/vosk/VoskSpeech;', 'Lorg/vosk/Model;', 'Lcom/sun/jna/Native;'):
+        if not any(name.encode() in app.read(n) for n in app.namelist() if n.endswith('.dex')):
+            sys.exit(f'Missing speech class {name}')
+    for name, lib in (('libvosk.so', 'arm64-v8a'), ('libjnidispatch.so', 'arm64-v8a')):
+        if app.getinfo(f'lib/{lib}/{name}').compress_type != 0:
+            sys.exit(f'Compressed {name}')
     notices = {'assets/YaJarvis-MIT.txt': Path('../LICENSE'),
-               'assets/regex-lite-MIT.txt': Path('app/src/main/assets/regex-lite-MIT.txt')}
+               'assets/regex-lite-MIT.txt': Path('app/src/main/assets/regex-lite-MIT.txt'),
+               'assets/speech-NOTICES.txt': Path('speech/NOTICES.md')}
     for name, source in notices.items():
         if app.read(name) != source.read_bytes():
             sys.exit(f'Missing or changed notice {name}')
+    for name, digest in jna_texts.items():
+        if sha256(app.read(name)).hexdigest() != digest:
+            sys.exit(f'Missing or changed notice {name}')
+    # The pinned model: every file of the lock with its size and SHA-256, the manifest, nothing else.
+    lines = [line.strip() for line in lock if line.strip() and not line.strip().startswith('#')]
+    if lines[0] != 'vosk-model 1' or not lines[1].startswith('archive '):
+        sys.exit('Unexpected model lock')
+    files = {}
+    for line in lines[2:]:
+        kind, digest, size, path = line.split(' ')
+        files['assets/vosk/model/' + path] = (digest, int(size))
+    files_in_apk = {n for n in app.namelist() if n.startswith('assets/vosk/')}
+    if files_in_apk != set(files) | {'assets/vosk/manifest.txt'}:
+        sys.exit('Unexpected or missing model assets')
+    if app.read('assets/vosk/manifest.txt') != ('\n'.join(lines) + '\n').encode():
+        sys.exit('Model manifest differs from the lock')
+    for name, (digest, size) in files.items():
+        data = app.read(name)
+        if len(data) != size or sha256(data).hexdigest() != digest:
+            sys.exit(f'Model file differs from the lock: {name}')
+    # Sizes for the record. No size ceiling is defined.
+    model = sum(size for _, size in files.values())
+    model_stored = sum(app.getinfo(n).compress_size for n in files)
+    print(f'model files {len(files)}, extracted bytes {model}, stored bytes in APK {model_stored}')
+    for abi in sorted({n.split('/')[1] for n in actual}):
+        print(f'native {abi} bytes', sum(app.getinfo(n).file_size for n in actual if n.split('/')[1] == abi))
+    for name in ('libvosk.so', 'libjnidispatch.so'):
+        aligns = load_alignments(app.read(f'lib/arm64-v8a/{name}'))
+        if not aligns or any(a != 16384 for a in aligns):
+            sys.exit(f'{name} arm64-v8a is not ELF64 AArch64 with 16 KiB PT_LOAD alignment')
+        print(f'{name} arm64-v8a PT_LOAD alignment', sorted(set(aligns)))
+print('APK bytes', apk.stat().st_size)
 print(sha256(apk.read_bytes()).hexdigest(), apk)
 PY

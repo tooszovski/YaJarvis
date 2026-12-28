@@ -9,17 +9,21 @@ class SessionEntryTest {
     private var cancels = 0
     private var state = State()
     private val callbacks = mutableListOf<(Result, Boolean) -> Unit>()
+    private val operations = mutableListOf<Operation>()
     private val watchers = mutableListOf<() -> Unit>()
     private val audio = object : ForegroundAudio {
         override var unreleased = false
-        override fun start(operation: Operation, report: (Result, Boolean) -> Unit) {
-            callbacks.add(report)
+        override val busy = false
+        override fun start(request: Request, progress: (Phase) -> Unit, report: (Completion) -> Unit) {
+            operations += request.operation
+            callbacks.add { result, released -> report(Completion(result, released)) }
         }
         override fun cancel() { cancels++ }
         override fun watch(listener: () -> Unit): AutoCloseable {
             watchers += listener
             return AutoCloseable { watchers -= listener }
         }
+        override fun settled(listener: () -> Unit) = AutoCloseable {}
     }
     private fun session() = Session(audio, { visible }, { requests++ }, { state = it })
     private val session = session()

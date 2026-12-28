@@ -41,6 +41,7 @@ dependencies {
     implementation(project(":domain"))
     implementation(project(":audio"))
     implementation(project(":native-integration"))
+    implementation(project(":panel"))
     // Offline Vosk. Any app build needs the pinned model archive (speech/INTEGRATION.md).
     implementation(project(":speech"))
     implementation("androidx.activity:activity-compose:1.10.1")

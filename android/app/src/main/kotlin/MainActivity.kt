@@ -35,6 +35,7 @@ import local.yajarvis.command.CommandView
 import local.yajarvis.command.MonotonicClock
 import local.yajarvis.command.WallClock
 import local.yajarvis.nativeintegration.NativeClarifier
+import local.yajarvis.panel.PanelGate
 import local.yajarvis.session.BackgroundMicProbe
 import local.yajarvis.session.Clarifier
 import local.yajarvis.session.CommandResult
@@ -51,6 +52,11 @@ import local.yajarvis.session.Stop
 import local.yajarvis.session.State
 import local.yajarvis.session.Result
 import local.yajarvis.session.WakeGate
+import local.yajarvis.settings.SettingKey
+import local.yajarvis.settings.SettingValue
+import local.yajarvis.settings.SettingsRepository
+import local.yajarvis.settings.SettingsSnapshot
+import local.yajarvis.settings.Writer
 import local.yajarvis.speech.SpeechRecognizer
 import local.yajarvis.speech.WakeRecognition
 import local.yajarvis.speech.vosk.VoskSpeech
@@ -119,6 +125,8 @@ class MainActivity : ComponentActivity() {
         override fun run() {
             probe.tick()
             now = SystemClock.elapsedRealtime()
+            // The panel deadline is monotonic; the session also refuses each request after it by itself.
+            panel?.let { if (it.expired(now)) closePanel(PanelEnd.EXPIRED) }
             ticker.postDelayed(this, 500)
         }
     }
@@ -158,10 +166,41 @@ class MainActivity : ComponentActivity() {
     /** Reads the coordinator again while a timer runs or a proposal waits. */
     private val commandFrame = Runnable { refreshCommands() }
 
+    /** The process-wide settings owner (one private file). Native screen, panel and command screen use only it. */
+    private lateinit var settingsRepository: SettingsRepository
+
+    /** The last read of [settingsRepository]. Compose shows only this; it is read again after each write. */
+    private var settingsView by mutableStateOf(SettingsSnapshot.defaults())
+
+    /** The native settings screen is shown. Never saved: a recreated Activity shows the command screen. */
+    private var settingsScreen by mutableStateOf(false)
+
+    /** The fixed note of the settings screen (write result, panel end or refusal). Never saved. */
+    private var settingsNotice by mutableStateOf<String?>(null)
+
+    /** The open web panel session, or null. Never saved and never restored. */
+    private var panel by mutableStateOf<LocalPanel?>(null)
+
+    private val panelHost = object : PanelHost {
+        override fun panelEnded(panel: LocalPanel, reason: PanelEnd) {
+            if (panel === this@MainActivity.panel) closePanel(reason) else panel.close()
+        }
+
+        override fun panelReplied(panel: LocalPanel) {
+            if (panel !== this@MainActivity.panel) return
+            settingsView = settingsRepository.current()
+        }
+
+        override fun panelAdmitted(): Boolean = settingsAdmitted()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         audioScreen = savedInstanceState?.getBoolean(AUDIO_SCREEN, false) ?: false
+        // One bounded private file read, once per process. CORRUPT or UNREADABLE give the defaults and no writes.
+        settingsRepository = AppSettings.repository(this)
+        settingsView = settingsRepository.current()
         // The session reads the process-wide release gate, so a recreated Activity shows a retained failure.
         session = Session(
             audio = androidAudio(this, recognizer(this), NativeClarifier),
@@ -173,6 +212,8 @@ class MainActivity : ComponentActivity() {
                 // Every render, also the first one from the Session constructor, synchronously and in order.
                 commands.observe(it)
                 refreshCommands()
+                // A run or a release ends the settings and the panel at once.
+                enforceSettings()
             }
         )
         // Recreation reads the probe state only. Nothing starts from recreation, a permission result or a notification.
@@ -180,7 +221,15 @@ class MainActivity : ComponentActivity() {
         probeWatch = probe.watch {
             probeState = it
             // An active probe is not the command screen.
-            if (Looper.myLooper() == Looper.getMainLooper()) syncCommands() else ticker.post { syncCommands() }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                enforceSettings()
+                syncCommands()
+            } else {
+                ticker.post {
+                    enforceSettings()
+                    syncCommands()
+                }
+            }
         }
         setContent {
             BackHandler(enabled = audioScreen || state.operation != null || state.releasing) {
@@ -192,11 +241,27 @@ class MainActivity : ComponentActivity() {
             // Composed later, so it wins: Back stops an active background probe first. During its release it does
             // nothing. After an unconfirmed release it ends the process, as the watchdog would.
             BackHandler(enabled = probeState.active) { probe.stopActive(ProbeResult.BACK) }
+            // Composed last, so it wins while the settings are shown: Back closes the panel, then the settings.
+            BackHandler(enabled = settingsScreen) {
+                if (panel != null) closePanel(PanelEnd.BACK) else closeSettings()
+            }
+            if (settingsScreen) {
+                val open = panel
+                if (open != null) {
+                    PanelScreen(open, now) { closePanel(PanelEnd.USER) }
+                } else {
+                    SettingsScreen(settingsView, WIRED_SETTINGS, settingsRepository.loadStatus,
+                        PanelGate.refusal(settingsRepository, WIRED_SETTINGS), settingsNotice, BuildConfig.VERSION_NAME,
+                        write = ::writeSetting, openPanel = ::openPanel, close = ::closeSettings)
+                }
+                return@setContent
+            }
             if (!audioScreen) {
                 CommandScreen(state, command, granted, BuildConfig.VERSION_NAME, commandView,
                     CommandActions(::confirmCommand, ::dismissCommand, ::cancelCommandTimer), edit = ::edit,
-                    submit = ::submit, speak = { dispatch(Event.Speech(allowed())) }, stop = { interrupt(Stop.USER) },
-                    exit = ::closeProcess, probe = ::showAudio)
+                    submit = ::submit, speak = ::speak, stop = { interrupt(Stop.USER) },
+                    exit = ::closeProcess, probe = ::showAudio, settings = ::openSettings,
+                    display = CommandDisplay.of(settingsView))
                 return@setContent
             }
             val actions = ProbeActions(::startDry, ::confirmProbe, ::startCapture, ::stopProbe, ::attestProbe, ::startWake)
@@ -211,6 +276,7 @@ class MainActivity : ComponentActivity() {
 
     /** Navigation to the audio screen. It leaves the command screen: a local timer and a proposal end here. */
     private fun showAudio() {
+        if (settingsScreen) return
         command = ""
         dispatch(Event.Clear)
         audioScreen = true
@@ -225,7 +291,77 @@ class MainActivity : ComponentActivity() {
     }
 
     /** The command screen is selected, resumed and focused, and no background probe is active. */
-    private fun commandScreenShown() = !destroyed && !audioScreen && resumed && focused && !probeState.active
+    private fun commandScreenShown() =
+        !destroyed && !audioScreen && !settingsScreen && resumed && focused && !probeState.active
+
+    /**
+     * The settings admission, checked on each open, each native write, each panel open and each panel reply:
+     * a resumed and focused Activity, not the audio screen, an idle session (no run, no release, no failed
+     * release) and no background probe, active or unreleased.
+     */
+    private fun settingsAdmitted() = !destroyed && visible() && focused && !audioScreen && state.idle &&
+        !probeState.active && !probeState.blocked
+
+    /**
+     * An explicit tap on "Настройки". The command screen leaves the coordinator first, so a local timer and a
+     * proposal end by the existing lifecycle. Nothing runs while the settings are shown.
+     */
+    private fun openSettings() {
+        if (settingsScreen || !commandScreenShown() || !settingsAdmitted()) return
+        command = ""
+        settingsNotice = null
+        settingsView = settingsRepository.current()
+        settingsScreen = true
+        syncCommands()
+    }
+
+    /** Back, "Назад к командам", pause, stop, focus loss, destroy or a lost admission. Closes the panel first. */
+    private fun closeSettings() {
+        closePanel(PanelEnd.LIFECYCLE)
+        if (!settingsScreen) return
+        settingsScreen = false
+        settingsNotice = null
+        syncCommands()
+    }
+
+    /** Closes the settings when the admission no longer holds (a run, a release or a probe started). */
+    private fun enforceSettings() {
+        if (settingsScreen && !settingsAdmitted()) closeSettings()
+    }
+
+    /** One native write of one available key. Admission and the load status are checked on each call. */
+    private fun writeSetting(key: SettingKey, value: SettingValue) {
+        if (!settingsScreen || panel != null || !WIRED_SETTINGS.isAvailable(key)) return
+        if (!settingsAdmitted()) return closeSettings()
+        if (!settingsRepository.loadStatus.allowsWrites) return
+        val result = settingsRepository.update(settingsRepository.current().revision, mapOf(key.id to value), Writer.NATIVE)
+        settingsView = settingsRepository.current()
+        settingsNotice = writeNotice(result)
+    }
+
+    /** An explicit tap on "Открыть веб-панель". Gate, asset preload and WebView policy run before any page load. */
+    private fun openPanel() {
+        if (!settingsScreen || panel != null) return
+        if (!settingsAdmitted()) return closeSettings()
+        when (val result = LocalPanel.open(this, settingsRepository, WIRED_SETTINGS, panelHost)) {
+            is PanelOpen.Refused -> settingsNotice = panelOpenNotice(result.failure)
+            is PanelOpen.Opened -> {
+                now = SystemClock.elapsedRealtime()
+                settingsNotice = null
+                panel = result.panel
+                result.panel.start()
+            }
+        }
+    }
+
+    /** The only close path of the panel. Synchronous: admission, port, bridge and WebView end here. */
+    private fun closePanel(reason: PanelEnd) {
+        val open = panel ?: return
+        panel = null
+        open.close()
+        settingsView = settingsRepository.current()
+        settingsNotice = panelEndNotice(reason)
+    }
 
     /** Calls enter or leave on each change of [commandScreenShown], then shows the new state. */
     private fun syncCommands() {
@@ -351,17 +487,23 @@ class MainActivity : ComponentActivity() {
 
     /** A new edit removes the shown answer. */
     private fun edit(text: String) {
-        if (!state.idle) return
+        if (!state.idle || settingsScreen) return
         if (state.answer != null || state.result != Result.READY) dispatch(Event.Clear)
         command = text
     }
 
     /** One typed request. The session refuses it while any operation runs or releases. Nothing waits in a queue. */
     private fun submit() {
-        if (!state.idle) return
+        if (!state.idle || settingsScreen) return
         val text = command
         command = ""
         dispatch(Event.Text(text))
+    }
+
+    /** One voice request from the command screen. Never while the settings or the panel are shown. */
+    private fun speak() {
+        if (settingsScreen) return
+        dispatch(Event.Speech(allowed()))
     }
 
     private fun dispatch(event: Event): Unit = session.dispatch(event)
@@ -403,6 +545,8 @@ class MainActivity : ComponentActivity() {
             syncCommands()
             return
         }
+        // Any other window ends the settings and the panel; nothing of them is restored on return.
+        closeSettings()
         // Any other window (shade, permission dialog, system UI) leaves the command screen first.
         leaveCommands()
         // A start that the service did not yet confirm ends: nothing opens after the owner lost the screen.
@@ -413,6 +557,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         resumed = false
         ticker.removeCallbacks(tick)
+        closeSettings()
         leaveCommands()
         probe.leaving()
         interrupt(Stop.PAUSE)
@@ -427,6 +572,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        closeSettings()
         leaveCommands()
         probe.leaving()
         // Only a user gesture with the screen on counts as Home: not a recreation, a finish or a screen off.
@@ -445,6 +591,8 @@ class MainActivity : ComponentActivity() {
 
     /** Scoped teardown: this Activity closes its own session and its own probe listener, never the process-wide probe. */
     override fun onDestroy() {
+        // The panel and its WebView end first; a recreated Activity starts without settings or panel.
+        closeSettings()
         ticker.removeCallbacks(tick)
         ticker.removeCallbacks(commandFrame)
         // Terminal for this instance, also for a recreation: the new instance has its own idle coordinator.
@@ -769,12 +917,16 @@ private fun CommandScreen(
     speak: () -> Unit,
     stop: () -> Unit,
     exit: () -> Unit,
-    probe: () -> Unit
+    probe: () -> Unit,
+    settings: () -> Unit,
+    display: CommandDisplay
 ) {
     val idle = state.idle
     val running = state.operation != null
     val shown = state.answer
     val notice = local?.notice
+    // "Обычный" is factor 1: the same style objects as 0.4.
+    val scale = display.textScale
     // A hint for the buttons only; each tap is checked again by the Activity and the coordinator.
     val admitted = local != null && local.active && idle
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF68E3C6))) {
@@ -784,7 +936,9 @@ private fun CommandScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text("Джарвис  /  $version   ·   Офлайн: уточнения и локальный таймер", color = MaterialTheme.colorScheme.primary)
-                if (shown != null && !running) Text("«${shown.text}»", Modifier.padding(top = 10.dp))
+                if (shown != null && !running) {
+                    Text("«${shown.text}»", Modifier.padding(top = 10.dp), style = LocalTextStyle.current.scaled(scale))
+                }
                 Text(
                     when {
                         running -> phase(state.phase)
@@ -800,7 +954,7 @@ private fun CommandScreen(
                         else -> input.ifEmpty { "Скажи или набери «который час» или «таймер на 5 минут»" }
                     },
                     Modifier.padding(vertical = 10.dp),
-                    style = MaterialTheme.typography.titleLarge
+                    style = MaterialTheme.typography.titleLarge.scaled(scale)
                 )
                 if (state.blocked) {
                     Text(BLOCKED)
@@ -814,8 +968,12 @@ private fun CommandScreen(
                         Text(if (granted) "Сказать · до 3 с" else "Разрешить микрофон")
                     }
                 }
-                if (idle && input.isNotEmpty()) Text(input, Modifier.padding(vertical = 6.dp))
-                for (row in listOf("йцукенгшщзхъ", "фывапролджэ", "ячсмитьбюё", "1234567890")) {
+                if (idle && input.isNotEmpty()) {
+                    Text(input, Modifier.padding(vertical = 6.dp), style = LocalTextStyle.current.scaled(scale))
+                }
+                val rows = listOf("йцукенгшщзхъ", "фывапролджэ", "ячсмитьбюё") +
+                    if (display.digitsRow) listOf("1234567890") else emptyList()
+                for (row in rows) {
                     Row(Modifier.widthIn(max = 740.dp).fillMaxWidth()) {
                         for (key in row) {
                             TextButton(
@@ -837,6 +995,8 @@ private fun CommandScreen(
                 Text("Речь распознаётся офлайн только по нажатию. Звук и текст не сохраняются.")
                 // During a run or a release the navigation stays disabled, so the status stays visible.
                 TextButton(probe, enabled = !running && !state.releasing) { Text("Проверить звук и микрофон · без распознавания") }
+                // A hint only: the Activity checks the full admission on the tap.
+                TextButton(settings, enabled = idle) { Text("Настройки") }
             }
         }
     }

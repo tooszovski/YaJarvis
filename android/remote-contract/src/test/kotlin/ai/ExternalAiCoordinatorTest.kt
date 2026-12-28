@@ -1,0 +1,276 @@
+package local.yajarvis.remote.ai
+
+import local.yajarvis.remote.CredentialSlot
+import local.yajarvis.remote.CredentialState
+import local.yajarvis.remote.CredentialStatus
+import local.yajarvis.remote.FakeClock
+import local.yajarvis.remote.RecordingTransport
+import local.yajarvis.remote.RemoteAdmission
+import local.yajarvis.remote.RemoteBinding
+import local.yajarvis.remote.TransportError
+import local.yajarvis.remote.TransportResult
+import local.yajarvis.remote.response
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ExternalAiCoordinatorTest {
+    private class Rig(provider: AiProvider = AiProvider.OPENAI, registry: ModelRegistry = AiFixtures.REGISTRY) {
+        val clock = FakeClock()
+        var config = AiConfiguration(provider, AiFixtures.model(provider).id, enabled = true, generation = 3)
+        val keys = HashMap<CredentialSlot, CredentialState>().apply {
+            for (p in AiProvider.entries) put(p.credential, CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 5))
+        }
+        var reply: () -> TransportResult = { response(200, AiFixtures.ok(config.provider)) }
+        val transport = RecordingTransport { _, _ -> reply() }
+        val admission = RemoteAdmission()
+        val coordinator = ExternalAiCoordinator(
+            clock, { config }, { keys.getValue(it) }, RemoteBinding.Connected(transport), registry, admission
+        )
+
+        init {
+            coordinator.enterForeground()
+        }
+
+        fun preview(text: String = "Привет, Джарвис"): RequestPreview =
+            coordinator.preview((TypedDraft.fromAiKeyboard(text) as DraftResult.Valid).draft)
+
+        fun approve(text: String = "Привет, Джарвис"): ApprovedTextAsk =
+            (coordinator.approve(preview(text)) as ApprovalResult.Approved).ask
+    }
+
+    private fun blocked(outcome: AiOutcome) = (outcome as AiOutcome.Blocked).reason
+
+    @Test
+    fun defaultBuildShowsThePreviewButNeverSends() {
+        val coordinator = ExternalAiCoordinator(FakeClock(), { AiConfiguration() })
+        coordinator.enterForeground()
+        val preview = coordinator.preview((TypedDraft.fromAiKeyboard("Привет") as DraftResult.Valid).draft)
+        assertEquals("Привет", preview.text)
+        assertEquals(AiBlock.UNAVAILABLE_IN_BUILD, preview.blocked)
+        assertFalse(preview.sendable)
+        assertEquals(AiBlock.UNAVAILABLE_IN_BUILD, (coordinator.approve(preview) as ApprovalResult.Refused).reason)
+        assertEquals("В этой сборке отправка недоступна: нет разрешения на сеть", AiText.block(preview.blocked!!))
+    }
+
+    @Test
+    fun defaultConfigurationIsDisabledAndTheProductionRegistryIsEmpty() {
+        assertFalse(AiConfiguration().enabled)
+        assertTrue(ModelRegistry.REVIEWED.profiles.isEmpty())
+        val rig = Rig(registry = ModelRegistry.REVIEWED)
+        assertEquals(AiBlock.MODEL_UNREVIEWED, rig.preview().blocked)
+        assertEquals(AiBlock.MODEL_UNREVIEWED, (rig.coordinator.approve(rig.preview()) as ApprovalResult.Refused).reason)
+        rig.config = rig.config.copy(enabled = false)
+        assertEquals(AiBlock.DISABLED, rig.preview().blocked)
+        assertTrue(rig.transport.requests.isEmpty())
+    }
+
+    @Test
+    fun anUnknownModelIdIsNeverSent() {
+        val rig = Rig()
+        rig.config = rig.config.copy(modelProfileId = "gpt-anything")
+        assertEquals(AiBlock.MODEL_UNREVIEWED, rig.preview().blocked)
+        // A profile of another provider does not match either.
+        rig.config = rig.config.copy(modelProfileId = AiFixtures.GEMINI.id)
+        assertEquals(AiBlock.MODEL_UNREVIEWED, rig.preview().blocked)
+    }
+
+    @Test
+    fun credentialStatusBlocksTheSend() {
+        val rig = Rig()
+        rig.keys[CredentialSlot.OPENAI_OWNER_KEY] = CredentialState(CredentialStatus.MISSING, 0)
+        assertEquals(AiBlock.CREDENTIAL_MISSING, rig.preview().blocked)
+        rig.keys[CredentialSlot.OPENAI_OWNER_KEY] = CredentialState(CredentialStatus.STORAGE_UNAVAILABLE, 0)
+        assertEquals(AiBlock.STORAGE_UNAVAILABLE, rig.preview().blocked)
+        rig.keys[CredentialSlot.OPENAI_OWNER_KEY] = CredentialState(CredentialStatus.REJECTED, 0)
+        assertEquals(AiBlock.CREDENTIAL_REJECTED, rig.preview().blocked)
+    }
+
+    @Test
+    fun theSelectedProviderReceivesTheExactApprovedText() {
+        for (provider in AiProvider.entries) {
+            val rig = Rig(provider)
+            val ask = rig.approve()
+            assertEquals("Привет, Джарвис", ask.text)
+            val outcome = rig.coordinator.send(ask)
+            assertEquals(provider.name, "Синтетический ответ", (outcome as AiOutcome.Text).value)
+            val request = rig.transport.requests.single()
+            assertSame(provider.host, request.host)
+            assertSame(provider.credential, request.credential)
+            assertTrue(rig.transport.remaining.single() in 1..30_000L)
+            assertFalse(rig.admission.active)
+        }
+    }
+
+    @Test
+    fun doubleTapSendsOnce() {
+        val rig = Rig()
+        val ask = rig.approve()
+        rig.coordinator.send(ask)
+        assertEquals(AiBlock.ALREADY_USED, blocked(rig.coordinator.send(ask)))
+        assertEquals(1, rig.transport.requests.size)
+    }
+
+    @Test
+    fun approvalExpiresAfterThirtySeconds() {
+        val early = Rig()
+        val first = early.approve()
+        early.clock.now += ExternalAiCoordinator.APPROVAL_MILLIS - 1
+        assertTrue(early.coordinator.send(first) is AiOutcome.Text)
+
+        val late = Rig()
+        val second = late.approve()
+        late.clock.now += ExternalAiCoordinator.APPROVAL_MILLIS
+        assertEquals(AiBlock.EXPIRED, blocked(late.coordinator.send(second)))
+        assertTrue(late.transport.requests.isEmpty())
+    }
+
+    @Test
+    fun editsConfigurationChangesAndLeavingDropTheApproval() {
+        val edited = Rig()
+        val a = edited.approve()
+        edited.coordinator.invalidate()
+        assertEquals(AiBlock.STALE, blocked(edited.coordinator.send(a)))
+
+        val reconfigured = Rig()
+        val b = reconfigured.approve()
+        reconfigured.config = reconfigured.config.copy(generation = 4)
+        assertEquals(AiBlock.STALE, blocked(reconfigured.coordinator.send(b)))
+
+        val switched = Rig()
+        val c = switched.approve()
+        // A provider switch without a new generation is still refused.
+        switched.config = AiConfiguration(AiProvider.GROK, AiFixtures.GROK.id, enabled = true, generation = 3)
+        assertEquals(AiBlock.STALE, blocked(switched.coordinator.send(c)))
+
+        val rekeyed = Rig()
+        val d = rekeyed.approve()
+        rekeyed.keys[CredentialSlot.OPENAI_OWNER_KEY] = CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 6)
+        assertEquals(AiBlock.STALE, blocked(rekeyed.coordinator.send(d)))
+
+        val left = Rig()
+        val e = left.approve()
+        left.coordinator.leave()
+        left.coordinator.enterForeground()
+        assertEquals(AiBlock.STALE, blocked(left.coordinator.send(e)))
+
+        for (rig in listOf(edited, reconfigured, switched, rekeyed, left)) assertTrue(rig.transport.requests.isEmpty())
+    }
+
+    @Test
+    fun aPreviewFromBeforeAnEditCannotBeApproved() {
+        val rig = Rig()
+        val preview = rig.preview()
+        rig.coordinator.invalidate()
+        assertEquals(AiBlock.STALE, (rig.coordinator.approve(preview) as ApprovalResult.Refused).reason)
+        rig.coordinator.leave()
+        assertEquals(AiBlock.NOT_FOREGROUND, rig.preview().blocked)
+    }
+
+    @Test
+    fun leavingDuringTheSendDropsTheLateAnswer() {
+        val rig = Rig()
+        rig.reply = {
+            rig.coordinator.leave()
+            response(200, AiFixtures.OPENAI_OK)
+        }
+        val outcome = rig.coordinator.send(rig.approve())
+        assertTrue((outcome as AiOutcome.Cancelled).mayHaveReachedProvider)
+        assertEquals("Ожидание остановлено; провайдер мог получить текст и начислить оплату", AiText.outcome(outcome))
+    }
+
+    @Test
+    fun stopWaitingBeforeTheSendReportsNoDelivery() {
+        val rig = Rig()
+        rig.reply = {
+            rig.coordinator.stopWaiting()
+            TransportResult.Failure(TransportError.CANCELLED, mayHaveBeenSent = false)
+        }
+        val outcome = rig.coordinator.send(rig.approve()) as AiOutcome.Cancelled
+        assertFalse(outcome.mayHaveReachedProvider)
+    }
+
+    @Test
+    fun transportFailuresAreTypedAndNeverRetried() {
+        val cases = mapOf(
+            TransportResult.Failure(TransportError.CONNECT, mayHaveBeenSent = false) to false,
+            TransportResult.Failure(TransportError.TIMEOUT, mayHaveBeenSent = true) to true,
+            TransportResult.Failure(TransportError.REDIRECT_REFUSED, mayHaveBeenSent = true) to true,
+            TransportResult.Response(200, ByteArray(64 * 1024 + 1) { ' '.code.toByte() }) to true,
+            TransportResult.Response(200, AiFixtures.OPENAI_OK.toByteArray(), identityEncoding = false) to true
+        )
+        for ((result, reached) in cases) {
+            val rig = Rig()
+            rig.reply = { result }
+            val outcome = rig.coordinator.send(rig.approve()) as AiOutcome.TransportFailure
+            assertEquals(result.toString(), reached, outcome.mayHaveReachedProvider)
+            assertEquals(1, rig.transport.requests.size)
+        }
+    }
+
+    @Test
+    fun aLateAnswerAfterTheDeadlineIsDropped() {
+        val rig = Rig()
+        rig.reply = {
+            rig.clock.now += 30_001
+            response(200, AiFixtures.OPENAI_OK)
+        }
+        assertTrue(rig.coordinator.send(rig.approve()) is AiOutcome.TransportFailure)
+    }
+
+    @Test
+    fun authenticationRejectionBlocksThisKeyGenerationOnly() {
+        val rig = Rig()
+        rig.reply = { response(401, "{}") }
+        assertSame(AiOutcome.AuthenticationRejected, rig.coordinator.send(rig.approve()))
+        assertEquals(AiBlock.CREDENTIAL_REJECTED, rig.preview().blocked)
+        rig.keys[CredentialSlot.OPENAI_OWNER_KEY] = CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 6)
+        assertNull(rig.preview().blocked)
+        // Another provider is not affected.
+        rig.config = AiConfiguration(AiProvider.GEMINI, AiFixtures.GEMINI.id, enabled = true, generation = 4)
+        assertNull(rig.preview().blocked)
+    }
+
+    @Test
+    fun aSecondSendIsRefusedNotQueued() {
+        val rig = Rig()
+        var nested: ApprovalResult? = null
+        rig.reply = {
+            nested = rig.coordinator.approve(rig.preview("Второй"))
+            response(200, AiFixtures.OPENAI_OK)
+        }
+        assertTrue(rig.coordinator.send(rig.approve()) is AiOutcome.Text)
+        assertEquals(AiBlock.BUSY, (nested as ApprovalResult.Refused).reason)
+        assertEquals(1, rig.transport.requests.size)
+    }
+
+    @Test
+    fun theSharedAdmissionRefusesAParallelOperation() {
+        val admission = RemoteAdmission()
+        val first = Rig()
+        val transport = RecordingTransport { _, _ -> response(200, AiFixtures.OPENAI_OK) }
+        val second = ExternalAiCoordinator(
+            first.clock, { first.config }, { CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 5) },
+            RemoteBinding.Connected(transport), AiFixtures.REGISTRY, admission
+        )
+        second.enterForeground()
+        val ask = (second.approve(second.preview((TypedDraft.fromAiKeyboard("x") as DraftResult.Valid).draft)) as ApprovalResult.Approved).ask
+        val holder = ExternalAiCoordinator(
+            first.clock, { first.config }, { CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 5) },
+            RemoteBinding.Connected(RecordingTransport { _, _ ->
+                outcomeInside = second.send(ask)
+                response(200, AiFixtures.OPENAI_OK)
+            }), AiFixtures.REGISTRY, admission
+        )
+        holder.enterForeground()
+        val held = (holder.approve(holder.preview((TypedDraft.fromAiKeyboard("y") as DraftResult.Valid).draft)) as ApprovalResult.Approved).ask
+        assertTrue(holder.send(held) is AiOutcome.Text)
+        assertEquals(AiBlock.BUSY, blocked(outcomeInside!!))
+        assertTrue(transport.requests.isEmpty())
+    }
+
+    private var outcomeInside: AiOutcome? = null
+}

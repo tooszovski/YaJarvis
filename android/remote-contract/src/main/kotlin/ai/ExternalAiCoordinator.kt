@@ -1,0 +1,183 @@
+package local.yajarvis.remote.ai
+
+import local.yajarvis.remote.CancelSignal
+import local.yajarvis.remote.CredentialNamespace
+import local.yajarvis.remote.CredentialSlot
+import local.yajarvis.remote.CredentialState
+import local.yajarvis.remote.CredentialStatus
+import local.yajarvis.remote.CredentialStatusSource
+import local.yajarvis.remote.MonotonicClock
+import local.yajarvis.remote.RemoteAdmission
+import local.yajarvis.remote.RemoteBinding
+import local.yajarvis.remote.TransportError
+import local.yajarvis.remote.TransportResult
+import local.yajarvis.remote.exchange
+
+/**
+ * The one-shot external AI text ask of YJ-057: typed draft, exact preview, separate approval, one send.
+ *
+ * Wiring: the default build creates it with [RemoteBinding.UnavailableInBuild] and [ModelRegistry.REVIEWED]
+ * (empty). Then a preview shows the exact text with [AiBlock.UNAVAILABLE_IN_BUILD], an approval is refused and
+ * nothing is sent. The app calls [enterForeground] when the AI screen is resumed and focused, [invalidate] at each
+ * edit of the draft or change of provider, model or key, and [leave] at pause, focus loss, closing and
+ * recreation. [send] blocks: call it on a worker, never on the main thread.
+ *
+ * The coordinator never receives a transcript, a history, a tool, a scenario, the panel state or a credential.
+ * After the send, a cancellation only stops the wait: the provider may already have the text.
+ */
+class ExternalAiCoordinator(
+    private val clock: MonotonicClock,
+    private val configuration: AiConfigurationSource,
+    private val credentials: CredentialStatusSource = CredentialStatusSource.NONE,
+    private val binding: RemoteBinding = RemoteBinding.UnavailableInBuild,
+    private val registry: ModelRegistry = ModelRegistry.REVIEWED,
+    private val admission: RemoteAdmission = RemoteAdmission()
+) {
+    private val lock = Any()
+    private var foreground = false
+    private var epoch = 0L
+    private var pending: ApprovedTextAsk? = null
+    private var inFlight: CancelSignal? = null
+    private val rejected = HashMap<CredentialSlot, Long>()
+
+    fun enterForeground() {
+        synchronized(lock) { foreground = true }
+    }
+
+    /** Pause, focus loss, closing, recreation: drops the approval, stops a wait, drops its late result. */
+    fun leave() = drop(leaving = true)
+
+    /** An edit of the draft or a change of provider, model or key: drops the approval and stops a wait. */
+    fun invalidate() = drop(leaving = false)
+
+    /** "Остановить ожидание". The provider may already have the text. */
+    fun stopWaiting() {
+        synchronized(lock) { inFlight }?.cancel()
+    }
+
+    fun preview(draft: TypedDraft): RequestPreview {
+        val config = configuration.current()
+        val state = credentials.state(config.provider.credential)
+        val model = registry.find(config.provider, config.modelProfileId)
+        val base = block(config, state)
+        return synchronized(lock) {
+            val blocked = base ?: when {
+                !foreground -> AiBlock.NOT_FOREGROUND
+                inFlight != null -> AiBlock.BUSY
+                else -> null
+            }
+            RequestPreview(config.provider, model, draft.text, blocked, config.generation, state.generation, epoch)
+        }
+    }
+
+    /** The separate "Отправить этот текст в …" button. A new approval replaces an older one. */
+    fun approve(preview: RequestPreview): ApprovalResult {
+        val config = configuration.current()
+        val state = credentials.state(config.provider.credential)
+        block(config, state)?.let { return ApprovalResult.Refused(it) }
+        val model = registry.find(config.provider, config.modelProfileId)
+            ?: return ApprovalResult.Refused(AiBlock.MODEL_UNREVIEWED)
+        synchronized(lock) {
+            if (!foreground) return ApprovalResult.Refused(AiBlock.NOT_FOREGROUND)
+            if (inFlight != null) return ApprovalResult.Refused(AiBlock.BUSY)
+            val current = preview.sendable && preview.epoch == epoch &&
+                preview.configurationGeneration == config.generation &&
+                preview.credentialGeneration == state.generation &&
+                preview.provider == config.provider && preview.model?.id == model.id
+            if (!current) return ApprovalResult.Refused(AiBlock.STALE)
+            val ask = ApprovedTextAsk(
+                config.provider, model, preview.text, config.generation, state.generation, epoch,
+                clock.nowMillis() + APPROVAL_MILLIS
+            )
+            pending = ask
+            return ApprovalResult.Approved(ask)
+        }
+    }
+
+    fun send(ask: ApprovedTextAsk): AiOutcome {
+        val connected = binding as? RemoteBinding.Connected
+            ?: return AiOutcome.Blocked(AiBlock.UNAVAILABLE_IN_BUILD)
+        val config = configuration.current()
+        val state = credentials.state(ask.provider.credential)
+        val base = block(config, state)
+        val signal = CancelSignal()
+        val start = synchronized(lock) {
+            val held = pending
+            if (held !== ask) {
+                val used = held == null && ask.epoch == epoch
+                return AiOutcome.Blocked(if (used) AiBlock.ALREADY_USED else AiBlock.STALE)
+            }
+            // One approval, one decision: it is consumed before any other check.
+            pending = null
+            if (base != null) return AiOutcome.Blocked(base)
+            if (!foreground) return AiOutcome.Blocked(AiBlock.NOT_FOREGROUND)
+            val now = clock.nowMillis()
+            if (now >= ask.expiresAtMillis) return AiOutcome.Blocked(AiBlock.EXPIRED)
+            val current = ask.epoch == epoch && ask.configurationGeneration == config.generation &&
+                ask.credentialGeneration == state.generation && ask.provider == config.provider &&
+                registry.find(config.provider, config.modelProfileId)?.id == ask.model.id
+            if (!current) return AiOutcome.Blocked(AiBlock.STALE)
+            if (!admission.enter()) return AiOutcome.Blocked(AiBlock.BUSY)
+            inFlight = signal
+            now
+        }
+        try {
+            val request = AiCodecs.of(ask.provider).request(ask.model, ask.text)
+            // The scope check does not trust the codec table: provider host and own namespace only.
+            if (request.host != ask.provider.host || request.credential != ask.provider.credential ||
+                request.credential.namespace != CredentialNamespace.EXTERNAL_AI
+            ) return AiOutcome.ProtocolFailure
+            val result = exchange(connected.transport, request, signal, clock, start + request.budget.totalMillis)
+            val reached = when (result) {
+                is TransportResult.Response -> true
+                is TransportResult.Failure -> result.mayHaveBeenSent
+            }
+            // A late result after a stop, an edit or leaving the screen is dropped.
+            if (signal.cancelled) return AiOutcome.Cancelled(reached)
+            return when (result) {
+                is TransportResult.Failure ->
+                    if (result.error == TransportError.CANCELLED) AiOutcome.Cancelled(reached)
+                    else AiOutcome.TransportFailure(reached)
+                is TransportResult.Response -> {
+                    val outcome = AiCodecs.decode(ask.provider, result.status, result.body())
+                    if (outcome == AiOutcome.AuthenticationRejected) {
+                        synchronized(lock) { rejected[ask.provider.credential] = state.generation }
+                    }
+                    outcome
+                }
+            }
+        } finally {
+            synchronized(lock) { if (inFlight === signal) inFlight = null }
+            admission.exit()
+        }
+    }
+
+    private fun drop(leaving: Boolean) {
+        val signal = synchronized(lock) {
+            if (leaving) foreground = false
+            epoch++
+            pending = null
+            inFlight
+        }
+        signal?.cancel()
+    }
+
+    /** The configuration-level block, or null. Foreground and busy are checked under the lock by the caller. */
+    private fun block(config: AiConfiguration, state: CredentialState): AiBlock? {
+        if (binding !is RemoteBinding.Connected) return AiBlock.UNAVAILABLE_IN_BUILD
+        if (!config.enabled) return AiBlock.DISABLED
+        if (registry.find(config.provider, config.modelProfileId) == null) return AiBlock.MODEL_UNREVIEWED
+        return when (state.status) {
+            CredentialStatus.MISSING -> AiBlock.CREDENTIAL_MISSING
+            CredentialStatus.REJECTED -> AiBlock.CREDENTIAL_REJECTED
+            CredentialStatus.STORAGE_UNAVAILABLE -> AiBlock.STORAGE_UNAVAILABLE
+            CredentialStatus.CONFIGURED_UNVERIFIED ->
+                if (synchronized(lock) { rejected[config.provider.credential] == state.generation }) AiBlock.CREDENTIAL_REJECTED
+                else null
+        }
+    }
+
+    companion object {
+        const val APPROVAL_MILLIS = 30_000L
+    }
+}

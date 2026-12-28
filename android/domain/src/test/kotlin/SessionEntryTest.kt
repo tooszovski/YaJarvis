@@ -56,7 +56,7 @@ class SessionEntryTest {
         assertEquals(1, callbacks.size)
         assertEquals(0, requests)
         callbacks.first()(Result.STOPPED, false)
-        assertEquals("YJ 0.1 · RELEASE_FAILED", state.summary)
+        assertEquals("YJ 0.2 · RELEASE_FAILED", state.summary("0.2"))
         assertTrue(state.blocked)
         session.dispatch(Event.Mic(true))
         session.dispatch(Event.Tone)
@@ -64,21 +64,21 @@ class SessionEntryTest {
         session.dispatch(Event.Permission(true))
         assertEquals(1, callbacks.size)
         assertEquals(0, requests)
-        assertEquals("YJ 0.1 · RELEASE_FAILED", state.summary)
+        assertEquals("YJ 0.2 · RELEASE_FAILED", state.summary("0.2"))
     }
 
     @Test fun lateCallbackDoesNotCloseNewSession() {
         session.dispatch(Event.Mic(true))
         session.dispatch(Event.Interrupt(Stop.USER))
         callbacks.first()(Result.SIGNAL, true)
-        assertEquals("YJ 0.1 · STOPPED", state.summary)
+        assertEquals("YJ 0.2 · STOPPED", state.summary("0.2"))
         session.dispatch(Event.Tone)
         callbacks.first()(Result.SIGNAL, false)
         assertEquals(Operation.TONE, state.operation)
         assertEquals(1, cancels)
         callbacks.last()(Result.TONE_END, true)
         assertEquals(2, cancels)
-        assertEquals("YJ 0.1 · TONE_END", state.summary)
+        assertEquals("YJ 0.2 · TONE_END", state.summary("0.2"))
     }
 
     /** Failure before recreation: the new session starts blocked and shows the failure. */
@@ -86,7 +86,7 @@ class SessionEntryTest {
         session.close()
         audio.unreleased = true
         val recreated = session()
-        assertEquals("YJ 0.1 · RELEASE_FAILED", state.summary)
+        assertEquals("YJ 0.2 · RELEASE_FAILED", state.summary("0.2"))
         assertTrue(state.blocked)
         assertFalse(state.idle)
         val before = callbacks.size
@@ -102,7 +102,7 @@ class SessionEntryTest {
     @Test fun gateClosureReachesIdleSession() {
         assertEquals(1, watchers.size)
         watchers.toList().forEach { it() }
-        assertEquals("YJ 0.1 · RELEASE_FAILED", state.summary)
+        assertEquals("YJ 0.2 · RELEASE_FAILED", state.summary("0.2"))
         assertTrue(state.blocked)
         session.dispatch(Event.Mic(true))
         assertTrue(callbacks.isEmpty())
@@ -118,7 +118,7 @@ class SessionEntryTest {
         assertFalse(state.idle)
         callbacks.single()(Result.RELEASE_FAILED, true)
         assertFalse(state.releasing)
-        assertEquals("YJ 0.1 · RELEASE_FAILED", state.summary)
+        assertEquals("YJ 0.2 · RELEASE_FAILED", state.summary("0.2"))
         assertFalse(state.idle)
     }
 

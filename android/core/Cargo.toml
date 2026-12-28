@@ -1,0 +1,12 @@
+[package]
+name = "local_command"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.80"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+regex-lite = "=0.1.9"

@@ -16,7 +16,8 @@ data class State(
     val blocked: Boolean = false
 ) {
     val idle get() = operation == null && !releasing && !blocked
-    val summary get() = "YJ 0.1 · ${operation?.name ?: if (releasing) "RELEASING" else result.name}"
+    /** The copied diagnostic status. [version] is the version name of the installed app. */
+    fun summary(version: String) = "YJ $version · ${operation?.name ?: if (releasing) "RELEASING" else result.name}"
 }
 
 sealed interface Event {

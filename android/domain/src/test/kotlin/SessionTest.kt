@@ -97,6 +97,102 @@ class SessionTest {
         }
     }
 
+    private val report = TtsReport("com.example.tts", 3, 2, 1, "ru-RU-local")
+
+    @Test fun ttsPhraseNeedsAPositiveCheck() {
+        assertEquals(Step(idle), reduce(idle, Event.TtsPlay))
+        val check = reduce(idle, Event.TtsCheck)
+        assertEquals(Effect.TTS, check.effect)
+        assertEquals(Operation.TTS_CHECK, check.state.operation)
+        val eligible = reduce(check.state, Event.Done(check.state.id, Result.TTS_ELIGIBLE, tts = report))
+        assertEquals(Effect.CLOSE, eligible.effect)
+        assertEquals(report, eligible.state.tts)
+        assertTrue(eligible.state.idle)
+        val play = reduce(eligible.state, Event.TtsPlay)
+        assertEquals(Effect.TTS, play.effect)
+        assertEquals(Operation.TTS_PLAY, play.state.operation)
+        assertNull("a new run starts without the old report", play.state.tts)
+        val none = reduce(idle, Event.TtsCheck).state.let {
+            reduce(it, Event.Done(it.id, Result.TTS_NO_VOICE, tts = TtsReport(voices = 0))).state
+        }
+        assertEquals(Step(none), reduce(none, Event.TtsPlay))
+    }
+
+    @Test fun ttsRunExcludesEveryOtherRequest() {
+        val eligible = State(result = Result.TTS_ELIGIBLE, tts = report)
+        for (running in listOf(reduce(idle, Event.TtsCheck).state, reduce(eligible, Event.TtsPlay).state)) {
+            for (event in listOf(Event.Mic(true), Event.Tone, Event.Speech(true), Event.Text("x"), Event.TtsCheck,
+                Event.TtsPlay, Event.Permission(true), Event.Clear)) {
+                assertEquals(Step(running), reduce(running, event))
+            }
+        }
+    }
+
+    @Test fun ttsInterruptionsReleaseAndDropTheLateReport() {
+        val eligible = State(result = Result.TTS_ELIGIBLE, tts = report)
+        for (reason in Stop.entries) {
+            val running = reduce(eligible, Event.TtsPlay).state
+            val stop = reduce(running, Event.Interrupt(reason))
+            assertEquals(Effect.CLOSE, stop.effect)
+            assertTrue(stop.state.releasing)
+            assertEquals("YJ 0.4 · RELEASING", stop.state.summary("0.4"))
+            val released = reduce(stop.state, Event.Done(running.id, Result.TTS_COMPLETED, tts = report)).state
+            assertTrue(released.idle)
+            assertNull(released.tts)
+            assertEquals(if (reason == Stop.FOCUS) Result.NO_FOCUS else if (reason == Stop.PERMISSION) Result.DENIED
+                else Result.STOPPED, released.result)
+            assertEquals(Step(released), reduce(released, Event.TtsPlay))
+        }
+    }
+
+    @Test fun ttsStatusHoldsOnlyBoundedFields() {
+        val check = reduce(idle, Event.TtsCheck).state
+        assertEquals("YJ 0.4 · TTS_CHECK", check.summary("0.4"))
+        val done = reduce(check, Event.Done(check.id, Result.TTS_ELIGIBLE, tts = report)).state
+        assertEquals(
+            "YJ 0.4 · TTS_ELIGIBLE · default com.example.tts · voices 3 · ru 2 · eligible 1 · voice ru-RU-local",
+            done.summary("0.4")
+        )
+        assertNull(reduce(done, Event.Clear).state.tts)
+        assertNull(reduce(done, Event.Permission(true)).state.tts)
+        assertNull(reduce(done, Event.Unreleased).state.tts)
+        // An idle interruption keeps the diagnostic fields: they are not content.
+        assertEquals(report, reduce(done, Event.Interrupt(Stop.PAUSE)).state.tts)
+    }
+
+    @Test fun ttsReleaseFailureBlocks() {
+        val check = reduce(idle, Event.TtsCheck).state
+        val failed = reduce(check, Event.Done(check.id, Result.TTS_ELIGIBLE, released = false, tts = report)).state
+        assertTrue(failed.blocked)
+        assertEquals(Result.RELEASE_FAILED, failed.result)
+        assertEquals(Step(failed), reduce(failed, Event.TtsPlay))
+        assertEquals(Step(failed), reduce(failed, Event.TtsCheck))
+    }
+
+    @Test fun ttsStartsOnlyInTheForeground() {
+        val starts = mutableListOf<Request>()
+        val audio = object : ForegroundAudio {
+            override val unreleased = false
+            override val busy = false
+            override fun start(request: Request, progress: (Phase) -> Unit, report: (Completion) -> Unit) {
+                starts += request
+            }
+            override fun cancel() = Unit
+            override fun watch(listener: () -> Unit) = AutoCloseable {}
+            override fun settled(listener: () -> Unit) = AutoCloseable {}
+        }
+        var foreground = false
+        val rendered = mutableListOf<State>()
+        val session = Session(audio, { foreground }, {}, { rendered += it })
+        session.dispatch(Event.TtsCheck)
+        assertTrue(starts.isEmpty())
+        assertEquals(Result.STOPPED, rendered.last().result)
+        foreground = true
+        session.dispatch(Event.TtsCheck)
+        assertEquals(Operation.TTS_CHECK, starts.single().operation)
+        assertNull(starts.single().text)
+    }
+
     @Test fun emptyIsNotMute() {
         val meter = Meter()
         assertEquals(Result.NO_DATA, meter.result)

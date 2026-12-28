@@ -15,7 +15,7 @@ import local.yajarvis.session.ReleaseGate
 /**
  * The process-wide audio owner: one release gate, one serial resource worker and one background probe.
  * The foreground runners of every Activity and the background probe share the gate and the worker, so
- * MIC, TONE, SPEECH, TEXT and the probe never run together and nothing waits in a queue.
+ * MIC, TONE, SPEECH, TEXT, TTS_CHECK, TTS_PLAY and the probe never run together and nothing waits in a queue.
  */
 object AudioRuntime {
     internal val gate = ReleaseGate()
@@ -30,6 +30,15 @@ object AudioRuntime {
         Thread(task, "yajarvis-watchdog").apply { isDaemon = true }
     }.apply { removeOnCancelPolicy = true }
 
+    /**
+     * The limited view of [watchdog]: runs the task once after the delay on the watchdog thread.
+     * Closing the result cancels a pending task. The probe and the foreground TTS runs use it.
+     */
+    internal val alarm: (Long, Runnable) -> AutoCloseable = { millis, task ->
+        val pending = watchdog.schedule(task, millis, TimeUnit.MILLISECONDS)
+        AutoCloseable { pending.cancel(false) }
+    }
+
     private var probe: BackgroundMicProbe? = null
 
     /** The single background probe of the process. Created on first use; never persisted. */
@@ -41,10 +50,7 @@ object AudioRuntime {
             gate = gate,
             runner = BackgroundMicRunner(ProbeRecorder(app), worker, app.mainExecutor, gate),
             clock = SystemClock::elapsedRealtime,
-            watchdog = { millis, task ->
-                val pending = watchdog.schedule(task, millis, TimeUnit.MILLISECONDS)
-                AutoCloseable { pending.cancel(false) }
-            },
+            watchdog = alarm,
             // The last resort after an unconfirmed release: the platform drops the recorder of a dead process.
             // The service is START_NOT_STICKY, so nothing restarts the probe.
             terminate = { Process.killProcess(Process.myPid()) },

@@ -77,9 +77,14 @@ private class AndroidDevice(private val context: Context) : AudioDevice {
  * a recreated Activity shows the release of the previous run and starts nothing until it ends,
  * and a failed release blocks every later run until the process ends. Give the same process-wide
  * [speech] and [clarifier] instances to every call. [speech] null means that speech is unavailable.
+ * TTS_CHECK and TTS_PLAY use the same gate and worker, and the process-wide watchdog bounds their release.
  */
-fun androidAudio(context: Context, speech: SpeechRecognizer?, clarifier: Clarifier): ForegroundAudio =
-    AudioRunner(
-        AndroidDevice(context.applicationContext), AudioRuntime.worker, context.mainExecutor, AudioRuntime.gate,
-        speech, clarifier
+fun androidAudio(context: Context, speech: SpeechRecognizer?, clarifier: Clarifier): ForegroundAudio {
+    val app = context.applicationContext
+    return AudioRunner(
+        AndroidDevice(app), AudioRuntime.worker, context.mainExecutor, AudioRuntime.gate,
+        speech, clarifier,
+        tts = AndroidTts(app),
+        watchdog = AudioRuntime.alarm
     )
+}

@@ -9,6 +9,8 @@ import local.yajarvis.remote.CredentialStatusSource
 import local.yajarvis.remote.MonotonicClock
 import local.yajarvis.remote.RemoteAdmission
 import local.yajarvis.remote.RemoteBinding
+import local.yajarvis.remote.Revocation
+import local.yajarvis.remote.SendGate
 import local.yajarvis.remote.TransportError
 import local.yajarvis.remote.TransportResult
 import local.yajarvis.remote.exchange
@@ -28,6 +30,12 @@ import local.yajarvis.remote.exchange
  * when it reads the key (see [local.yajarvis.remote.RemoteTransport]). After the send, a cancellation only stops
  * the wait: the provider may already have the text. A result after a stop, an edit or leaving the screen is
  * [AiOutcome.Cancelled], never [AiOutcome.Text].
+ *
+ * Send admission (YJ-085): [send] reads the version of its [SendGate] before it reads the configuration, the key
+ * state and the lifecycle state, and arms the one request with it. [invalidate], [leave] and [stopWaiting]
+ * invalidate the gate. If that happens before the transport consumes the permit at the send boundary, the text is
+ * not written and the outcome is `Cancelled(mayHaveReachedProvider = false)`. The guarantee for a key replacement
+ * holds only when the key store or the screen calls [invalidate] after the new key state is visible.
  */
 class ExternalAiCoordinator(
     private val clock: MonotonicClock,
@@ -38,6 +46,7 @@ class ExternalAiCoordinator(
     private val admission: RemoteAdmission = RemoteAdmission()
 ) {
     private val lock = Any()
+    private val gate = SendGate()
     private var foreground = false
     private var epoch = 0L
     private var pending: ApprovedTextAsk? = null
@@ -49,14 +58,22 @@ class ExternalAiCoordinator(
     }
 
     /** Pause, focus loss, closing, recreation: drops the approval, stops a wait, drops its late result. */
-    fun leave() = drop(leaving = true)
+    fun leave() {
+        drop(leaving = true)
+    }
 
-    /** An edit of the draft or a change of provider, model or key: drops the approval and stops a wait. */
-    fun invalidate() = drop(leaving = false)
+    /**
+     * An edit of the draft or a change of provider, model or key: drops the approval and stops a wait. Call it after
+     * the new state is visible to [AiConfigurationSource.current] and [CredentialStatusSource.state].
+     * [Revocation.ALREADY_SENDING]: the text had passed its send boundary; the provider may have it.
+     */
+    fun invalidate(): Revocation = drop(leaving = false)
 
-    /** "Остановить ожидание". The provider may already have the text. */
+    /** "Остановить ожидание". Before the send boundary nothing is written; after it the provider may have the text. */
     fun stopWaiting() {
-        synchronized(lock) { inFlight }?.cancel()
+        val signal = synchronized(lock) { inFlight }
+        gate.invalidate()
+        signal?.cancel()
     }
 
     fun preview(draft: TypedDraft): RequestPreview {
@@ -101,6 +118,8 @@ class ExternalAiCoordinator(
     fun send(ask: ApprovedTextAsk): AiOutcome {
         val connected = binding as? RemoteBinding.Connected
             ?: return AiOutcome.Blocked(AiBlock.UNAVAILABLE_IN_BUILD)
+        // Read before every admission input: an invalidation after this read stops the send before its boundary.
+        val version = gate.version()
         val config = configuration.current()
         val state = credentials.state(ask.provider.credential)
         val base = block(config, state)
@@ -129,9 +148,12 @@ class ExternalAiCoordinator(
                 request.credential.namespace != CredentialNamespace.EXTERNAL_AI ||
                 request.credentialGeneration != ask.credentialGeneration
             ) return AiOutcome.ProtocolFailure
-            // The last check before the send. The transport repeats the key generation check atomically.
+            // The last check before the send; it gives the refusal reason. The gate version decides, also for an
+            // invalidation after this check, and the transport repeats the key generation check atomically.
             readmit(ask, signal)?.let { return it }
-            val result = exchange(connected.transport, request, signal, clock, start + request.budget.totalMillis)
+            val result = exchange(
+                connected.transport, gate, version, request, signal, clock, start + request.budget.totalMillis
+            )
             val reached = when (result) {
                 is TransportResult.Response -> true
                 is TransportResult.Failure -> result.mayHaveBeenSent
@@ -140,6 +162,9 @@ class ExternalAiCoordinator(
                 is TransportResult.Failure -> when {
                     result.error == TransportError.CREDENTIAL_CHANGED && !result.mayHaveBeenSent ->
                         AiOutcome.Blocked(AiBlock.STALE)
+                    result.error == TransportError.ADMISSION_REVOKED && !result.mayHaveBeenSent ->
+                        if (abandoned(ask, signal)) AiOutcome.Cancelled(mayHaveReachedProvider = false)
+                        else AiOutcome.Blocked(AiBlock.STALE)
                     result.error == TransportError.CANCELLED -> AiOutcome.Cancelled(reached)
                     else -> AiOutcome.TransportFailure(reached)
                 }
@@ -185,14 +210,16 @@ class ExternalAiCoordinator(
     private fun abandoned(ask: ApprovedTextAsk, signal: CancelSignal): Boolean =
         signal.cancelled || synchronized(lock) { epoch != ask.epoch || !foreground }
 
-    private fun drop(leaving: Boolean) {
+    private fun drop(leaving: Boolean): Revocation {
         val signal = synchronized(lock) {
             if (leaving) foreground = false
             epoch++
             pending = null
             inFlight
         }
+        val found = gate.invalidate()
         signal?.cancel()
+        return found
     }
 
     /** The configuration-level block, or null. Foreground and busy are checked under the lock by the caller. */

@@ -7,6 +7,8 @@ import local.yajarvis.remote.FakeClock
 import local.yajarvis.remote.RecordingTransport
 import local.yajarvis.remote.RemoteAdmission
 import local.yajarvis.remote.RemoteBinding
+import local.yajarvis.remote.RemoteTransport
+import local.yajarvis.remote.Revocation
 import local.yajarvis.remote.TransportError
 import local.yajarvis.remote.TransportResult
 import local.yajarvis.remote.WireRequest
@@ -30,18 +32,26 @@ class ExternalAiCoordinatorTest {
         /** What the key store holds when the adapter reads the value. Absent: the state the coordinator sees. */
         val stored = HashMap<CredentialSlot, CredentialState>()
 
-        /** Requests that passed the atomic generation check of the transport contract, so they left the device. */
-        val sent = mutableListOf<WireRequest>()
-        val transport = RecordingTransport { request, _ ->
-            // The atomic binding of RemoteTransport: compare the generation in the same step as the value read.
-            val held = stored[request.credential] ?: keys.getValue(request.credential)
-            if (held.status != CredentialStatus.CONFIGURED_UNVERIFIED || held.generation != request.credentialGeneration) {
-                TransportResult.Failure(TransportError.CREDENTIAL_CHANGED, mayHaveBeenSent = false)
-            } else {
-                sent += request
-                reply()
+        /**
+         * Runs in the transport after the key read and before the permit consume: the send boundary barrier.
+         * A non-null result ends the request there, before any byte.
+         */
+        var barrier: () -> TransportResult? = { null }
+
+        val transport = RecordingTransport { _, _ -> reply() }.apply {
+            beforeSend = { request, _ ->
+                // The atomic binding of RemoteTransport: compare the generation in the same step as the value read.
+                val held = stored[request.credential] ?: keys.getValue(request.credential)
+                if (held.status != CredentialStatus.CONFIGURED_UNVERIFIED || held.generation != request.credentialGeneration) {
+                    TransportResult.Failure(TransportError.CREDENTIAL_CHANGED, mayHaveBeenSent = false)
+                } else {
+                    barrier()
+                }
             }
         }
+
+        /** Requests that passed the key generation check and the permit consume, so they may have left the device. */
+        val sent: List<WireRequest> get() = transport.sent
         val admission = RemoteAdmission()
 
         /** Runs before each credential read of the coordinator; a test uses it to change state between checks. */
@@ -263,19 +273,30 @@ class ExternalAiCoordinatorTest {
 
     @Test
     fun stopWaitingBeforeTheSendReportsNoDelivery() {
-        val rig = Rig()
-        rig.reply = {
-            rig.coordinator.stopWaiting()
-            TransportResult.Failure(TransportError.CANCELLED, mayHaveBeenSent = false)
+        // The transport sees the cancel itself and stops, or it reaches the boundary and finds the permit revoked.
+        for (transportStops in listOf(true, false)) {
+            val rig = Rig()
+            rig.barrier = {
+                rig.coordinator.stopWaiting()
+                if (transportStops) TransportResult.Failure(TransportError.CANCELLED, mayHaveBeenSent = false) else null
+            }
+            val outcome = rig.coordinator.send(rig.approve()) as AiOutcome.Cancelled
+            assertFalse(outcome.mayHaveReachedProvider)
+            assertTrue(rig.sent.isEmpty())
         }
-        val outcome = rig.coordinator.send(rig.approve()) as AiOutcome.Cancelled
-        assertFalse(outcome.mayHaveReachedProvider)
     }
 
     @Test
     fun transportFailuresAreTypedAndNeverRetried() {
+        // Before the send boundary: the permit is never consumed.
+        val before = Rig()
+        before.barrier = { TransportResult.Failure(TransportError.CONNECT, mayHaveBeenSent = false) }
+        assertFalse((before.coordinator.send(before.approve()) as AiOutcome.TransportFailure).mayHaveReachedProvider)
+        assertTrue(before.sent.isEmpty())
+
+        // After the send boundary. A "not sent" claim after the consume is upgraded: the permit decides.
         val cases = mapOf(
-            TransportResult.Failure(TransportError.CONNECT, mayHaveBeenSent = false) to false,
+            TransportResult.Failure(TransportError.CONNECT, mayHaveBeenSent = false) to true,
             TransportResult.Failure(TransportError.TIMEOUT, mayHaveBeenSent = true) to true,
             TransportResult.Failure(TransportError.REDIRECT_REFUSED, mayHaveBeenSent = true) to true,
             TransportResult.Response(200, ByteArray(64 * 1024 + 1) { ' '.code.toByte() }) to true,
@@ -288,6 +309,60 @@ class ExternalAiCoordinatorTest {
             assertEquals(result.toString(), reached, outcome.mayHaveReachedProvider)
             assertEquals(1, rig.transport.requests.size)
         }
+    }
+
+    @Test
+    fun aStopEditKeyChangeOrLeaveAtTheSendBoundarySendsNothing() {
+        val actions: List<(Rig) -> Revocation?> = listOf(
+            { it.coordinator.stopWaiting(); null },
+            { it.coordinator.invalidate() },
+            {
+                // A key replacement after the adapter read the old key, announced as the wiring requires.
+                it.keys[CredentialSlot.OPENAI_OWNER_KEY] = CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 6)
+                it.coordinator.invalidate()
+            },
+            { it.coordinator.leave(); null }
+        )
+        for ((index, action) in actions.withIndex()) {
+            val rig = Rig()
+            var revocation: Revocation? = null
+            rig.barrier = {
+                revocation = action(rig)
+                null
+            }
+            val outcome = rig.coordinator.send(rig.approve())
+            assertFalse("action $index: $outcome", (outcome as AiOutcome.Cancelled).mayHaveReachedProvider)
+            if (revocation != null) assertEquals(Revocation.REVOKED_BEFORE_SEND, revocation)
+            assertEquals(1, rig.transport.requests.size)
+            assertTrue(rig.sent.isEmpty())
+            assertFalse(rig.admission.active)
+        }
+    }
+
+    @Test
+    fun anInvalidationAfterTheSendBoundaryReportsThatTheProviderMayHaveTheText() {
+        val rig = Rig()
+        var revocation: Revocation? = null
+        rig.reply = {
+            revocation = rig.coordinator.invalidate()
+            response(200, AiFixtures.OPENAI_OK)
+        }
+        assertTrue((rig.coordinator.send(rig.approve()) as AiOutcome.Cancelled).mayHaveReachedProvider)
+        assertEquals(Revocation.ALREADY_SENDING, revocation)
+    }
+
+    @Test
+    fun aTransportThatSkipsTheConsumeGetsNoText() {
+        val rig = Rig()
+        val skipping = ExternalAiCoordinator(
+            rig.clock, { rig.config }, { CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 5) },
+            RemoteBinding.Connected(RemoteTransport { _, _, _, _ -> response(200, AiFixtures.OPENAI_OK) }),
+            AiFixtures.REGISTRY
+        )
+        skipping.enterForeground()
+        val ask = (skipping.approve(skipping.preview((TypedDraft.fromAiKeyboard("x") as DraftResult.Valid).draft)) as ApprovalResult.Approved).ask
+        // The answer is not shown, and the text may have reached the provider.
+        assertTrue((skipping.send(ask) as AiOutcome.TransportFailure).mayHaveReachedProvider)
     }
 
     @Test

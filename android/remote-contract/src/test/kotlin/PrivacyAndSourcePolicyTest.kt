@@ -134,6 +134,10 @@ class PrivacyAndSourcePolicyTest {
             if (CONSTRUCTOR_CALL.containsMatchIn(text) && file.name !in setOf("ScenarioCodec.kt", "AiCodecs.kt")) {
                 throw AssertionError("${file.name} builds a WireRequest")
             }
+            // Only exchange() calls a transport, so every call has a send permit and the checks that do not trust it.
+            if (Regex("""\.execute\s*\(""").containsMatchIn(text) && file.name != "RemoteContract.kt") {
+                throw AssertionError("${file.name} calls a transport outside exchange()")
+            }
         }
     }
 

@@ -8,11 +8,14 @@ import local.yajarvis.remote.HttpMethod
 import local.yajarvis.remote.RecordingTransport
 import local.yajarvis.remote.RemoteAdmission
 import local.yajarvis.remote.RemoteBinding
+import local.yajarvis.remote.RemoteTransport
+import local.yajarvis.remote.Revocation
 import local.yajarvis.remote.TransportError
 import local.yajarvis.remote.TransportResult
 import local.yajarvis.remote.WireRequest
 import local.yajarvis.remote.response
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -34,20 +37,42 @@ class ScenarioCoordinatorTest {
          */
         var stored: CredentialState? = null
 
-        /** Requests that passed the atomic generation check of the transport contract, so they left the device. */
-        val sent = mutableListOf<WireRequest>()
+        /**
+         * Runs in the transport after the credential read and before the permit consume: the send boundary barrier.
+         * A non-null result ends the request there, before any byte.
+         */
+        var barrier: (WireRequest) -> TransportResult? = { null }
+
+        /** Runs once at the next allowlist read, after the coordinator took its snapshot. */
+        var onListRead: (() -> Unit)? = null
+
         val transport = RecordingTransport { request, cancel ->
-            // The atomic binding of RemoteTransport: compare the generation in the same step as the value read.
-            val held = stored ?: credential
-            if (held.status != CredentialStatus.CONFIGURED_UNVERIFIED || held.generation != request.credentialGeneration) {
-                TransportResult.Failure(TransportError.CREDENTIAL_CHANGED, mayHaveBeenSent = false)
-            } else {
-                sent += request
-                if (request.method == HttpMethod.GET) catalogReply() else launchReply(cancel)
+            if (request.method == HttpMethod.GET) catalogReply() else launchReply(cancel)
+        }.apply {
+            beforeSend = { request, _ ->
+                // The atomic binding of RemoteTransport: compare the generation in the same step as the value read.
+                val held = stored ?: credential
+                if (held.status != CredentialStatus.CONFIGURED_UNVERIFIED || held.generation != request.credentialGeneration) {
+                    TransportResult.Failure(TransportError.CREDENTIAL_CHANGED, mayHaveBeenSent = false)
+                } else {
+                    barrier(request)
+                }
             }
         }
+
+        /** Requests that passed the generation check and the permit consume, so they may have left the device. */
+        val sent: List<WireRequest> get() = transport.sent
         val admission = RemoteAdmission()
-        val coordinator = ScenarioCoordinator(clock, { list }, { credential }, RemoteBinding.Connected(transport), admission)
+        val coordinator = ScenarioCoordinator(clock, { readList() }, { credential }, RemoteBinding.Connected(transport), admission)
+
+        private fun readList(): ScenarioAllowlist {
+            val snapshot = list
+            onListRead?.let { hook ->
+                onListRead = null
+                hook()
+            }
+            return snapshot
+        }
 
         init {
             coordinator.enterForeground()
@@ -234,10 +259,21 @@ class ScenarioCoordinatorTest {
     @Test
     fun aFailureBeforeTheSendIsNotSent() {
         val rig = Rig()
-        rig.launchReply = { TransportResult.Failure(TransportError.CONNECT, mayHaveBeenSent = false) }
+        // Connect fails before the send boundary: the permit is never consumed.
+        rig.barrier = { if (it.method == HttpMethod.POST) TransportResult.Failure(TransportError.CONNECT, mayHaveBeenSent = false) else null }
         val outcome = rig.coordinator.launch(rig.approve())
         assertEquals(ScenarioFailure.TRANSPORT, (outcome as ScenarioOutcome.NotSent).failure)
         assertEquals("Запрос не отправлен. Сценарий не запускался", ScenarioText.outcome(outcome))
+        assertTrue(rig.sentPosts.isEmpty())
+    }
+
+    @Test
+    fun aFailureAfterTheConsumeMayHaveBeenSent() {
+        // The transport claims "not sent" after it consumed the permit. The permit decides: the scenario may have run.
+        val rig = Rig()
+        rig.launchReply = { TransportResult.Failure(TransportError.CONNECT, mayHaveBeenSent = false) }
+        assertSame(ScenarioOutcome.Unknown, rig.coordinator.launch(rig.approve()))
+        assertEquals(1, rig.sentPosts.size)
     }
 
     @Test
@@ -459,5 +495,204 @@ class ScenarioCoordinatorTest {
         val approval = (coordinator.confirm(preview) as ScenarioConfirmResult.Approved).approval
         assertTrue(coordinator.launch(approval) is ScenarioOutcome.Accepted)
         assertEquals(listOf(HttpMethod.POST), transport.requests.map { it.method })
+    }
+
+    // Send admission (YJ-085). The barrier runs after the recheck and the credential read, before the consume.
+
+    @Test
+    fun aChangeAnnouncedAtTheSendBoundaryStopsThePost() {
+        val changes: List<(Rig) -> Unit> = listOf(
+            { it.list = it.list.unbind(ScenarioSlot.ONE) },
+            { it.list = ScenarioFixtures.bind(it.list.unbind(ScenarioSlot.ONE), ScenarioSlot.ONE, ScenarioFixtures.ID2, ScenarioFixtures.loaded()) },
+            // A rebind of the same ID is a new revision: the approval named the old one.
+            { it.list = ScenarioFixtures.bind(it.list.unbind(ScenarioSlot.ONE), ScenarioSlot.ONE, ScenarioFixtures.ID1, ScenarioFixtures.loaded()) },
+            // A credential replacement after the adapter read the old value.
+            {
+                it.credential = CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 8)
+                it.list = it.list.forCredential(8)
+            }
+        )
+        for ((index, change) in changes.withIndex()) {
+            val rig = Rig()
+            var revocation: Revocation? = null
+            rig.barrier = { request ->
+                if (request.method == HttpMethod.POST) {
+                    change(rig)
+                    revocation = rig.coordinator.allowlistOrCredentialChanged()
+                }
+                null
+            }
+            assertEquals("change $index", ScenarioRefusal.STALE, refusal(rig.coordinator.launch(rig.approve())))
+            assertEquals("change $index", Revocation.REVOKED_BEFORE_SEND, revocation)
+            // The POST reached the transport, but never passed the send boundary.
+            assertEquals(1, rig.posts.size)
+            assertTrue(rig.sentPosts.isEmpty())
+            assertFalse(rig.admission.active)
+        }
+    }
+
+    @Test
+    fun leavingAtTheSendBoundarySendsNoPost() {
+        for (returnAtOnce in listOf(false, true)) {
+            val rig = Rig()
+            rig.barrier = { request ->
+                if (request.method == HttpMethod.POST) {
+                    rig.coordinator.leave()
+                    // A recreated screen comes back at once; the old attempt stays cancelled.
+                    if (returnAtOnce) rig.coordinator.enterForeground()
+                }
+                null
+            }
+            assertEquals(ScenarioRefusal.CANCELLED, refusal(rig.coordinator.launch(rig.approve())))
+            assertEquals(1, rig.posts.size)
+            assertTrue(rig.sentPosts.isEmpty())
+        }
+    }
+
+    @Test
+    fun aChangeAnnouncedAfterTheRecheckReadStopsThePostBeforeTheTransport() {
+        val rig = Rig()
+        rig.catalogReply = {
+            // The next allowlist read is the recheck after the GET. It gets the old list; the change is announced
+            // while the coordinator still holds that old snapshot, so the recheck itself passes.
+            rig.onListRead = {
+                rig.list = rig.list.unbind(ScenarioSlot.ONE)
+                rig.coordinator.allowlistOrCredentialChanged()
+            }
+            response(200, ScenarioFixtures.catalog())
+        }
+        assertEquals(ScenarioRefusal.STALE, refusal(rig.coordinator.launch(rig.approve())))
+        // The gate version changed, so no permit was armed and the transport never saw the POST.
+        assertTrue(rig.posts.isEmpty())
+        assertEquals(1, rig.sent.size)
+    }
+
+    @Test
+    fun aChangeAnnouncedDuringTheCheckStopsThePost() {
+        val rig = Rig()
+        rig.catalogReply = {
+            // The repository publishes the same revision again: the recheck sees no difference, the gate does.
+            rig.coordinator.allowlistOrCredentialChanged()
+            response(200, ScenarioFixtures.catalog())
+        }
+        assertEquals(ScenarioRefusal.STALE, refusal(rig.coordinator.launch(rig.approve())))
+        assertTrue(rig.posts.isEmpty())
+    }
+
+    @Test
+    fun aChangeAfterTheSendBoundaryCannotUnsendThePost() {
+        val rig = Rig()
+        var revocation: Revocation? = null
+        rig.launchReply = {
+            rig.list = rig.list.unbind(ScenarioSlot.ONE)
+            revocation = rig.coordinator.allowlistOrCredentialChanged()
+            response(200, ScenarioFixtures.ACCEPTED)
+        }
+        // The POST was committed before the unbind took effect, and Yandex accepted it.
+        assertTrue(rig.coordinator.launch(rig.approve()) is ScenarioOutcome.Accepted)
+        assertEquals(Revocation.ALREADY_SENDING, revocation)
+        assertEquals(1, rig.sentPosts.size)
+    }
+
+    @Test
+    fun anUnannouncedChangeAtTheSendBoundaryIsNotSeen() {
+        // The documented bound, not a wanted behavior: a writer that does not call allowlistOrCredentialChanged()
+        // is invisible after the recheck. The connected allowlist repository must announce every change.
+        val rig = Rig()
+        rig.barrier = { request ->
+            if (request.method == HttpMethod.POST) rig.list = rig.list.unbind(ScenarioSlot.ONE)
+            null
+        }
+        assertTrue(rig.coordinator.launch(rig.approve()) is ScenarioOutcome.Accepted)
+        assertEquals(1, rig.sentPosts.size)
+    }
+
+    @Test
+    fun noCoordinatorLockIsHeldAcrossTheTransportCall() {
+        val rig = Rig()
+        var revocation: Revocation? = null
+        var otherFinished = false
+        rig.barrier = { request ->
+            if (request.method == HttpMethod.POST) {
+                // Another thread changes the allowlist and leaves while this thread is inside the transport.
+                val other = Thread {
+                    rig.list = rig.list.unbind(ScenarioSlot.ONE)
+                    revocation = rig.coordinator.allowlistOrCredentialChanged()
+                    rig.coordinator.leave()
+                }
+                other.start()
+                other.join(5_000)
+                otherFinished = !other.isAlive
+            }
+            null
+        }
+        val outcome = rig.coordinator.launch(rig.approve())
+        assertTrue("a change or leave() waited for the transport", otherFinished)
+        assertEquals(Revocation.REVOKED_BEFORE_SEND, revocation)
+        assertEquals(ScenarioRefusal.CANCELLED, refusal(outcome))
+        assertTrue(rig.sentPosts.isEmpty())
+    }
+
+    @Test
+    fun aTransportThatSkipsTheConsumeGetsNoSuccess() {
+        val list = ScenarioFixtures.bind(ScenarioAllowlist.empty(7), ScenarioSlot.ONE, ScenarioFixtures.ID1, ScenarioFixtures.loaded())
+        // It ignores the permit and answers. Its answer is not used: the request may have been sent anyway.
+        val transport = RemoteTransport { request, _, _, _ ->
+            if (request.method == HttpMethod.GET) response(200, ScenarioFixtures.catalog()) else response(200, ScenarioFixtures.ACCEPTED)
+        }
+        for (verify in listOf(false, true)) {
+            val coordinator = ScenarioCoordinator(
+                FakeClock(), { list }, { CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 7) },
+                RemoteBinding.Connected(transport), verifyBeforeLaunch = verify
+            )
+            coordinator.enterForeground()
+            val preview = (coordinator.preview(ScenarioSlot.ONE) as ScenarioPreviewResult.Ready).preview
+            val approval = (coordinator.confirm(preview) as ScenarioConfirmResult.Approved).approval
+            val outcome = coordinator.launch(approval)
+            if (verify) {
+                // The check GET answer is not trusted either, so no POST follows.
+                assertEquals(ScenarioFailure.TRANSPORT, (outcome as ScenarioOutcome.VerificationFailed).failure)
+            } else {
+                assertSame(ScenarioOutcome.Unknown, outcome)
+            }
+        }
+    }
+
+    @Test
+    fun leavingAtTheCatalogSendBoundarySendsNothing() {
+        val rig = Rig()
+        rig.barrier = {
+            rig.coordinator.leave()
+            null
+        }
+        assertEquals(ScenarioFailure.CANCELLED, (rig.coordinator.loadCatalog() as CatalogResult.Failed).failure)
+        assertEquals(1, rig.transport.requests.size)
+        assertTrue(rig.sent.isEmpty())
+    }
+
+    @Test
+    fun leavingDuringTheCatalogDecodeDropsTheCatalog() {
+        // The final check of loadCatalog() reads the clock after the decode and then the lifecycle state. The test
+        // clock acts at that read: after the decode, before the return. No payload or hook in the main sources.
+        for (late in listOf(false, true)) {
+            val rig = Rig()
+            var readsAfterReply = 0
+            rig.catalogReply = {
+                rig.clock.onRead = {
+                    readsAfterReply++
+                    // Read 1: the deadline check of exchange(), before the decode. Read 2: the final check, after it.
+                    if (readsAfterReply == 2) {
+                        if (late) rig.clock.now += ScenarioCoordinator.ATTEMPT_MILLIS + 1 else rig.coordinator.leave()
+                    }
+                }
+                response(200, ScenarioFixtures.catalog())
+            }
+            val result = rig.coordinator.loadCatalog() as CatalogResult.Failed
+            // Pins the seam: if exchange() reads the clock again, this test must be updated.
+            assertEquals(2, readsAfterReply)
+            assertEquals(if (late) ScenarioFailure.TRANSPORT else ScenarioFailure.CANCELLED, result.failure)
+            assertEquals(1, rig.sent.size)
+            assertFalse(rig.admission.active)
+        }
     }
 }

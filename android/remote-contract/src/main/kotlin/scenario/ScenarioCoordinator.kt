@@ -9,6 +9,8 @@ import local.yajarvis.remote.MonotonicClock
 import local.yajarvis.remote.RemoteAdmission
 import local.yajarvis.remote.RemoteBinding
 import local.yajarvis.remote.RemoteTransport
+import local.yajarvis.remote.Revocation
+import local.yajarvis.remote.SendGate
 import local.yajarvis.remote.TransportError
 import local.yajarvis.remote.TransportResult
 import local.yajarvis.remote.exchange
@@ -70,8 +72,8 @@ sealed interface ScenarioConfirmResult {
 sealed interface ScenarioOutcome {
     /**
      * The launch request was not sent. Before the attempt nothing was sent; after the check GET (no side effect)
-     * the approval was found stale, cancelled or out of foreground, or the transport found another credential
-     * generation in the slot before the send.
+     * the approval was found stale, cancelled or out of foreground; or the transport found another credential
+     * generation in the slot, or its send permit revoked, before the send boundary.
      */
     class Refused(val reason: ScenarioRefusal) : ScenarioOutcome
     /** The check before the launch failed. The launch request was not sent. [unbind] names a slot to clear. */
@@ -102,6 +104,13 @@ sealed interface ScenarioOutcome {
  * carries the approved credential generation; the transport must compare it atomically when it reads the value
  * (see [RemoteTransport]). No retry, no queue. A cancellation after the send does not cancel the scenario: a
  * result that arrives after [leave] is [ScenarioOutcome.Unknown], never [ScenarioOutcome.Accepted].
+ *
+ * Send admission (YJ-085): the coordinator reads the version of its [SendGate] before it reads the credential,
+ * the allowlist and the lifecycle state, and both requests of one attempt are armed with that version. [leave]
+ * and [allowlistOrCredentialChanged] invalidate the gate. A request whose permit is revoked before the transport
+ * consumes it at the send boundary writes nothing and ends as [ScenarioOutcome.Refused]. The guarantee for the
+ * allowlist and the credential holds only when each writer calls [allowlistOrCredentialChanged] after the new state
+ * is visible; this module cannot force a writer to do it.
  */
 class ScenarioCoordinator(
     private val clock: MonotonicClock,
@@ -112,6 +121,7 @@ class ScenarioCoordinator(
     private val verifyBeforeLaunch: Boolean = true
 ) {
     private val lock = Any()
+    private val gate = SendGate()
     private var foreground = false
     private var epoch = 0L
     private var pending: ScenarioApproval? = null
@@ -122,7 +132,10 @@ class ScenarioCoordinator(
         synchronized(lock) { foreground = true }
     }
 
-    /** Pause, focus loss, leaving the screen, recreation. Drops the approval and cancels a request in flight. */
+    /**
+     * Pause, focus loss, leaving the screen, recreation. Drops the approval, revokes a send permit that the
+     * transport has not consumed (that request writes nothing) and cancels the wait of a request in flight.
+     */
     fun leave() {
         val signal = synchronized(lock) {
             foreground = false
@@ -130,8 +143,22 @@ class ScenarioCoordinator(
             pending = null
             inFlight
         }
+        gate.invalidate()
         signal?.cancel()
     }
+
+    /**
+     * Call after each published change of the allowlist (bind, unbind, restore, clear) and after each replacement or
+     * removal of the scenario credential, once [AllowlistSource.current] and [CredentialStatusSource.state] return
+     * the new state. Never call it before the new state is visible: then an attempt can read the old state after
+     * the invalidation and send under it.
+     *
+     * When this call returns, no request admitted under the old state can pass its send boundary.
+     * [Revocation.REVOKED_BEFORE_SEND]: one request was stopped and sent nothing. [Revocation.ALREADY_SENDING]: one
+     * request had passed its send boundary before the change; it may have been sent and the change does not undo it.
+     * Lock-free; it never waits for a transport.
+     */
+    fun allowlistOrCredentialChanged(): Revocation = gate.invalidate()
 
     fun status(): ScenarioStatus {
         if (binding !is RemoteBinding.Connected) return ScenarioStatus.UnavailableInBuild
@@ -146,29 +173,38 @@ class ScenarioCoordinator(
     fun loadCatalog(): CatalogResult {
         val connected = binding as? RemoteBinding.Connected
             ?: return CatalogResult.Refused(ScenarioRefusal.UNAVAILABLE_IN_BUILD)
+        // Read before every admission input: a change announced after this read revokes the GET.
+        val version = gate.version()
         val state = credentials.state(SLOT)
         val signal = CancelSignal()
-        val start = synchronized(lock) {
+        val (start, startEpoch) = synchronized(lock) {
             refusal(state)?.let { return CatalogResult.Refused(it) }
             if (!foreground) return CatalogResult.Refused(ScenarioRefusal.NOT_FOREGROUND)
             if (!admission.enter()) return CatalogResult.Refused(ScenarioRefusal.BUSY)
             inFlight = signal
-            clock.nowMillis()
+            clock.nowMillis() to epoch
         }
         try {
+            val deadline = start + ATTEMPT_MILLIS
             val request = ScenarioCodec.catalogRequest(state.generation)
-            val result = exchange(connected.transport, request, signal, clock, start + ATTEMPT_MILLIS)
-            if (signal.cancelled) return CatalogResult.Failed(ScenarioFailure.CANCELLED)
-            return when (result) {
-                is TransportResult.Failure ->
-                    if (credentialChanged(result)) CatalogResult.Refused(ScenarioRefusal.STALE)
-                    else CatalogResult.Failed(transportFailure(result))
+            val loaded = when (val result = exchange(connected.transport, gate, version, request, signal, clock, deadline)) {
+                is TransportResult.Failure -> when (stopped(result, startEpoch, signal)) {
+                    null -> CatalogResult.Failed(transportFailure(result))
+                    ScenarioRefusal.CANCELLED -> CatalogResult.Failed(ScenarioFailure.CANCELLED)
+                    else -> CatalogResult.Refused(ScenarioRefusal.STALE)
+                }
                 is TransportResult.Response -> {
                     val decoded = ScenarioCodec.decodeCatalog(result.status, result.body(), state.generation)
                     if ((decoded as? CatalogResult.Failed)?.failure == ScenarioFailure.ACCESS_REJECTED) markRejected(state.generation)
                     decoded
                 }
             }
+            // The final check, after the decode. The attempt budget covers the decode, and a catalog never reaches a
+            // screen that the owner left during the request or the decode. Clock first, lifecycle last.
+            val late = clock.nowMillis() > deadline
+            if (abandoned(startEpoch, signal)) return CatalogResult.Failed(ScenarioFailure.CANCELLED)
+            if (late && loaded is CatalogResult.Loaded) return CatalogResult.Failed(ScenarioFailure.TRANSPORT)
+            return loaded
         } finally {
             release(signal)
         }
@@ -210,6 +246,9 @@ class ScenarioCoordinator(
     fun launch(approval: ScenarioApproval): ScenarioOutcome {
         val connected = binding as? RemoteBinding.Connected
             ?: return ScenarioOutcome.Refused(ScenarioRefusal.UNAVAILABLE_IN_BUILD)
+        // Read before every admission input. The GET and the POST are armed with this version, so a change announced
+        // at any point after this read stops each request that has not passed its send boundary.
+        val version = gate.version()
         val state = credentials.state(SLOT)
         val list = allowlist.current()
         val signal = CancelSignal()
@@ -233,7 +272,7 @@ class ScenarioCoordinator(
             now
         }
         try {
-            return perform(connected.transport, approval, signal, start + ATTEMPT_MILLIS)
+            return perform(connected.transport, approval, version, signal, start + ATTEMPT_MILLIS)
         } finally {
             release(signal)
         }
@@ -242,6 +281,7 @@ class ScenarioCoordinator(
     private fun perform(
         transport: RemoteTransport,
         approval: ScenarioApproval,
+        version: Long,
         signal: CancelSignal,
         deadline: Long
     ): ScenarioOutcome {
@@ -249,9 +289,9 @@ class ScenarioCoordinator(
         // launch() checked that the current generation equals the approved one.
         val generation = approval.credentialGeneration
         if (verifyBeforeLaunch) {
-            when (val check = verify(transport, target, signal, deadline, generation)) {
+            when (val check = verify(transport, target, version, approval.epoch, signal, deadline, generation)) {
                 Check.Passed -> Unit
-                Check.CredentialChanged -> return ScenarioOutcome.Refused(ScenarioRefusal.STALE)
+                is Check.Stopped -> return ScenarioOutcome.Refused(check.reason)
                 is Check.Failed -> {
                     if (check.failure == ScenarioFailure.ACCESS_REJECTED) markRejected(generation)
                     val unbind = if (check.failure == ScenarioFailure.SCENARIO_MISSING) target.slot else null
@@ -259,15 +299,19 @@ class ScenarioCoordinator(
                 }
             }
             // The GET took time. An unbind, a new allowlist, a new credential or leaving the screen during it
-            // invalidates the approval, so the old approval never admits the POST.
+            // invalidates the approval, so the old approval never admits the POST. This recheck gives the refusal
+            // reason; the gate version decides, also for a change announced after this recheck.
             readmit(approval, signal)?.let { return ScenarioOutcome.Refused(it) }
         }
         val request = ScenarioCodec.launchRequest(target.id, generation)
-        val outcome = when (val result = exchange(transport, request, signal, clock, deadline)) {
-            is TransportResult.Failure -> when {
-                result.mayHaveBeenSent -> ScenarioOutcome.Unknown
-                credentialChanged(result) -> ScenarioOutcome.Refused(ScenarioRefusal.STALE)
-                else -> ScenarioOutcome.NotSent(transportFailure(result))
+        val outcome = when (val result = exchange(transport, gate, version, request, signal, clock, deadline)) {
+            is TransportResult.Failure -> {
+                val stop = stopped(result, approval.epoch, signal)
+                when {
+                    result.mayHaveBeenSent -> ScenarioOutcome.Unknown
+                    stop != null -> ScenarioOutcome.Refused(stop)
+                    else -> ScenarioOutcome.NotSent(transportFailure(result))
+                }
             }
             is TransportResult.Response -> when (val decision = ScenarioCodec.decodeLaunch(result.status, result.body())) {
                 is LaunchDecision.Accepted -> ScenarioOutcome.Accepted(decision.requestId)
@@ -280,7 +324,7 @@ class ScenarioCoordinator(
         }
         // A result after leave() belongs to an abandoned attempt. The request may have reached Yandex, so the
         // scenario may have run: the only true answer is Unknown, never Accepted or Rejected.
-        if (outcome !is ScenarioOutcome.Refused && outcome !is ScenarioOutcome.NotSent && abandoned(approval, signal)) {
+        if (outcome !is ScenarioOutcome.Refused && outcome !is ScenarioOutcome.NotSent && abandoned(approval.epoch, signal)) {
             return ScenarioOutcome.Unknown
         }
         return outcome
@@ -288,8 +332,8 @@ class ScenarioCoordinator(
 
     private sealed interface Check {
         data object Passed : Check
-        /** The transport found another credential generation and sent nothing. */
-        data object CredentialChanged : Check
+        /** The GET was stopped before its send boundary: another credential generation or a revoked permit. */
+        class Stopped(val reason: ScenarioRefusal) : Check
         class Failed(val failure: ScenarioFailure) : Check
     }
 
@@ -297,15 +341,17 @@ class ScenarioCoordinator(
     private fun verify(
         transport: RemoteTransport,
         target: ScenarioBinding,
+        version: Long,
+        approvalEpoch: Long,
         signal: CancelSignal,
         deadline: Long,
         generation: Long
     ): Check {
-        val result = exchange(transport, ScenarioCodec.catalogRequest(generation), signal, clock, deadline)
+        val result = exchange(transport, gate, version, ScenarioCodec.catalogRequest(generation), signal, clock, deadline)
         if (signal.cancelled) return Check.Failed(ScenarioFailure.CANCELLED)
         val catalog = when (result) {
             is TransportResult.Failure ->
-                return if (credentialChanged(result)) Check.CredentialChanged else Check.Failed(transportFailure(result))
+                return stopped(result, approvalEpoch, signal)?.let { Check.Stopped(it) } ?: Check.Failed(transportFailure(result))
             is TransportResult.Response -> when (val decoded = ScenarioCodec.decodeCatalog(result.status, result.body(), generation)) {
                 is CatalogResult.Loaded -> decoded.catalog
                 is CatalogResult.Failed -> return Check.Failed(decoded.failure)
@@ -318,9 +364,10 @@ class ScenarioCoordinator(
     }
 
     /**
-     * The admission check between the GET and the POST: credential status and generation, allowlist revision and
-     * binding, foreground and epoch. Null when the approval still holds. The transport repeats the generation
-     * check atomically when it reads the credential value.
+     * The recheck between the GET and the POST: credential status and generation, allowlist revision and binding,
+     * foreground and epoch. Null when the approval still holds. It reads snapshots, so it alone cannot order a change
+     * against the send; the [SendGate] version does that, and the transport repeats the generation check atomically
+     * when it reads the credential value.
      */
     private fun readmit(approval: ScenarioApproval, signal: CancelSignal): ScenarioRefusal? {
         val state = credentials.state(SLOT)
@@ -336,12 +383,21 @@ class ScenarioCoordinator(
         return null
     }
 
-    /** True when the owner left the screen (or the attempt was cancelled) after the approval. */
-    private fun abandoned(approval: ScenarioApproval, signal: CancelSignal): Boolean =
-        signal.cancelled || synchronized(lock) { epoch != approval.epoch || !foreground }
+    /** True when the owner left the screen (or the attempt was cancelled) after [startEpoch]. */
+    private fun abandoned(startEpoch: Long, signal: CancelSignal): Boolean =
+        signal.cancelled || synchronized(lock) { epoch != startEpoch || !foreground }
 
-    private fun credentialChanged(result: TransportResult.Failure): Boolean =
-        result.error == TransportError.CREDENTIAL_CHANGED && !result.mayHaveBeenSent
+    /**
+     * The refusal for a request that certainly did not leave the device because of an admission input, or null.
+     * Another credential generation is STALE. A revoked permit is CANCELLED after [leave], else STALE.
+     */
+    private fun stopped(result: TransportResult.Failure, startEpoch: Long, signal: CancelSignal): ScenarioRefusal? = when {
+        result.mayHaveBeenSent -> null
+        result.error == TransportError.CREDENTIAL_CHANGED -> ScenarioRefusal.STALE
+        result.error == TransportError.ADMISSION_REVOKED ->
+            if (abandoned(startEpoch, signal)) ScenarioRefusal.CANCELLED else ScenarioRefusal.STALE
+        else -> null
+    }
 
     private fun current(
         list: ScenarioAllowlist,

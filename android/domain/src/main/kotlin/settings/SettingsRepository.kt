@@ -8,6 +8,12 @@ package local.yajarvis.settings
  * - [write] replaces the stored text atomically (temporary file, then rename) and returns true only after the
  *   new text is durable. On false or on an exception the old text must stay.
  * The repository catches each [Exception] of both calls and keeps neither the exception nor its message.
+ *
+ * Bounded work (YJ-080 N6). The repository calls [write] while it holds its update lock, and the panel calls
+ * the repository while it holds its own lock. So the adapter must keep [write] short and local:
+ * - one private file in app storage, at most [SettingsCodec.MAX_CHARS] characters, one atomic replace;
+ * - no network, no wait for another component, no retry loop, no call back into the repository or the panel.
+ * The port has only [read] and [write]. It has no reset and no delete: the repository never removes the file.
  */
 interface SettingsStore {
     fun read(): String?
@@ -17,14 +23,23 @@ interface SettingsStore {
 /**
  * Result of the load at construction.
  * - [STORED], [MISSING]: writes are allowed. Only [MISSING] gives the defaults as the trusted start state.
- * - [CORRUPT], [UNREADABLE]: the stored file can hold valid content that this process cannot use. The
- *   repository shows the defaults for reads but refuses each write with [UpdateResult.StoreFailed], so the file
- *   is never replaced silently. The app adapter does not open the panel in these states.
+ * - [CORRUPT], [UNREADABLE]: the stored file can hold valid content that this process cannot use (for example
+ *   a file of a newer or older registry). The status is fixed for the process. In these states:
+ *   1. The repository keeps the file. It never replaces, resets or deletes it, and it calls no store write.
+ *   2. Reads give the defaults as a safe display value only. They are not the stored values.
+ *   3. Each change gives [UpdateResult.StoreFailed]; [isReadOnly] is true.
+ *   4. The panel does not open (`PanelGate.open` refuses with a typed refusal).
+ *   5. The native screen shows the values read-only with a fixed error text for this status.
+ *   Recovery (replace the file) is deferred. It can only be a later native-only feature with an explicit owner
+ *   confirmation and its own review. No code path of this package does it.
  */
 enum class LoadStatus {
     STORED, MISSING, CORRUPT, UNREADABLE;
 
     val allowsWrites: Boolean get() = this == STORED || this == MISSING
+
+    /** True for [CORRUPT] and [UNREADABLE]: the settings are read-only for this process. */
+    val isReadOnly: Boolean get() = !allowsWrites
 }
 
 sealed interface UpdateResult {
@@ -39,7 +54,8 @@ sealed interface UpdateResult {
 
     /**
      * The store did not accept the new text, or the load status forbids writes ([LoadStatus.allowsWrites] is
-     * false, so no write was tried). Nothing changed.
+     * false), or the revision is at [SettingsSnapshot.MAX_REVISION]. In the last two cases no write was tried.
+     * Nothing changed.
      */
     data class StoreFailed(val current: SettingsSnapshot) : UpdateResult
 }
@@ -51,8 +67,12 @@ sealed interface UpdateResult {
  * 3. A patch without a change returns [UpdateResult.Applied] with no new revision and no store write.
  * 4. When [loadStatus] forbids writes (CORRUPT or UNREADABLE), each valid change gives
  *    [UpdateResult.StoreFailed] and the store is not called.
- * 5. The new snapshot is written to the store. Only after a successful write does it become current.
+ * 5. When the revision is at [SettingsSnapshot.MAX_REVISION], each valid change gives
+ *    [UpdateResult.StoreFailed] and the store is not called.
+ * 6. The new snapshot is written to the store. Only after a successful write does it become current.
  * The repository never starts an operation. Callers read [current] when they need a value.
+ * Admission: one update at a time holds the lock, and it does at most one short store write (see [SettingsStore]).
+ * [current] takes no lock.
  */
 class SettingsRepository(private val store: SettingsStore) {
     private val lock = Any()
@@ -83,6 +103,9 @@ class SettingsRepository(private val store: SettingsStore) {
 
     fun current(): SettingsSnapshot = state
 
+    /** Same as [LoadStatus.isReadOnly] of [loadStatus]. */
+    val isReadOnly: Boolean get() = loadStatus.isReadOnly
+
     fun update(expectedRevision: Long, patch: Map<String, SettingValue>, writer: Writer): UpdateResult = synchronized(lock) {
         val current = state
         val rejections = SettingsPolicy.validate(patch, writer)
@@ -91,6 +114,7 @@ class SettingsRepository(private val store: SettingsStore) {
         val changed = SettingsRegistry.all.filter { key -> patch[key.id].let { it != null && it != current.value(key) } }.map { it.id }
         if (changed.isEmpty()) return UpdateResult.Applied(current, emptyList())
         if (!loadStatus.allowsWrites) return UpdateResult.StoreFailed(current)
+        if (current.revision >= SettingsSnapshot.MAX_REVISION) return UpdateResult.StoreFailed(current)
         val next = current.next(patch)
         val saved = try {
             store.write(SettingsCodec.encode(next))
@@ -121,6 +145,8 @@ object SettingsCodec {
     const val HEADER = "yajarvis-settings 1"
     const val MAX_CHARS = 4096
     private const val REVISION = "revision="
+
+    /** The digits of [SettingsSnapshot.MAX_REVISION]. A longer revision text does not decode. */
     private const val MAX_REVISION_DIGITS = 18
 
     fun encode(snapshot: SettingsSnapshot): String = buildString {

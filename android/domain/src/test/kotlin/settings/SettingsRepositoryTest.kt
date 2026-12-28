@@ -93,6 +93,81 @@ class SettingsRepositoryTest {
     @Test
     fun onlyStoredAndMissingAllowWrites() {
         assertEquals(setOf(LoadStatus.STORED, LoadStatus.MISSING), LoadStatus.entries.filter { it.allowsWrites }.toSet())
+        assertEquals(setOf(LoadStatus.CORRUPT, LoadStatus.UNREADABLE), LoadStatus.entries.filter { it.isReadOnly }.toSet())
+    }
+
+    @Test
+    fun fileOfAnotherRegistryIsReadOnlyAndKept() {
+        val defaults = SettingsCodec.encode(SettingsSnapshot.defaults())
+        val texts = listOf(
+            defaults + "display.future_key=true\n",
+            defaults.replace("display.text_scale=normal", "display.text_scale=giant"),
+            defaults.replace("revision=0", "revision=7").replace("display.digits_row=true", "display.digits_row=false") + "commands.removed=false\n"
+        )
+        for (text in texts) {
+            val store = MemoryStore(text)
+            val repo = SettingsRepository(store)
+            assertEquals(text, LoadStatus.CORRUPT, repo.loadStatus)
+            assertTrue(repo.isReadOnly)
+            assertEquals("reads give the safe defaults", SettingsSnapshot.defaults(), repo.current())
+            for (writer in Writer.entries) {
+                for (patch in listOf(mapOf("display.digits_row" to flag(false)), mapOf("display.text_scale" to choice("huge")))) {
+                    assertEquals(UpdateResult.StoreFailed(SettingsSnapshot.defaults()), repo.update(0, patch, writer))
+                }
+            }
+            assertEquals("no write, no reset", 0, store.writes)
+            assertEquals("the file stays byte for byte", text, store.text)
+            assertEquals("a new process still sees the same file", LoadStatus.CORRUPT, SettingsRepository(store).loadStatus)
+        }
+        assertFalse(SettingsRepository(MemoryStore()).isReadOnly)
+        assertFalse(SettingsRepository(MemoryStore(defaults)).isReadOnly)
+    }
+
+    @Test
+    fun storePortHasNoResetOrDelete() {
+        assertEquals(setOf("read", "write"), SettingsStore::class.java.declaredMethods.map { it.name }.toSet())
+    }
+
+    @Test
+    fun revisionCeilingRefusesEachChangeAndKeepsTheText() {
+        val max = SettingsSnapshot.MAX_REVISION
+        val text = SettingsCodec.encode(SettingsSnapshot.defaults()).replace("revision=0\n", "revision=$max\n")
+        val store = MemoryStore(text)
+        val repo = SettingsRepository(store)
+        assertEquals(LoadStatus.STORED, repo.loadStatus)
+        assertEquals(max, repo.current().revision)
+        for (writer in Writer.entries) {
+            assertEquals(UpdateResult.StoreFailed(repo.current()), repo.update(max, mapOf("display.digits_row" to flag(false)), writer))
+        }
+        assertEquals("a no-op still applies", UpdateResult.Applied(repo.current(), emptyList()), repo.update(max, mapOf("display.digits_row" to flag(true)), Writer.NATIVE))
+        assertTrue(repo.update(max - 1, mapOf("display.digits_row" to flag(false)), Writer.NATIVE) is UpdateResult.Stale)
+        assertEquals(0, store.writes)
+        assertEquals(text, store.text)
+        assertEquals(repo.current(), SettingsCodec.decode(SettingsCodec.encode(repo.current())))
+    }
+
+    @Test
+    fun lastRevisionBelowTheCeilingWritesADecodableCeiling() {
+        val max = SettingsSnapshot.MAX_REVISION
+        val store = MemoryStore(SettingsCodec.encode(SettingsSnapshot.defaults()).replace("revision=0\n", "revision=${max - 1}\n"))
+        val repo = SettingsRepository(store)
+        val result = repo.update(max - 1, mapOf("display.digits_row" to flag(false)), Writer.NATIVE)
+        assertTrue(result is UpdateResult.Applied)
+        assertEquals(max, repo.current().revision)
+        assertEquals(1, store.writes)
+        assertEquals(repo.current(), SettingsCodec.decode(store.text!!))
+        assertEquals(LoadStatus.STORED, SettingsRepository(store).loadStatus)
+    }
+
+    @Test
+    fun snapshotRevisionIsBoundedByTheCodec() {
+        assertEquals(18, SettingsSnapshot.MAX_REVISION.toString().length)
+        val full = SettingsSnapshot.defaults().asMap()
+        assertEquals(SettingsSnapshot.MAX_REVISION, SettingsSnapshot(SettingsSnapshot.MAX_REVISION, full).revision)
+        assertThrows(IllegalArgumentException::class.java) { SettingsSnapshot(SettingsSnapshot.MAX_REVISION + 1, full) }
+        assertThrows(IllegalArgumentException::class.java) { SettingsSnapshot(Long.MAX_VALUE, full) }
+        val over = SettingsCodec.encode(SettingsSnapshot.defaults()).replace("revision=0\n", "revision=${SettingsSnapshot.MAX_REVISION + 1}\n")
+        assertNull(SettingsCodec.decode(over))
     }
 
     @Test

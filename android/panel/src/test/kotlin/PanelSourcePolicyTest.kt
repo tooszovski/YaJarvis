@@ -60,6 +60,25 @@ class PanelSourcePolicyTest {
     }
 
     @Test
+    fun genericRequestCoreConstructorsAndStateReadAreInternal() {
+        val dir = File(System.getProperty(PROPERTY) ?: return fail("System property $PROPERTY is missing"))
+        val api = File(dir, "PanelApi.kt").readText()
+        assertTrue(api.contains("internal class PanelRequest("))
+        assertTrue(api.contains("internal fun handle(request: PanelRequest): PanelResponse = synchronized(lock)"))
+        assertTrue(api.contains("class PanelApi internal constructor("))
+        assertTrue(api.contains("internal fun stateJsonOrNull(): String? = synchronized(lock) { if (closed) null else stateJson() }"))
+        assertTrue(api.contains("private fun stateJson(): String"))
+        assertFalse("no public state read without the closed check", Regex("(?m)^    fun stateJson\\(").containsMatchIn(api))
+        val bridge = File(dir, "BridgeEnvelope.kt").readText()
+        assertTrue(bridge.contains("class PanelBridge internal constructor("))
+        assertTrue(bridge.contains("api.stateJsonOrNull() ?: return reply(id, 410, PanelApi.errorJson(\"closed\"))"))
+        assertFalse(bridge.contains("api.stateJson()"))
+        val gate = File(dir, "PanelGate.kt").readText()
+        assertTrue(gate.contains("class Opened internal constructor(val api: PanelApi, val bridge: PanelBridge)"))
+        assertEquals("the factory is the only creator outside tests", 1, Regex("PanelApi\\(repository").findAll(gate + api + bridge).count())
+    }
+
+    @Test
     fun onlyPanelAssetsReadsTheClasspath() {
         val dir = File(System.getProperty(PROPERTY) ?: return fail("System property $PROPERTY is missing"))
         for (file in dir.walkTopDown().filter { it.isFile }) {

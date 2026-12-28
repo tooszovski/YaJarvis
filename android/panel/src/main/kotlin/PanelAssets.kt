@@ -4,13 +4,26 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 
-/** One static file of the page. The bytes are private; [bytes] returns a copy. */
-class PanelAsset internal constructor(val path: String, val contentType: String, private val data: ByteArray) {
+/**
+ * One static file of the page. The bytes are private; [bytes] returns a copy.
+ * The type is two validated values (gate A8): [mimeType] without parameters, and [charset], always
+ * [PanelApi.CHARSET]. The adapter passes the two values separately to the platform response. [contentType] is
+ * only the joined header text.
+ */
+class PanelAsset internal constructor(val path: String, val mimeType: String, private val data: ByteArray) {
+    init {
+        PanelApi.requireMimeType(mimeType)
+    }
+
+    val charset: String get() = PanelApi.CHARSET
+
+    val contentType: String get() = PanelApi.contentType(mimeType)
+
     val size: Int get() = data.size
 
     fun bytes(): ByteArray = data.copyOf()
 
-    /** Lowercase hex SHA-256 of the bytes. The release check pins these values. */
+    /** Lowercase hex SHA-256 of the bytes. `PanelAssetsTest` pins the exact value of each file. */
     val sha256: String by lazy {
         val hex = "0123456789abcdef"
         val digest = MessageDigest.getInstance("SHA-256").digest(data)
@@ -25,20 +38,25 @@ class PanelAsset internal constructor(val path: String, val contentType: String,
 object PanelAssets {
     const val MAX_ASSET_BYTES = 64 * 1024
 
-    val INDEX: PanelAsset = load("/index.html", "panel/index.html", "text/html; charset=utf-8")
-    val STYLE: PanelAsset = load("/panel.css", "panel/panel.css", "text/css; charset=utf-8")
-    val SCRIPT: PanelAsset = load("/panel.js", "panel/panel.js", "text/javascript; charset=utf-8")
+    val INDEX: PanelAsset = load("/index.html", "panel/index.html", "text/html")
+    val STYLE: PanelAsset = load("/panel.css", "panel/panel.css", "text/css")
+    val SCRIPT: PanelAsset = load("/panel.js", "panel/panel.js", "text/javascript")
 
     val all: List<PanelAsset> = listOf(INDEX, STYLE, SCRIPT)
 
     fun byPath(path: String): PanelAsset? = all.firstOrNull { it.path == path }
 
-    private fun load(path: String, resource: String, contentType: String): PanelAsset {
+    /**
+     * A missing or bad file makes the first use of this object fail with an initializer error. The adapter
+     * never touches the panel before `PanelGate.open`, which runs this load in a guard and refuses with
+     * [PanelRefusal.ASSETS_UNAVAILABLE].
+     */
+    private fun load(path: String, resource: String, mimeType: String): PanelAsset {
         val stream = PanelAssets::class.java.getResourceAsStream("/$resource")
             ?: throw IllegalStateException("Missing panel asset $resource")
         val bytes = stream.use { readBounded(it, MAX_ASSET_BYTES + 1) }
         check(bytes.isNotEmpty() && bytes.size <= MAX_ASSET_BYTES) { "Bad size of panel asset $resource" }
-        return PanelAsset(path, contentType, bytes)
+        return PanelAsset(path, mimeType, bytes)
     }
 
     /**

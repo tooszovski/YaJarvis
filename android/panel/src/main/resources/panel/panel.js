@@ -21,6 +21,7 @@
   var port = null;
   var linked = false;
   var pendingId = 0;
+  var recoverId = 0;
   var lastId = 0;
 
   function byId(id) {
@@ -101,7 +102,6 @@
       root.removeChild(root.firstChild);
     }
     byId('link').textContent = port === null ? TEXT.noPort : TEXT.port;
-    byId('reload').disabled = pendingId !== 0;
     if (state === null) {
       return;
     }
@@ -179,15 +179,30 @@
         if (!validState(body)) {
           throw new Error('shape');
         }
-        if (pendingId === 0) {
+        if (pendingId === 0 || pendingId === recoverId) {
+          pendingId = 0;
           state = body;
         }
+        recoverId = 0;
         setStatus(TEXT.ready);
         render();
       })
       .catch(function () {
+        recoverId = 0;
         setStatus(TEXT.loadFailed);
       });
+  }
+
+  /*
+   * A lost reply leaves pendingId set and keeps the controls disabled. The reload button stays enabled: it reads
+   * the stored state and then drops the wait for that write. It never sends the write again. The app answers a
+   * read only after an admitted write ended, so the state shows the result of that write. If the write was not
+   * yet admitted, it can apply later; the next change then gets 409 with the current state. A late reply for the
+   * dropped write does not match pendingId and is ignored.
+   */
+  function reload() {
+    recoverId = pendingId;
+    load();
   }
 
   /*
@@ -211,7 +226,7 @@
     render();
   });
 
-  byId('reload').addEventListener('click', load);
+  byId('reload').addEventListener('click', reload);
   render();
   load();
 })();

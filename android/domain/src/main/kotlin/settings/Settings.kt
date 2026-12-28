@@ -14,6 +14,9 @@ package local.yajarvis.settings
  * - No key is wired to the app yet. The app exposes a key (native screen or panel) only through
  *   [SettingsAvailability], and only after the consumer of that key and its test exist.
  * - This package has no platform, file, network or text-format dependency. Adapters live in other modules.
+ * - Never remove or rename a key or an option without a codec migration. Decode rejects an unknown key or
+ *   option, so a reduced registry (also a downgrade) reads the stored file as CORRUPT and the settings become
+ *   read-only for that process. The file stays; nothing resets or deletes it (see [LoadStatus]).
  */
 
 /** Who writes a patch. Only [NATIVE] can set a [WebAccess.RESTRICT_ONLY] key to true. */
@@ -206,7 +209,10 @@ class SettingsAvailability private constructor(private val ids: Set<String>) {
     }
 }
 
-/** An immutable, complete set of values: one valid value for each registry key, plus the revision. */
+/**
+ * An immutable, complete set of values: one valid value for each registry key, plus the revision.
+ * The revision is in 0..[MAX_REVISION], the largest value that the store codec can write and read back.
+ */
 class SettingsSnapshot internal constructor(val revision: Long, values: Map<String, SettingValue>) {
     private val values: Map<String, SettingValue> =
         SettingsRegistry.all.associateTo(LinkedHashMap()) { key ->
@@ -214,7 +220,7 @@ class SettingsSnapshot internal constructor(val revision: Long, values: Map<Stri
         }
 
     init {
-        require(revision >= 0) { "Negative revision" }
+        require(revision in 0..MAX_REVISION) { "Revision out of range" }
         require(values.keys == this.values.keys) { "Unknown key in snapshot" }
         for (key in SettingsRegistry.all) require(SettingsPolicy.reasonFor(key, value(key), Writer.NATIVE) == null) { "Bad value for ${key.id}" }
     }
@@ -239,6 +245,13 @@ class SettingsSnapshot internal constructor(val revision: Long, values: Map<Stri
     override fun toString(): String = "SettingsSnapshot(revision=$revision, values=$values)"
 
     companion object {
+        /**
+         * The revision ceiling: 18 decimal digits, the codec limit. A repository at this revision refuses each
+         * change with [UpdateResult.StoreFailed] and writes nothing, so it never stores a revision that decode
+         * rejects. Only a hand-made file can reach it.
+         */
+        const val MAX_REVISION: Long = 999_999_999_999_999_999L
+
         fun defaults(): SettingsSnapshot = SettingsSnapshot(0, SettingsRegistry.all.associate { it.id to it.default })
     }
 }

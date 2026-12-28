@@ -16,8 +16,10 @@ import local.yajarvis.settings.Writer
  * One request to the panel. [headers] keeps each header as the platform gives it, so the API can reject
  * duplicate names. A body of at most [FlatJson.MAX_BYTES] bytes is copied in and out. A larger body is
  * neither copied nor kept: only its size stays, and [PanelApi.handle] answers 413 for it.
+ * Internal (YJ-080 N4): the adapter has no generic request entry. It uses [PanelApi.intercept] (GET only) and
+ * the message port ([PanelBridge]).
  */
-class PanelRequest(
+internal class PanelRequest(
     val method: String,
     val path: String,
     val headers: List<Pair<String, String>> = emptyList(),
@@ -35,13 +37,26 @@ class PanelRequest(
     fun body(): ByteArray? = data?.copyOf()
 }
 
+/**
+ * One answer of the panel. The type is two validated values (gate A8): [mimeType] without parameters and
+ * [charset], always [PanelApi.CHARSET]. The adapter passes the two values separately to the platform response
+ * and never parses [contentType], which is only the joined header text.
+ */
 class PanelResponse internal constructor(
     val status: Int,
-    val contentType: String,
-    /** Header names in canonical case. The map never holds a CORS header. */
+    val mimeType: String,
+    /** Header names in canonical case. The map never holds a CORS header or a `Content-Type` header. */
     val headers: Map<String, String>,
     body: ByteArray
 ) {
+    init {
+        PanelApi.requireMimeType(mimeType)
+    }
+
+    val charset: String get() = PanelApi.CHARSET
+
+    val contentType: String get() = PanelApi.contentType(mimeType)
+
     private val data: ByteArray = body.copyOf()
     fun body(): ByteArray = data.copyOf()
     fun bodyText(): String = String(data, Charsets.UTF_8)
@@ -80,13 +95,24 @@ class WriteOutcome internal constructor(val status: Int, val json: String)
  * Availability: the read model and the writes cover only the keys of [available]. Each other key is unknown to
  * the page (422 `unknown_key`, not echoed). Pass the same value that the native screen uses.
  *
- * Close: after [close] returns, [handle] and [intercept] give 404 for each request and no write can start.
- * [handle], the write path and [close] share one lock, so a write that runs when [close] is called ends first.
+ * Close: after [close] returns, [handle] and [intercept] give 404 for each request, the bridge read gives 410,
+ * and no write can start. [handle], the bridge read, the write path and [close] share one lock, so a write that
+ * runs when [close] is called ends first.
  *
- * The adapter serves this core only through request interception ([intercept]). It never binds the core to a
- * network listener (gate A4).
+ * Bounded work (YJ-080 N6). One request at a time holds the lock. A request does bounded work: at most
+ * [MAX_HEADERS] headers, a body of at most [FlatJson.MAX_BYTES] bytes, at most one patch of registry keys, and
+ * at most one short atomic local store write (see `SettingsStore`). So [close] and each GET wait at most for
+ * one admitted write; they never wait for a queue. The lock order is bridge, then API, then repository, then
+ * store. No code path takes these locks in the reverse order, and the store never calls back.
+ *
+ * The adapter serves this core only through request interception ([intercept]) and the message port. It never
+ * binds the core to a network listener (gate A4). The generic [handle] and [PanelRequest] are internal; the
+ * `PUT` route stays only as the reference of the write rules for the tests. `Origin` and the marker header are
+ * browser request rules, not authentication of a client.
+ *
+ * The adapter gets an instance only from `PanelGate.open`, which runs the open gate and the asset preflight.
  */
-class PanelApi(private val repository: SettingsRepository, private val available: SettingsAvailability) {
+class PanelApi internal constructor(private val repository: SettingsRepository, private val available: SettingsAvailability) {
     companion object {
         /** Synthetic origin. The `.invalid` name never resolves, so a missed interception cannot reach a network. */
         const val HOST = "panel.yajarvis.invalid"
@@ -97,6 +123,9 @@ class PanelApi(private val repository: SettingsRepository, private val available
         const val MARKER_HEADER = "X-YaJarvis"
         const val MARKER_VALUE = "1"
         const val JSON_TYPE = "application/json"
+
+        /** The charset of each panel answer. JSON answers are ASCII, which is a subset of UTF-8. */
+        const val CHARSET = "utf-8"
         const val MAX_HEADERS = 32
         const val MAX_HEADER_CHARS = 1024
 
@@ -119,8 +148,16 @@ class PanelApi(private val repository: SettingsRepository, private val available
                 "clipboard-read=(), clipboard-write=(), display-capture=(), fullscreen=()"
         )
 
-        private const val JSON_CONTENT = "application/json; charset=utf-8"
         private val HEADER_NAME = Regex("^[a-z0-9-]{1,64}$")
+
+        /** A MIME type without parameters: lowercase `type/subtype`, no space, no `;`. */
+        private val MIME_TYPE = Regex("^[a-z]+/[a-z0-9.+-]{1,64}$")
+
+        internal fun requireMimeType(mimeType: String) {
+            require(MIME_TYPE.matches(mimeType)) { "Bad MIME type" }
+        }
+
+        internal fun contentType(mimeType: String): String = "$mimeType; charset=$CHARSET"
 
         private enum class Route(val path: String, val method: String, val asset: PanelAsset?) {
             INDEX("/index.html", "GET", PanelAssets.INDEX),
@@ -180,7 +217,8 @@ class PanelApi(private val repository: SettingsRepository, private val available
     /** The fixed 404 answer, with the security header set. */
     fun notFound(): PanelResponse = error(404, "not_found")
 
-    fun handle(request: PanelRequest): PanelResponse = synchronized(lock) {
+    /** The generic request core. Internal (YJ-080 N4): the adapter calls only [intercept] and the bridge. */
+    internal fun handle(request: PanelRequest): PanelResponse = synchronized(lock) {
         if (closed) return notFound()
         val route = Route.entries.firstOrNull { it.path == request.path } ?: return notFound()
         if (request.method != route.method) return error(405, "method_not_allowed", mapOf("Allow" to route.method))
@@ -190,7 +228,7 @@ class PanelApi(private val repository: SettingsRepository, private val available
         headers["sec-fetch-site"]?.let { if (it != "same-origin" && it != "none") return error(403, "cross_site") }
         if (route.method == "GET") {
             if (request.bodySize > 0) return error(400, "unexpected_body")
-            route.asset?.let { return respond(200, it.contentType, it.bytes()) }
+            route.asset?.let { return respond(200, it.mimeType, it.bytes()) }
             return json(200, stateJson())
         }
         if (headers["origin"] != ORIGIN) return error(403, "bad_origin")
@@ -202,8 +240,14 @@ class PanelApi(private val repository: SettingsRepository, private val available
         json(outcome.status, outcome.json)
     }
 
-    /** The read model of the current settings as JSON: only the keys of [available]. */
-    fun stateJson(): String = PanelReadModel.json(repository.current(), available)
+    /**
+     * The read model for the bridge, under the lock: null after [close] (YJ-080 N2). The bridge maps null to
+     * 410 `closed`, so no state reply leaves after [close] returned.
+     */
+    internal fun stateJsonOrNull(): String? = synchronized(lock) { if (closed) null else stateJson() }
+
+    /** The read model of the current settings as JSON: only the keys of [available]. The caller holds the lock. */
+    private fun stateJson(): String = PanelReadModel.json(repository.current(), available)
 
     /** Applies one flat JSON write body: `{"revision":N, "<key>": <value>, ...}`. */
     private fun writeBody(origin: String?, body: ByteArray): WriteOutcome {
@@ -218,8 +262,12 @@ class PanelApi(private val repository: SettingsRepository, private val available
 
     /**
      * Applies already parsed members. Both write paths end here and pass the origin of the writer: the HTTP route
-     * passes its `Origin` header, the bridge passes [PanelBridge.HANDSHAKE_TARGET_ORIGIN] (the only origin that
-     * can hold the port). Each origin other than [ORIGIN] gives 403. After [close] the result is 410 `closed`.
+     * passes its `Origin` header, the bridge passes [PanelBridge.HANDSHAKE_TARGET_ORIGIN]. Each origin other than
+     * [ORIGIN] gives 403. After [close] the result is 410 `closed`.
+     *
+     * For the bridge, this check compares a constant with itself (YJ-080 N5). It is not a security control and
+     * proves nothing about the page. The control is in the adapter: it posts the port only with the exact target
+     * origin [PanelBridge.HANDSHAKE_TARGET_ORIGIN], only after the load of [ENTRY_URL] finished (gate A7).
      */
     internal fun writeMembers(origin: String?, members: Map<String, JsonValue>): WriteOutcome = synchronized(lock) {
         if (closed) return WriteOutcome(410, errorJson("closed"))
@@ -264,13 +312,13 @@ class PanelApi(private val repository: SettingsRepository, private val available
         return out
     }
 
-    private fun json(status: Int, text: String) = respond(status, JSON_CONTENT, text.toByteArray(Charsets.UTF_8))
+    private fun json(status: Int, text: String) = respond(status, JSON_TYPE, text.toByteArray(Charsets.UTF_8))
 
     private fun error(status: Int, code: String, extra: Map<String, String> = emptyMap()) =
-        respond(status, JSON_CONTENT, errorJson(code).toByteArray(Charsets.UTF_8), extra)
+        respond(status, JSON_TYPE, errorJson(code).toByteArray(Charsets.UTF_8), extra)
 
-    private fun respond(status: Int, type: String, body: ByteArray, extra: Map<String, String> = emptyMap()): PanelResponse =
-        PanelResponse(status, type, LinkedHashMap(SECURITY_HEADERS).apply { putAll(extra) }, body)
+    private fun respond(status: Int, mimeType: String, body: ByteArray, extra: Map<String, String> = emptyMap()): PanelResponse =
+        PanelResponse(status, mimeType, LinkedHashMap(SECURITY_HEADERS).apply { putAll(extra) }, body)
 }
 
 /**

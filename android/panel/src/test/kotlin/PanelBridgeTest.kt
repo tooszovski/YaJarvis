@@ -38,7 +38,16 @@ class PanelBridgeTest {
     fun stateRequestReturnsTheReadModel() {
         val fixture = PanelFixture()
         val reply = fixture.bridge.onMessage("{\"type\":\"state\",\"id\":7}")
-        assertEquals("{\"type\":\"result\",\"id\":7,\"status\":200,\"body\":${fixture.api.stateJson()}}", reply)
+        assertEquals("{\"type\":\"result\",\"id\":7,\"status\":200,\"body\":${fixture.api.stateJsonOrNull()}}", reply)
+    }
+
+    @Test
+    fun stateRequestAfterADirectApiCloseGives410() {
+        val fixture = PanelFixture()
+        assertTrue(fixture.bridge.onMessage("{\"type\":\"state\",\"id\":1}").startsWith("{\"type\":\"result\",\"id\":1,\"status\":200,"))
+        fixture.api.close()
+        assertEquals("{\"type\":\"result\",\"id\":2,\"status\":410,\"body\":{\"error\":\"closed\"}}", fixture.bridge.onMessage("{\"type\":\"state\",\"id\":2}"))
+        assertNull(fixture.api.stateJsonOrNull())
     }
 
     @Test

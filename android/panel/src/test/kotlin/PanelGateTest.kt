@@ -35,6 +35,58 @@ class PanelGateTest {
 
     @Test
     fun refusalIdsAreFixed() {
-        assertEquals(listOf("store_corrupt", "store_unreadable", "no_available_key"), PanelRefusal.entries.map { it.id })
+        assertEquals(listOf("store_corrupt", "store_unreadable", "no_available_key", "assets_unavailable"), PanelRefusal.entries.map { it.id })
+    }
+
+    @Test
+    fun openCreatesTheSessionAfterTheGateAndTheAssets() {
+        val store = PanelMemoryStore()
+        val opened = PanelGate.open(SettingsRepository(store), one)
+        assertTrue(opened.toString(), opened is PanelOpen.Opened)
+        opened as PanelOpen.Opened
+        assertEquals(200, opened.api.intercept("GET", PanelApi.ENTRY_URL).status)
+        assertTrue(opened.bridge.onMessage("{\"type\":\"state\",\"id\":1}").startsWith("{\"type\":\"result\",\"id\":1,\"status\":200,"))
+        opened.bridge.close()
+        assertTrue(opened.api.isClosed)
+        assertEquals(0, store.writes)
+    }
+
+    @Test
+    fun storeAndAvailabilityRefusalsWinAndSkipThePreflight() {
+        var preflights = 0
+        val preflight = { preflights++; true }
+        val corruptStore = PanelMemoryStore("garbage\n")
+        assertEquals(PanelOpen.Refused(PanelRefusal.STORE_CORRUPT), PanelGate.open(SettingsRepository(corruptStore), one, preflight))
+        val unreadable = object : SettingsStore {
+            override fun read(): String? = throw java.io.IOException("read failure fixture")
+            override fun write(text: String): Boolean = throw AssertionError("no write expected")
+        }
+        assertEquals(PanelOpen.Refused(PanelRefusal.STORE_UNREADABLE), PanelGate.open(SettingsRepository(unreadable), one, preflight))
+        assertEquals(PanelOpen.Refused(PanelRefusal.NO_AVAILABLE_KEY), PanelGate.open(SettingsRepository(PanelMemoryStore()), SettingsAvailability.NONE, preflight))
+        assertEquals(PanelOpen.Refused(PanelRefusal.STORE_CORRUPT), PanelGate.open(SettingsRepository(corruptStore), SettingsAvailability.NONE, preflight))
+        assertEquals("a refusal runs no preflight", 0, preflights)
+        assertEquals(0, corruptStore.writes)
+        assertEquals("the corrupt file stays", "garbage\n", corruptStore.text)
+        assertEquals(PanelOpen.Refused(PanelRefusal.STORE_CORRUPT), PanelGate.open(SettingsRepository(corruptStore), one))
+    }
+
+    @Test
+    fun assetFailureGivesATypedRefusalAndCreatesNothing() {
+        val failures: List<() -> Boolean> = listOf(
+            { false },
+            { throw ExceptionInInitializerError(IllegalStateException("missing asset fixture")) },
+            { throw NoClassDefFoundError("asset fixture") },
+            { throw IllegalStateException("asset fixture") }
+        )
+        for (preflight in failures) {
+            val store = PanelMemoryStore()
+            assertEquals(PanelOpen.Refused(PanelRefusal.ASSETS_UNAVAILABLE), PanelGate.open(SettingsRepository(store), one, preflight))
+            assertEquals(0, store.writes)
+        }
+    }
+
+    @Test
+    fun shippedAssetsPassThePreflight() {
+        assertTrue(PanelGate.assetsReady())
     }
 }

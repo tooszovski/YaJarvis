@@ -28,6 +28,57 @@ class PanelAssetsTest {
         assertNull(PanelAssets.byPath("/panel/index.html"))
     }
 
+    /**
+     * Exact SHA-256 of each shipped file (YJ-071 F8). Change a pin only together with a reviewed change of that
+     * file. The pins identify the exact reviewed bytes.
+     */
+    private val pinnedSha256 = mapOf(
+        "/index.html" to "100d85b220988f9b889bc097b43481ab408401d8fa4ff32728b5e631472ac7f9",
+        "/panel.css" to "27f60e24856b8b33e99706bc38cf368a5086ef51427ec11963351089083950cf",
+        "/panel.js" to "2d9e22bfefeb23652609bd4e2c76d99683650e2770ec477b21c393aea956f80c"
+    )
+
+    @Test
+    fun assetHashesArePinned() {
+        assertEquals(PanelAssets.all.map { it.path }.toSet(), pinnedSha256.keys)
+        for (asset in PanelAssets.all) assertEquals("SHA-256 pin of ${asset.path}", pinnedSha256[asset.path], asset.sha256)
+    }
+
+    @Test
+    fun assetsAreLfOnlyUtf8WithoutBom() {
+        for (asset in PanelAssets.all) {
+            val bytes = asset.bytes()
+            assertFalse("${asset.path} has CR", bytes.contains('\r'.code.toByte()))
+            assertFalse("${asset.path} has a BOM", bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte())
+            assertEquals("${asset.path} ends with LF", '\n'.code.toByte(), bytes.last())
+            assertArrayEquals("${asset.path} is valid UTF-8", bytes, bytes.toString(Charsets.UTF_8).toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    @Test
+    fun assetTypeIsTwoValidatedValues() {
+        assertEquals(listOf("text/html", "text/css", "text/javascript"), PanelAssets.all.map { it.mimeType })
+        for (asset in PanelAssets.all) {
+            assertEquals("utf-8", asset.charset)
+            assertEquals("${asset.mimeType}; charset=utf-8", asset.contentType)
+        }
+        assertThrows(IllegalArgumentException::class.java) { PanelAsset("/x", "text/html; charset=utf-8", byteArrayOf(1)) }
+    }
+
+    @Test
+    fun reloadStaysEnabledAndRecoversWithoutASecondWrite() {
+        assertFalse("reload is never disabled", js.contains("byId('reload').disabled"))
+        assertTrue(js.contains("byId('reload').addEventListener('click', reload);"))
+        val start = js.indexOf("function reload() {")
+        assertTrue(start >= 0)
+        val body = js.substring(start, js.indexOf("\n  }\n", start))
+        assertEquals("function reload() {\n    recoverId = pendingId;\n    load();", body)
+        assertTrue(js.contains("if (pendingId === 0 || pendingId === recoverId) {\n          pendingId = 0;\n          state = body;\n        }"))
+        assertEquals("one write post only, in send()", 1, js.occurrences("postMessage("))
+        assertEquals("send(): one definition and one call in each of the two controls", 3, js.occurrences("send("))
+        assertTrue("a reply for a dropped write is ignored", js.contains("if (reply.id !== pendingId && reply.id !== 0) {"))
+    }
+
     @Test
     fun assetBytesAreCopies() {
         val first = PanelAssets.SCRIPT.bytes()

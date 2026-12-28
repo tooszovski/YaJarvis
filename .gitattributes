@@ -15,3 +15,6 @@ android/app/src/main/assets/GCC-*.txt -text
 android/app/src/main/assets/LLVM-libunwind-LICENSE.txt -text
 android/app/src/main/assets/Kaldi-basic-filebuf-NOTICES.txt -text
 android/app/third-party-notices.json -text
+
+# Pin panel resources to LF for exact archive verification.
+android/panel/src/main/resources/panel/* text eol=lf

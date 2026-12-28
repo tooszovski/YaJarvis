@@ -222,7 +222,7 @@ class PanelApiTest {
         val page = api.intercept("GET", PanelApi.ENTRY_URL)
         assertEquals(200, page.status)
         assertArrayEquals(PanelAssets.INDEX.bytes(), page.body())
-        assertEquals(api.stateJson(), api.intercept("GET", "${PanelApi.ORIGIN}/api/state").bodyText())
+        assertEquals(api.stateJsonOrNull(), api.intercept("GET", "${PanelApi.ORIGIN}/api/state").bodyText())
         assertError(400, "bad_host", api.intercept("GET", PanelApi.ENTRY_URL, listOf("Host" to "evil.example")))
         assertError(404, "not_found", api.intercept("PUT", "${PanelApi.ORIGIN}/api/settings", WRITE_HEADERS))
         assertError(404, "not_found", api.intercept("GET", "${PanelApi.ORIGIN}/api/settings"))
@@ -243,6 +243,41 @@ class PanelApiTest {
         assertError(404, "not_found", fixture.api.handle(putRequest("{\"revision\":0,\"display.digits_row\":false}")))
         assertEquals(0, fixture.store.writes)
         assertTrue(fixture.repository.current().flag(SettingsRegistry.DIGITS_ROW))
+    }
+
+    @Test
+    fun lockedStateReadIsNullAfterClose() {
+        val fixture = PanelFixture()
+        assertEquals(fixture.api.handle(getRequest("/api/state")).bodyText(), fixture.api.stateJsonOrNull())
+        fixture.api.close()
+        assertNull("no state read after close returned", fixture.api.stateJsonOrNull())
+        assertNull(fixture.api.stateJsonOrNull())
+    }
+
+    @Test
+    fun responseTypeIsTwoValidatedValues() {
+        val api = PanelFixture().api
+        val expected = mapOf(
+            "/index.html" to "text/html",
+            "/panel.css" to "text/css",
+            "/panel.js" to "text/javascript",
+            "/api/state" to "application/json"
+        )
+        for ((path, mime) in expected) {
+            val response = api.handle(getRequest(path))
+            assertEquals(path, 200, response.status)
+            assertEquals(path, mime, response.mimeType)
+            assertEquals(path, "utf-8", response.charset)
+            assertEquals(path, "$mime; charset=utf-8", response.contentType)
+            assertTrue(path, response.headers.keys.none { it.equals("Content-Type", ignoreCase = true) })
+        }
+        for (response in listOf(api.notFound(), api.handle(putRequest("{\"revision\":0}")), api.handle(getRequest("/api/state", listOf("Host" to "x"))))) {
+            assertEquals("application/json", response.mimeType)
+            assertEquals("utf-8", response.charset)
+        }
+        for (bad in listOf("", "text/html; charset=utf-8", "Text/html", "text/ html", "text", "text/html\r\n", "/html", "text/")) {
+            assertThrows(bad, IllegalArgumentException::class.java) { PanelResponse(200, bad, emptyMap(), ByteArray(0)) }
+        }
     }
 
     @Test

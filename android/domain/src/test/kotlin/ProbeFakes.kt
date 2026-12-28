@@ -42,8 +42,14 @@ internal class FakeProbe : ProbeDevice {
     @Volatile var permitted = true
     @Volatile var readStep = 100L
     @Volatile var issue: RecordingIssue? = null
+    /** The issue of [preflight], before any recorder exists. */
+    @Volatile var preflight: RecordingIssue? = null
     @Volatile var fail = emptySet<String>()
     @Volatile var readHold: Hold? = null
+    /** A barrier inside [microphone] after "open" is logged: a slow platform open. */
+    @Volatile var openHold: Hold? = null
+    /** The clock advance of one [microphone] call. */
+    @Volatile var openStep = 0L
     /** After the copy of the samples, read returns this error instead of the count. */
     @Volatile var errorAfterCopy = false
     @Volatile var reads = 0
@@ -59,8 +65,12 @@ internal class FakeProbe : ProbeDevice {
 
     override fun now() = clock
 
+    override fun preflight() = preflight
+
     override fun microphone(): ProbeMicrophone {
         log += "open"
+        openHold?.pass()
+        clock += openStep
         return object : ProbeMicrophone {
             override val ready = true
 

@@ -48,7 +48,7 @@ class BackgroundMicSessionTest {
 
     private fun confirmed(probe: BackgroundMicProbe = this.probe): Long {
         val generation = dry(probe)
-        probe.left(generation)
+        probe.left(generation, userExit = true)
         assertTrue(probe.confirm(generation, visible = true))
         return generation
     }
@@ -131,9 +131,9 @@ class BackgroundMicSessionTest {
     @Test fun confirmationNeedsHomeAndVisibleTap() {
         val generation = dry()
         assertFalse("no Home yet", probe.confirm(generation, visible = true))
-        probe.left(generation + 1)
+        probe.left(generation + 1, userExit = true)
         assertFalse(state.left)
-        probe.left(generation)
+        probe.left(generation, userExit = true)
         assertTrue(state.left)
         assertFalse(probe.confirm(generation, visible = false))
         assertFalse(probe.confirm(generation + 1, visible = true))
@@ -206,13 +206,277 @@ class BackgroundMicSessionTest {
         hold.awaitEntered()
         device.clock = start + 30_000
         full.tick()
-        assertEquals(ProbeStage.RELEASING, full.state.stage)
+        assertEquals("the worker ends the capture at the deadline itself", ProbeStage.CAPTURE, full.state.stage)
         hold.open()
         val task = main.poll(5, TimeUnit.SECONDS)
         assertNotNull(task)
         task!!.run()
         assertEquals(ProbeResult.COMPLETED, full.state.result)
         assertEquals(ProbeStage.IDLE, full.state.stage)
+        assertEquals("no read after the deadline", 1, device.reads)
+    }
+
+    /** M4: the deadline backstop of the main thread is a failure, never a completion. */
+    @Test fun deadlineBackstopIsNeverASuccess() {
+        val open = Hold()
+        device.openHold = open
+        val generation = capture()
+        open.awaitEntered()
+        device.clock = state.deadline
+        probe.tick()
+        assertEquals(ProbeStage.CAPTURE, state.stage)
+        device.clock = state.deadline + BackgroundMicProbe.OVERRUN_MILLIS
+        probe.check(generation, conditions())
+        assertEquals(ProbeStage.RELEASING, state.stage)
+        assertEquals(ProbeResult.OVERRUN, state.result)
+        open.open()
+        finish()
+        assertEquals(ProbeResult.OVERRUN, state.result)
+        assertEquals(ProbeCounters(), state.counters)
+        assertTrue(state.released)
+        assertFalse(state.backgroundEvidence)
+        assertEquals(listOf("open", "release"), device.log.toList())
+    }
+
+    /** M4: a stop or a backstop after the worker ended by itself does not replace its result. */
+    @Test fun lateStopKeepsTheResultOfARunThatEndedByItself() {
+        val generation = capture()
+        val report = main.poll(5, TimeUnit.SECONDS)
+        assertNotNull(report)
+        probe.stop(generation, ProbeResult.STOPPED)
+        device.clock += BackgroundMicProbe.CAPTURE_MILLIS
+        probe.tick()
+        assertEquals(ProbeStage.CAPTURE, state.stage)
+        report!!.run()
+        assertEquals(ProbeResult.COMPLETED, state.result)
+        assertTrue(state.released)
+    }
+
+    /** M4: a silenced client found near the deadline is not turned into a completion. */
+    @Test fun silencingNearTheDeadlineStaysSilenced() {
+        device.chunk = {
+            if (it == 9) device.issue = RecordingIssue.SILENCED
+            shortArrayOf(6)
+        }
+        capture()
+        val report = main.poll(5, TimeUnit.SECONDS)
+        assertNotNull(report)
+        device.clock += BackgroundMicProbe.CAPTURE_MILLIS
+        probe.tick()
+        report!!.run()
+        assertEquals(ProbeResult.SILENCED, state.result)
+        assertEquals(ProbeStage.IDLE, state.stage)
+    }
+
+    @Test fun backstopAlarmEndsTheProcessForAWorkerThatNeverReturns() {
+        val hold = Hold()
+        device.readHold = hold
+        val generation = capture()
+        hold.awaitEntered()
+        val backstop = alarms.single()
+        assertEquals(1000 + BackgroundMicProbe.OVERRUN_MILLIS + BackgroundMicProbe.WATCHDOG_MILLIS, backstop.millis)
+        backstop.fire()
+        assertEquals(1, terminated)
+        probe.stop(generation, ProbeResult.STOPPED)
+        hold.open()
+        finish()
+        assertEquals(ProbeResult.STOPPED, state.result)
+    }
+
+    /** M1: a stop without a user gesture is not Home. */
+    @Test fun leaveEvidenceNeedsAUserGestureWithTheScreenOn() {
+        assertTrue("Home", LeaveEvidence.userExit(true, changingConfigurations = false, finishing = false, interactive = true))
+        assertFalse("recreation", LeaveEvidence.userExit(false, changingConfigurations = true, finishing = false, interactive = true))
+        assertFalse("recreation after a hint", LeaveEvidence.userExit(true, changingConfigurations = true, finishing = false, interactive = true))
+        assertFalse("screen off", LeaveEvidence.userExit(false, changingConfigurations = false, finishing = false, interactive = false))
+        assertFalse("screen off after a hint", LeaveEvidence.userExit(true, changingConfigurations = false, finishing = false, interactive = false))
+        assertFalse("finish", LeaveEvidence.userExit(true, changingConfigurations = false, finishing = true, interactive = true))
+        assertFalse("stop without a hint", LeaveEvidence.userExit(false, changingConfigurations = false, finishing = false, interactive = true))
+    }
+
+    @Test fun stopWithoutUserExitDoesNotCompleteTheHandshake() {
+        val generation = dry()
+        probe.left(generation, userExit = false)
+        assertFalse(state.left)
+        assertFalse(probe.confirm(generation, visible = true))
+        assertEquals(ProbeStage.DRY, state.stage)
+        probe.left(generation, userExit = true)
+        assertTrue(probe.confirm(generation, visible = true))
+    }
+
+    /** M2: an exit before the handshake ends the start, and the late shown opens nothing. */
+    @Test fun leavingBeforeTheHandshakeCancelsTheStartAndOpensNothing() {
+        val dryGeneration = requireNotNull(probe.requestDry(visible = true, micPermitted = true))
+        assertTrue(probe.claim(ProbeKind.DRY, dryGeneration))
+        probe.leaving()
+        assertEquals(ProbeResult.LEFT_EARLY, state.result)
+        assertFalse(probe.shown(dryGeneration, posted = true))
+        assertFalse(gate.busy)
+
+        confirmed()
+        val generation = requireNotNull(probe.requestCapture(visible = true, micPermitted = true))
+        assertTrue(probe.claim(ProbeKind.CAPTURE, generation))
+        probe.leaving()
+        assertEquals(ProbeStage.IDLE, state.stage)
+        assertEquals(ProbeResult.LEFT_EARLY, state.result)
+        assertFalse(probe.shown(generation, posted = true))
+        assertFalse(gate.busy)
+        assertTrue("no microphone after the exit", device.log.isEmpty())
+        assertNull("the consent was used", probe.requestCapture(visible = true, micPermitted = true))
+
+        // An exit before the service claims the ticket: the claim fails.
+        confirmed()
+        val unclaimed = requireNotNull(probe.requestCapture(visible = true, micPermitted = true))
+        probe.leaving()
+        assertFalse(probe.claim(ProbeKind.CAPTURE, unclaimed))
+        assertTrue(device.log.isEmpty())
+    }
+
+    @Test fun leavingDoesNotEndTheDryStageOrACapture() {
+        dry()
+        probe.leaving()
+        assertEquals(ProbeStage.DRY, state.stage)
+        probe.stopActive(ProbeResult.STOPPED)
+        val hold = Hold()
+        device.readHold = hold
+        capture()
+        hold.awaitEntered()
+        probe.leaving()
+        assertEquals(ProbeStage.CAPTURE, state.stage)
+        hold.open()
+        finish()
+        assertEquals(ProbeResult.COMPLETED, state.result)
+    }
+
+    /** M5: a completion without a user exit is not an answer about the background. */
+    @Test fun completedWithoutUserExitIsNotBackgroundEvidence() {
+        capture()
+        finish()
+        assertEquals(ProbeResult.COMPLETED, state.result)
+        assertTrue(state.released)
+        assertFalse(state.backgrounded)
+        assertEquals(0L, state.counters.backgroundSamples)
+        assertFalse(state.backgroundEvidence)
+    }
+
+    /** M5: a user exit early in a long capture gives bounded background counters and the evidence. */
+    @Test fun userExitDuringCaptureGivesBackgroundEvidence() {
+        device.readStep = 64
+        device.chunk = { ShortArray(1024) { 1 } }
+        val hold = Hold()
+        device.readHold = hold
+        val long = probe(captureMillis = 10_000)
+        val generation = capture(long)
+        hold.awaitEntered()
+        long.left(generation, userExit = true)
+        hold.open()
+        val report = main.poll(5, TimeUnit.SECONDS)
+        assertNotNull(report)
+        report!!.run()
+        val done = long.state
+        assertEquals(ProbeResult.COMPLETED, done.result)
+        assertTrue(done.backgrounded)
+        assertTrue(done.released)
+        assertTrue(done.counters.backgroundMillis >= BackgroundMicProbe.BACKGROUND_EVIDENCE_MILLIS)
+        assertTrue(done.counters.backgroundSamples >= BackgroundMicProbe.BACKGROUND_EVIDENCE_SAMPLES)
+        assertTrue(done.counters.backgroundSamples <= done.counters.samples)
+        assertTrue(done.backgroundEvidence)
+    }
+
+    @Test fun shortBackgroundIsNotEvidence() {
+        device.readStep = 64
+        val back = Hold()
+        device.chunk = {
+            if (it == 40) back.pass()
+            ShortArray(1024) { 1 }
+        }
+        val hold = Hold()
+        device.readHold = hold
+        val long = probe(captureMillis = 10_000)
+        val generation = capture(long)
+        hold.awaitEntered()
+        long.left(generation, userExit = true)
+        hold.open()
+        back.awaitEntered()
+        long.returned(generation)
+        back.open()
+        main.poll(5, TimeUnit.SECONDS)!!.run()
+        val done = long.state
+        assertEquals(ProbeResult.COMPLETED, done.result)
+        assertTrue(done.backgrounded)
+        assertTrue(done.counters.backgroundMillis in 1 until BackgroundMicProbe.BACKGROUND_EVIDENCE_MILLIS)
+        assertTrue(done.counters.backgroundSamples in 1 until BackgroundMicProbe.BACKGROUND_EVIDENCE_SAMPLES)
+        assertFalse(done.backgroundEvidence)
+    }
+
+    @Test fun fewSamplesInTheBackgroundAreNotEvidence() {
+        val hold = Hold()
+        device.readHold = hold
+        val long = probe(captureMillis = 10_000)
+        val generation = capture(long)
+        hold.awaitEntered()
+        long.left(generation, userExit = true)
+        hold.open()
+        main.poll(5, TimeUnit.SECONDS)!!.run()
+        val done = long.state
+        assertEquals(ProbeResult.COMPLETED, done.result)
+        assertTrue(done.counters.backgroundMillis >= BackgroundMicProbe.BACKGROUND_EVIDENCE_MILLIS)
+        assertTrue(done.counters.backgroundSamples < BackgroundMicProbe.BACKGROUND_EVIDENCE_SAMPLES)
+        assertFalse(done.backgroundEvidence)
+    }
+
+    @Test fun stopWithoutUserExitDuringCaptureIsNotABackgroundTransition() {
+        val hold = Hold()
+        device.readHold = hold
+        val generation = capture()
+        hold.awaitEntered()
+        probe.left(generation, userExit = false)
+        probe.left(generation + 1, userExit = true)
+        hold.open()
+        finish()
+        assertFalse(state.backgrounded)
+        assertEquals(0L, state.counters.backgroundSamples)
+        assertEquals(0L, state.counters.backgroundMillis)
+    }
+
+    @Test fun stopAfterUserExitKeepsTheStopReasonAndTheFlag() {
+        val hold = Hold()
+        device.readHold = hold
+        val generation = capture()
+        hold.awaitEntered()
+        probe.left(generation, userExit = true)
+        probe.stop(generation, ProbeResult.STOPPED)
+        hold.open()
+        finish()
+        assertEquals(ProbeResult.STOPPED, state.result)
+        assertTrue(state.backgrounded)
+        assertTrue(state.released)
+        assertFalse(state.backgroundEvidence)
+    }
+
+    @Test fun newErrorClearsTheCountersOfTheLastCapture() {
+        val generation = capture()
+        probe.left(generation, userExit = true)
+        finish()
+        assertTrue(state.counters.chunks > 0)
+        assertTrue(state.released)
+        assertNull(probe.requestDry(visible = true, micPermitted = false))
+        assertEquals(ProbeResult.MIC_PERMISSION, state.result)
+        assertEquals(ProbeCounters(), state.counters)
+        assertFalse(state.backgrounded)
+        assertFalse(state.released)
+    }
+
+    @Test fun staleStopOfAnEndedRunDoesNotCancelANewStart() {
+        val old = dry()
+        probe.stop(old, ProbeResult.STOPPED)
+        val generation = requireNotNull(probe.requestDry(visible = true, micPermitted = true))
+        probe.stop(old, ProbeResult.STOPPED)
+        assertEquals(ProbeStage.DRY_STARTING, state.stage)
+        assertTrue(probe.claim(ProbeKind.DRY, generation))
+        probe.stop(old, ProbeResult.STOPPED)
+        assertTrue(probe.shown(generation, posted = true))
+        assertEquals(ProbeStage.DRY, state.stage)
     }
 
     @Test fun dryDeadlineEnds() {

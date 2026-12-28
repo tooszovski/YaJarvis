@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -58,6 +59,7 @@ internal object BackgroundMicNotification {
             .setSmallIcon(R.drawable.launcher)
             .setContentTitle("Ярвис · фоновый микрофон")
             .setContentText(text)
+            .setContentIntent(open(context))
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -83,4 +85,16 @@ internal object BackgroundMicNotification {
         }
         return builder.build()
     }
+
+    /**
+     * The tap on the notification returns to the Activity. Explicit and immutable, with no action, data or extra:
+     * the Activity only shows the probe state. It starts no dry stage and no capture, and it is not a confirmation.
+     */
+    private fun open(context: Context): PendingIntent = PendingIntent.getActivity(
+        context, OPEN_REQUEST,
+        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE
+    )
+
+    private const val OPEN_REQUEST = 1
 }

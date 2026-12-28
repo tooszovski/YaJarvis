@@ -3,3 +3,13 @@ kotlin { jvmToolchain(21) }
 tasks.withType<JavaCompile>().configureEach { options.release = 17 }
 kotlin.compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
 dependencies { testImplementation("junit:junit:4.13.2") }
+// ManifestPolicyTest reads the source manifests of app and audio. Declare them as inputs, so a manifest-only
+// change reruns :domain:test, and pass the exact paths, so the test never guesses a directory.
+tasks.test {
+    val manifests = listOf(
+        rootProject.file("app/src/main/AndroidManifest.xml"),
+        rootProject.file("audio/src/main/AndroidManifest.xml")
+    )
+    inputs.files(manifests).withPropertyName("sourceManifests").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("yajarvis.sourceManifests", manifests.joinToString(File.pathSeparator) { it.path })
+}

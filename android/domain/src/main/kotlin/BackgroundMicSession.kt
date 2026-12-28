@@ -23,7 +23,10 @@ enum class ProbeStage {
 
 enum class ProbeResult {
     READY,
-    /** The capture reached its deadline. Each chunk held a nonzero sample. */
+    /**
+     * The worker itself reached the deadline with at least one chunk, and each chunk held a nonzero sample.
+     * Alone it does not show a background capture: see [ProbeState.backgroundEvidence].
+     */
     COMPLETED,
     STOPPED,
     BACK,
@@ -33,6 +36,8 @@ enum class ProbeResult {
     DEADLINE,
     /** A ticket or a consent was not used in time. */
     EXPIRED,
+    /** The Activity lost the screen or its focus before the service confirmed its notification. No microphone opened. */
+    LEFT_EARLY,
     MIC_PERMISSION,
     /** The notification permission, the channel or the posted notification is gone. */
     NOTIFICATION,
@@ -45,8 +50,13 @@ enum class ProbeResult {
     ROUTE_CHANGED,
     /** A nonempty chunk held only zeros. The cause is unknown; it is not a proof of a mute. */
     ZERO_PCM_UNKNOWN,
-    /** No frame for [BackgroundMicRunner.NO_FRAMES_MILLIS]. */
+    /** No frame for [BackgroundMicRunner.NO_FRAMES_MILLIS], or no frame at all before the deadline. */
     NO_FRAMES,
+    /**
+     * The worker did not end by itself within [BackgroundMicProbe.OVERRUN_MILLIS] after the deadline,
+     * or the recorder opened too late. It is never a success.
+     */
+    OVERRUN,
     /** Another operation of the process owns the shared gate. Nothing was queued. */
     BUSY,
     ERROR,
@@ -66,15 +76,34 @@ class ProbeConditions(
     val indicatorPosted: Boolean
 )
 
+/**
+ * Decides from Activity signals whether the owner left the app with a user gesture such as Home.
+ * onStop alone is not evidence: a recreation, a finish and a screen off also stop the Activity.
+ */
+object LeaveEvidence {
+    /**
+     * @param userLeaveHint the platform called onUserLeaveHint after the last resume: a user gesture moved the task back.
+     * @param changingConfigurations the Activity stops for a recreation (night mode, font, locale, rotation).
+     * @param finishing the Activity stops because it finishes.
+     * @param interactive the screen is on when the Activity stops.
+     */
+    fun userExit(userLeaveHint: Boolean, changingConfigurations: Boolean, finishing: Boolean, interactive: Boolean) =
+        userLeaveHint && !changingConfigurations && !finishing && interactive
+}
+
 /** Transient probe status. No content, no consent record outside the current process. */
 data class ProbeState(
     val stage: ProbeStage = ProbeStage.IDLE,
     val generation: Long = 0,
     val result: ProbeResult = ProbeResult.READY,
-    /** The monotonic deadline of the current stage, or 0. */
+    /** The monotonic deadline of the current stage, or 0. For a capture, the worker enforces it itself. */
     val deadline: Long = 0,
-    /** The Activity left the screen during [ProbeStage.DRY] of [generation]. */
+    /** The owner left with a user gesture ([LeaveEvidence]) during [ProbeStage.DRY] of [generation]. */
     val left: Boolean = false,
+    /** The owner left with a user gesture during [ProbeStage.CAPTURE] of [generation]. Kept with the result. */
+    val backgrounded: Boolean = false,
+    /** The last capture confirmed every release step. Kept with the result. */
+    val released: Boolean = false,
     val counters: ProbeCounters = ProbeCounters(),
     /** A probe in this process could not confirm release. Only the end of the process clears it. */
     val blocked: Boolean = false
@@ -84,6 +113,17 @@ data class ProbeState(
     /** True for stages that the foreground service owns and shows. */
     val serviced get() = stage == ProbeStage.DRY_STARTING || stage == ProbeStage.DRY ||
         stage == ProbeStage.CAPTURE_STARTING || stage == ProbeStage.CAPTURE || stage == ProbeStage.RELEASING
+
+    /**
+     * The only answer to the background question that later wake word work may use: a finished capture that
+     * the worker completed by itself, with a confirmed release, after a user exit, with at least
+     * [BackgroundMicProbe.BACKGROUND_EVIDENCE_MILLIS] and [BackgroundMicProbe.BACKGROUND_EVIDENCE_SAMPLES]
+     * in the background. A device run must still confirm it; JVM tests do not.
+     */
+    val backgroundEvidence: Boolean
+        get() = stage == ProbeStage.IDLE && result == ProbeResult.COMPLETED && released && backgrounded &&
+            counters.backgroundMillis >= BackgroundMicProbe.BACKGROUND_EVIDENCE_MILLIS &&
+            counters.backgroundSamples >= BackgroundMicProbe.BACKGROUND_EVIDENCE_SAMPLES
 }
 
 /**
@@ -96,15 +136,18 @@ data class ProbeState(
  * Start sequence:
  * 1. [requestDry] from a visible tap. It takes the gate admission and returns a fresh generation.
  * 2. The service calls [claim] once for that generation, shows the notification, then calls [shown].
- * 3. After [left] (Home) and the return, [confirm] from a visible tap ends the dry stage and keeps a
- *    one-shot consent in memory for [CONSENT_MILLIS].
+ * 3. After [left] with a user exit (Home) and the return, [confirm] from a visible tap ends the dry stage
+ *    and keeps a one-shot consent in memory for [CONSENT_MILLIS].
  * 4. [requestCapture] from a separate visible tap uses the consent, takes the admission and returns a new generation.
  * 5. The service claims it, promotes itself to the foreground, confirms the notification, then calls [shown].
  *    Only then the worker opens the microphone.
  *
+ * [leaving] (pause, stop, focus loss) before [shown] ends a start: nothing opens after the owner left.
  * Each stop is bound to a generation, so a stale Stop of an old notification cannot stop a new run.
- * A capture stop arms an independent watchdog: if the release is not confirmed after [WATCHDOG_MILLIS],
- * [terminate] ends this process. Nothing restarts it. The watchdog is not a hard real-time guarantee.
+ * The worker ends a capture at its deadline by itself. If it does not, the probe stops it with
+ * [ProbeResult.OVERRUN] after [OVERRUN_MILLIS]. A capture stop arms an independent watchdog: if the release
+ * is not confirmed after [WATCHDOG_MILLIS], [terminate] ends this process. Nothing restarts it.
+ * The watchdog is not a hard real-time guarantee.
  */
 class BackgroundMicProbe(
     private val gate: ReleaseGate,
@@ -196,16 +239,42 @@ class BackgroundMicProbe(
         admitted = false
         val run = runner.start(deadline) { finished(generation, it) }
         handle = run
-        // Backstop for a worker that never returns from a platform call.
-        arm(captureMillis + WATCHDOG_MILLIS, run)
+        // Backstop for a worker that never returns from a platform call: the release gets the full watchdog
+        // delay after the overrun stop.
+        arm(captureMillis + OVERRUN_MILLIS + WATCHDOG_MILLIS, run)
         true
     }
 
-    /** The Activity left the screen. During [ProbeStage.DRY] it completes the Home part of the handshake. */
-    fun left(generation: Long): Unit = update {
-        if (current.stage == ProbeStage.DRY && current.generation == generation) {
-            current = current.copy(left = true)
+    /**
+     * The owner Activity paused, stopped or lost its window focus. A start that the service did not yet
+     * confirm ends with [ProbeResult.LEFT_EARLY], so no microphone opens after the owner left.
+     * Other stages do not change: the dry stage needs Home, and a capture may continue in the background.
+     */
+    fun leaving(): Unit = update {
+        val stage = current.stage
+        if (stage == ProbeStage.DRY_STARTING || stage == ProbeStage.CAPTURE_STARTING) halt(ProbeResult.LEFT_EARLY)
+    }
+
+    /**
+     * The owner Activity stopped. Only a [userExit] from [LeaveEvidence] counts. During [ProbeStage.DRY] it
+     * completes the Home part of the handshake. During [ProbeStage.CAPTURE] it marks the run as backgrounded,
+     * and the worker counts the frames from this moment until [returned].
+     */
+    fun left(generation: Long, userExit: Boolean): Unit = update {
+        if (!userExit || current.generation != generation) return@update
+        when (current.stage) {
+            ProbeStage.DRY -> current = current.copy(left = true)
+            ProbeStage.CAPTURE -> {
+                handle?.background(true)
+                current = current.copy(backgrounded = true)
+            }
+            else -> Unit
         }
+    }
+
+    /** The owner Activity is visible again. The worker stops the background count of [generation]. */
+    fun returned(generation: Long): Unit = update {
+        if (current.generation == generation) handle?.background(false)
     }
 
     /** The user confirms the notification and its Stop after Home, with a visible tap. Ends the dry stage. */
@@ -265,7 +334,8 @@ class BackgroundMicProbe(
         if (generation != current.generation) return@update
         handle = null
         val failed = !completion.released || completion.result == ProbeResult.RELEASE_FAILED
-        // A stop reason given before the end stays, unless the release failed.
+        // A stop reason given before the end stays, unless the release failed. Only a run that ended by
+        // itself reports its own result, so the deadline can never turn a stop into a success.
         val result = when {
             failed -> ProbeResult.RELEASE_FAILED
             current.stage == ProbeStage.RELEASING -> current.result
@@ -273,7 +343,7 @@ class BackgroundMicProbe(
         }
         current = current.copy(
             stage = ProbeStage.IDLE, result = result, deadline = 0, left = false,
-            counters = completion.counters, blocked = current.blocked || failed
+            released = !failed, counters = completion.counters, blocked = current.blocked || failed
         )
         if (!completion.released) {
             // The recorder may still be open. Give the platform the watchdog delay, then end the process.
@@ -289,6 +359,8 @@ class BackgroundMicProbe(
             ProbeStage.IDLE, ProbeStage.RELEASING -> Unit
             ProbeStage.CAPTURE -> {
                 val run = handle ?: return end(ProbeResult.ERROR)
+                // The worker already ended by itself and released; its report is on the way and decides the result.
+                if (run.settled) return
                 run.cancel(reason)
                 current = current.copy(stage = ProbeStage.RELEASING, result = reason, deadline = 0)
                 arm(WATCHDOG_MILLIS, run)
@@ -299,11 +371,13 @@ class BackgroundMicProbe(
 
     private fun expire() {
         val stage = current.stage
-        if (stage == ProbeStage.IDLE || stage == ProbeStage.RELEASING || clock() < current.deadline) return
+        if (stage == ProbeStage.IDLE || stage == ProbeStage.RELEASING) return
+        val now = clock()
         when (stage) {
-            ProbeStage.DRY -> halt(ProbeResult.DEADLINE)
-            ProbeStage.CAPTURE -> halt(ProbeResult.COMPLETED)
-            else -> halt(ProbeResult.EXPIRED)
+            // The worker enforces the capture deadline. This is only the backstop for a worker that did not end.
+            ProbeStage.CAPTURE -> if (now >= current.deadline + OVERRUN_MILLIS) halt(ProbeResult.OVERRUN)
+            ProbeStage.DRY -> if (now >= current.deadline) halt(ProbeResult.DEADLINE)
+            else -> if (now >= current.deadline) halt(ProbeResult.EXPIRED)
         }
     }
 
@@ -344,12 +418,18 @@ class BackgroundMicProbe(
         return generation
     }
 
-    /** Ends a stage that holds no recorder. Releases the admission if this probe still holds it. */
+    /**
+     * Ends a stage that holds no recorder. Releases the admission if this probe still holds it.
+     * Clears the evidence of an earlier capture, so a new result never shows old counters.
+     */
     private fun end(result: ProbeResult) {
         ticket = null
         consent = null
         withdraw()
-        current = current.copy(stage = ProbeStage.IDLE, result = result, deadline = 0, left = false)
+        current = current.copy(
+            stage = ProbeStage.IDLE, result = result, deadline = 0, left = false,
+            backgrounded = false, released = false, counters = ProbeCounters()
+        )
     }
 
     private inline fun <T> update(block: () -> T): T {
@@ -373,10 +453,16 @@ class BackgroundMicProbe(
         const val DRY_MILLIS = 60_000L
         /** A confirmation allows one capture tap within this time. */
         const val CONSENT_MILLIS = 60_000L
-        /** The hard upper limit of one capture. */
+        /** The hard upper limit of one capture. The worker stops reading at this deadline. */
         const val CAPTURE_MILLIS = 30_000L
+        /** After the capture deadline, the probe waits this long for the worker to end by itself. */
+        const val OVERRUN_MILLIS = 1_000L
         /** The delay between a stop and the check of the release. */
         const val WATCHDOG_MILLIS = 2_000L
+        /** The minimum time in the background, after a user exit, for [ProbeState.backgroundEvidence]. */
+        const val BACKGROUND_EVIDENCE_MILLIS = 5_000L
+        /** The minimum samples read in the background (4 s at 16 kHz) for [ProbeState.backgroundEvidence]. */
+        const val BACKGROUND_EVIDENCE_SAMPLES = 64_000L
 
         /** Sequential generations for tests. The app gives random generations, so a PendingIntent of an older process never matches. */
         fun sequentialGenerations(): () -> Long {

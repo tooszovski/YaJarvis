@@ -9,6 +9,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.PowerManager
 import android.os.SystemClock
+import local.yajarvis.session.BackgroundMicRunner
 import local.yajarvis.session.ProbeDevice
 import local.yajarvis.session.ProbeMicrophone
 import local.yajarvis.session.RecordingIssue
@@ -23,6 +24,12 @@ internal class ProbeRecorder(private val context: Context) : ProbeDevice {
 
     override fun now() = SystemClock.elapsedRealtime()
 
+    override fun preflight(): RecordingIssue? = when {
+        !power.isInteractive -> RecordingIssue.SCREEN_OFF
+        audio.isMicrophoneMute -> RecordingIssue.MUTED
+        else -> null
+    }
+
     override fun microphone(): ProbeMicrophone? {
         val mono = AudioFormat.CHANNEL_IN_MONO
         val pcm = AudioFormat.ENCODING_PCM_16BIT
@@ -32,8 +39,11 @@ internal class ProbeRecorder(private val context: Context) : ProbeDevice {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("RECORD_AUDIO")
         }
-        // One second of platform buffer. The probe reads at most 1024 samples per call.
-        val record = AudioRecord(MediaRecorder.AudioSource.MIC, RATE, mono, pcm, maxOf(RATE * 2, minimum))
+        // A small fixed platform buffer, not the one second of the foreground recorder. The probe reads at most
+        // 1024 samples per call.
+        val record = AudioRecord(
+            MediaRecorder.AudioSource.MIC, RATE, mono, pcm, BackgroundMicRunner.platformBufferBytes(minimum)
+        )
         return RecordingHealth(record, audio, power)
     }
 

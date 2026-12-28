@@ -1,6 +1,151 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+# The component policy of the merged manifest (aapt dump xmltree). Each call first runs synthetic red and
+# green cases of the parser; "--self-test" runs only those cases and needs no SDK and no APK.
+manifest_policy() {
+python3 -I - "$1" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+SERVICE = 'local.yajarvis.kotlin.app.BackgroundMicService'
+ACTIVITY = 'local.yajarvis.kotlin.app.MainActivity'
+# Merged from AndroidX library manifests (profileinstaller, emoji2). Allowed only unexported.
+STARTUP = 'androidx.startup.InitializationProvider'
+SERVICE_ATTRIBUTES = {'android:name', 'android:exported', 'android:foregroundServiceType'}
+FALSE = '(type 0x12)0x0'
+MICROPHONE = '(type 0x11)0x80'
+
+
+def parse(text):
+    elements, problems = [], []
+    for line in text.splitlines():
+        element = re.match(r'^( *)E: ([\w.:-]+)(?:\s|$)', line)
+        if element:
+            elements.append({'tag': element.group(2), 'depth': len(element.group(1)), 'attributes': {}})
+            continue
+        if not re.match(r'^ *A: ', line):
+            continue
+        if not elements:
+            problems.append('Attribute outside an element: ' + line.strip())
+            continue
+        attribute = re.match(r'^ *A: ((?:[\w-]+:)?[\w-]+)(?:\(0x[0-9a-f]+\))?=(.*)$', line)
+        # An attribute that the parser cannot read stays as a marker, so an exact attribute set fails.
+        key, value = (attribute.group(1), attribute.group(2)) if attribute else ('?' + line.strip(), '')
+        elements[-1]['attributes'][key] = value
+    return elements, problems
+
+
+def descendants(elements, index):
+    depth = elements[index]['depth']
+    found = []
+    for element in elements[index + 1:]:
+        if element['depth'] <= depth:
+            break
+        found.append(element)
+    return found
+
+
+def named(element, name):
+    return element['attributes'].get('android:name', '').startswith('"%s"' % name)
+
+
+def policy(text):
+    elements, problems = parse(text)
+    tags = [element['tag'] for element in elements]
+    for tag in ('receiver', 'activity-alias'):
+        if tag in tags:
+            problems.append('Unexpected ' + tag)
+    activities = [element for element in elements if element['tag'] == 'activity']
+    if len(activities) != 1 or not named(activities[0], ACTIVITY):
+        problems.append('Expected exactly one activity, MainActivity')
+    for provider in (element for element in elements if element['tag'] == 'provider'):
+        if not named(provider, STARTUP) or provider['attributes'].get('android:exported') != FALSE:
+            problems.append('Unexpected provider ' + provider['attributes'].get('android:name', '<none>'))
+    services = [index for index, element in enumerate(elements) if element['tag'] == 'service']
+    if len(services) != 1:
+        problems.append(f'Expected exactly one service, found {len(services)}')
+        return problems
+    service = elements[services[0]]
+    attributes = service['attributes']
+    if not named(service, SERVICE):
+        problems.append('Unexpected service ' + attributes.get('android:name', '<none>'))
+    if attributes.get('android:exported') != FALSE:
+        problems.append('The probe service must be unexported')
+    if attributes.get('android:foregroundServiceType') != MICROPHONE:
+        problems.append('The probe service must have only foregroundServiceType microphone')
+    if set(attributes) != SERVICE_ATTRIBUTES:
+        problems.append('The probe service attributes are not exact: ' + ', '.join(sorted(attributes)))
+    children = descendants(elements, services[0])
+    if children:
+        problems.append('The probe service has child elements: ' + ', '.join(child['tag'] for child in children))
+    return problems
+
+
+GREEN = '''N: android=http://schemas.android.com/apk/res/android
+  E: manifest (line=2)
+    A: package="local.yajarvis.kotlin" (Raw: "local.yajarvis.kotlin")
+    E: application (line=10)
+      A: android:label(0x01010001)="x" (Raw: "x")
+      E: activity (line=12)
+        A: android:name(0x01010003)="local.yajarvis.kotlin.app.MainActivity" (Raw: "local.yajarvis.kotlin.app.MainActivity")
+        A: android:exported(0x01010010)=(type 0x12)0xffffffff
+        E: intent-filter (line=14)
+          E: action (line=15)
+            A: android:name(0x01010003)="android.intent.action.MAIN" (Raw: "android.intent.action.MAIN")
+      E: service (line=19)
+        A: android:name(0x01010003)="local.yajarvis.kotlin.app.BackgroundMicService" (Raw: "local.yajarvis.kotlin.app.BackgroundMicService")
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:foregroundServiceType(0x01010599)=(type 0x11)0x80
+      E: provider (line=30)
+        A: android:name(0x01010003)="androidx.startup.InitializationProvider" (Raw: "androidx.startup.InitializationProvider")
+        A: android:exported(0x01010010)=(type 0x12)0x0
+        A: android:authorities(0x01010018)="local.yajarvis.kotlin.androidx-startup" (Raw: "local.yajarvis.kotlin.androidx-startup")
+        E: meta-data (line=34)
+          A: android:name(0x01010003)="androidx.profileinstaller.ProfileInstallerInitializer" (Raw: "androidx.profileinstaller.ProfileInstallerInitializer")
+'''
+TYPE = '        A: android:foregroundServiceType(0x01010599)=(type 0x11)0x80\n'
+SECOND_SERVICE = ('      E: service (line=40)\n'
+                  '        A: android:name(0x01010003)="local.yajarvis.kotlin.app.Other" (Raw: "local.yajarvis.kotlin.app.Other")\n')
+RED = {
+    'process': GREEN.replace(TYPE, TYPE + '        A: android:process(0x01010011)=":probe" (Raw: ":probe")\n'),
+    'isolatedProcess': GREEN.replace(TYPE, TYPE + '        A: android:isolatedProcess(0x010103a9)=(type 0x12)0xffffffff\n'),
+    'directBootAware': GREEN.replace(TYPE, TYPE + '        A: android:directBootAware(0x01010505)=(type 0x12)0xffffffff\n'),
+    'permission': GREEN.replace(TYPE, TYPE + '        A: android:permission(0x01010006)="x" (Raw: "x")\n'),
+    'unparsed attribute': GREEN.replace(TYPE, TYPE + '        A: android:odd attribute\n'),
+    'intent-filter': GREEN.replace(TYPE, TYPE + '        E: intent-filter (line=21)\n          E: action (line=22)\n'),
+    'meta-data': GREEN.replace(TYPE, TYPE + '        E: meta-data (line=21)\n'),
+    'exported': GREEN.replace('(type 0x12)0x0\n        A: android:foregroundServiceType',
+                              '(type 0x12)0xffffffff\n        A: android:foregroundServiceType'),
+    'wider type': GREEN.replace('(type 0x11)0x80', '(type 0x11)0x81'),
+    'missing type': GREEN.replace(TYPE, ''),
+    'second service': GREEN.replace(TYPE, TYPE + SECOND_SERVICE),
+    'no service': GREEN.replace('E: service (line=19)', 'E: other (line=19)'),
+    'receiver': GREEN + '      E: receiver (line=50)\n',
+    'activity-alias': GREEN + '      E: activity-alias (line=50)\n',
+    'second activity': GREEN + '      E: activity (line=50)\n',
+    'other provider': GREEN.replace('"androidx.startup.InitializationProvider"', '"local.yajarvis.P"', 1),
+    'exported provider': GREEN.replace('(type 0x12)0x0\n        A: android:authorities',
+                                       '(type 0x12)0xffffffff\n        A: android:authorities'),
+}
+if policy(GREEN):
+    sys.exit('Verifier self-test: the green manifest fails: ' + '; '.join(policy(GREEN)))
+for case, text in RED.items():
+    if text == GREEN or not policy(text):
+        sys.exit('Verifier self-test: the red case passes: ' + case)
+if sys.argv[1] == '--self-test':
+    print(f'manifest policy self-test: 1 green, {len(RED)} red cases')
+    sys.exit(0)
+problems = policy(Path(sys.argv[1]).read_text())
+if problems:
+    sys.exit('\n'.join(problems))
+PY
+}
+if [ "${1:-}" = --self-test ]; then
+  manifest_policy --self-test
+  exit 0
+fi
 b="${ANDROID_HOME:?Set ANDROID_HOME}/build-tools/35.0.0"
 apk=app/build/outputs/apk/catalog/app-catalog.apk
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/verify-apk.XXXXXXXX")
@@ -41,33 +186,10 @@ expected=$(printf '%s\n' \
   "uses-permission: name='android.permission.RECORD_AUDIO'" | LC_ALL=C sort)
 test "$permissions" = "$expected" || { echo "Unexpected permission set: $permissions" >&2; exit 1; }
 if grep -E 'E: receiver|android:debuggable|E: uses-permission-sdk' "$tmp/manifest"; then exit 1; fi
-# Exactly one service: the unexported microphone foreground service of the background probe.
-python3 -I - "$tmp/manifest" <<'PY'
-import re
-import sys
-from pathlib import Path
-elements = []
-for line in Path(sys.argv[1]).read_text().splitlines():
-    element = re.match(r'^\s*E: ([\w-]+)', line)
-    if element:
-        elements.append((element.group(1), {}))
-        continue
-    attribute = re.match(r'^\s*A: (?:[\w-]+:)?([\w-]+)\(0x[0-9a-f]+\)=(.*)$', line)
-    if attribute and elements:
-        elements[-1][1][attribute.group(1)] = attribute.group(2)
-services = [attributes for name, attributes in elements if name == 'service']
-if len(services) != 1:
-    sys.exit(f'Expected exactly one service, found {len(services)}')
-service = services[0]
-if not service.get('name', '').startswith('"local.yajarvis.kotlin.app.BackgroundMicService"'):
-    sys.exit('Unexpected service ' + service.get('name', '<none>'))
-if service.get('exported') != '(type 0x12)0x0':
-    sys.exit('The probe service must be unexported')
-if service.get('foregroundServiceType') != '(type 0x11)0x80':
-    sys.exit('The probe service must have only foregroundServiceType microphone')
-if any(name == 'receiver' for name, _ in elements):
-    sys.exit('Unexpected receiver')
-PY
+# Exactly one service: the unexported microphone foreground service of the background probe, with exactly
+# name, exported and foregroundServiceType and no child element. Exactly one activity; no receiver or
+# activity-alias; providers only the unexported AndroidX startup provider.
+manifest_policy "$tmp/manifest"
 icon=$(sed -n "s/^application-icon-160:'\(.*\)'/\1/p" "$tmp/badging")
 "$b/aapt" dump xmltree "$apk" "$icon" > "$tmp/icon"
 grep 'E: vector' "$tmp/icon"

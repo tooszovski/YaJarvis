@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.widget.Toast
@@ -34,6 +35,7 @@ import local.yajarvis.session.BackgroundMicProbe
 import local.yajarvis.session.Clarifier
 import local.yajarvis.session.CommandResult
 import local.yajarvis.session.Event
+import local.yajarvis.session.LeaveEvidence
 import local.yajarvis.session.Operation
 import local.yajarvis.session.Phase
 import local.yajarvis.session.ProbeResult
@@ -104,6 +106,9 @@ class MainActivity : ComponentActivity() {
 
     /** A tap counts only in a resumed Activity with window focus. */
     private fun visible() = resumed && hasWindowFocus()
+
+    /** The platform called onUserLeaveHint after the last resume: a user gesture such as Home moves the task back. */
+    private var leaveHint = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -215,12 +220,25 @@ class MainActivity : ComponentActivity() {
         dispatch(Event.Interrupt(reason))
     }
 
+    override fun onStart() {
+        super.onStart()
+        leaveHint = false
+        // Visible again: the background count of a running capture stops here.
+        probe.returned(probe.state.generation)
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
+        leaveHint = false
         granted = allowed()
         ticker.removeCallbacks(tick)
         ticker.post(tick)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        leaveHint = true
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -229,19 +247,31 @@ class MainActivity : ComponentActivity() {
             granted = allowed()
             return
         }
+        // A start that the service did not yet confirm ends: nothing opens after the owner lost the screen.
+        probe.leaving()
         interrupt(Stop.WINDOW)
     }
 
     override fun onPause() {
         resumed = false
         ticker.removeCallbacks(tick)
+        probe.leaving()
         interrupt(Stop.PAUSE)
         super.onPause()
     }
 
     override fun onStop() {
-        // Home during the dry stage completes the first half of the handshake. It never stops the probe.
-        probe.left(probeState.generation)
+        probe.leaving()
+        // Only a user gesture with the screen on counts as Home: not a recreation, a finish or a screen off.
+        // During the dry stage it completes the first half of the handshake; during a capture it starts the
+        // background count. It never stops the probe.
+        val userExit = LeaveEvidence.userExit(
+            userLeaveHint = leaveHint,
+            changingConfigurations = isChangingConfigurations,
+            finishing = isFinishing,
+            interactive = getSystemService(PowerManager::class.java).isInteractive
+        )
+        probe.left(probe.state.generation, userExit)
         interrupt(Stop.BACKGROUND)
         super.onStop()
     }
@@ -263,6 +293,16 @@ private class ProbeActions(
     val stop: () -> Unit
 )
 
+/** The result line. Only [ProbeState.backgroundEvidence] speaks about the background. */
+private fun probeOutcome(state: ProbeState): String = when (state.result) {
+    ProbeResult.COMPLETED -> if (state.backgroundEvidence) {
+        "Кадры с сигналом шли до конца срока, в том числе не меньше 5 с после Home"
+    } else {
+        "Кадры с сигналом шли до конца срока · фон не подтверждён: нужно не меньше 5 с после Home и 64 000 сэмплов"
+    }
+    else -> probeOutcome(state.result)
+}
+
 private fun probeOutcome(result: ProbeResult): String = when (result) {
     ProbeResult.READY -> "Готов"
     ProbeResult.COMPLETED -> "Кадры с сигналом шли до конца срока"
@@ -272,6 +312,7 @@ private fun probeOutcome(result: ProbeResult): String = when (result) {
     ProbeResult.SCREEN_OFF -> "Экран выключен"
     ProbeResult.DEADLINE -> "Время пробного запуска вышло"
     ProbeResult.EXPIRED -> "Время запуска или подтверждения вышло"
+    ProbeResult.LEFT_EARLY -> "Экран покинут до показа уведомления · микрофон не открывался"
     ProbeResult.MIC_PERMISSION -> "Нет доступа к микрофону"
     ProbeResult.NOTIFICATION -> "Уведомление скрыто или запрещено"
     ProbeResult.NOT_VISIBLE -> "Уведомление не показано · микрофон не открывался"
@@ -280,7 +321,8 @@ private fun probeOutcome(result: ProbeResult): String = when (result) {
     ProbeResult.SILENCED -> "Система заглушила запись приложения"
     ProbeResult.ROUTE_CHANGED -> "Сменилось устройство ввода"
     ProbeResult.ZERO_PCM_UNKNOWN -> "Только нули · причина неизвестна"
-    ProbeResult.NO_FRAMES -> "Нет кадров 1 с"
+    ProbeResult.NO_FRAMES -> "Нет кадров"
+    ProbeResult.OVERRUN -> "Запись не завершилась сама к сроку · это не успех"
     ProbeResult.BUSY -> "Идёт другая операция. Повтори позже."
     ProbeResult.ERROR -> "Ошибка аудио"
     ProbeResult.RELEASE_FAILED -> "Микрофон не освобождён"
@@ -303,10 +345,15 @@ private fun ProbePanel(probe: ProbeState, now: Long, idle: Boolean, actions: Pro
     when (probe.stage) {
         ProbeStage.IDLE -> {
             Text(PROBE_INFO)
-            if (probe.result != ProbeResult.READY) Text(probeOutcome(probe.result))
+            if (probe.result != ProbeResult.READY) Text(probeOutcome(probe))
             val c = probe.counters
             if (c.chunks > 0 || c.emptyReads > 0) {
                 Text("Фрагментов ${c.chunks} · сэмплов ${c.samples} · пустых чтений ${c.emptyReads}")
+                Text(
+                    if (probe.backgrounded) "После Home: сэмплов ${c.backgroundSamples} за ${c.backgroundMillis / 1000} с"
+                    else "Ухода с экрана кнопкой Home во время записи не было"
+                )
+                Text(if (probe.released) "Микрофон освобождён" else "Освобождение микрофона не подтверждено")
             }
             OutlinedButton(actions.dry, Modifier.heightIn(min = 56.dp), enabled = idle && !probe.blocked) {
                 Text("Пробный запуск · без записи")
@@ -333,7 +380,10 @@ private fun ProbePanel(probe: ProbeState, now: Long, idle: Boolean, actions: Pro
             OutlinedButton(actions.stop) { Text("Отмена") }
         }
         ProbeStage.CAPTURE -> {
-            Text("Читаю микрофон без сохранения · осталось $seconds с. Можно нажать Home.")
+            Text(
+                "Читаю микрофон без сохранения · осталось $seconds с. Нажми Home: ответ о фоне засчитывается только " +
+                    "после не меньше 5 с и 64 000 сэмплов вне экрана."
+            )
             Button(actions.stop, Modifier.heightIn(min = 56.dp)) { Text("Стоп") }
         }
         ProbeStage.RELEASING -> Text("Освобождаю микрофон…")

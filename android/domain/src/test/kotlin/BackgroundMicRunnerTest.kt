@@ -171,6 +171,106 @@ class BackgroundMicRunnerTest {
         assertTrue(device.log.isEmpty())
     }
 
+    @Test fun preflightIssueEndsBeforeAnyRecorderOpens() {
+        for (issue in listOf(RecordingIssue.SCREEN_OFF, RecordingIssue.MUTED)) {
+            device.preflight = issue
+            val handle = begin(deadline = 30_000)
+            val done = deliver()
+            assertEquals(issue.name, issue.result, done.result)
+            assertTrue(issue.name, done.released)
+            assertTrue(issue.name, handle.releaseConfirmed)
+            assertTrue("no open with ${issue.name}", device.log.isEmpty())
+            assertFalse(gate.busy)
+        }
+    }
+
+    /** M4: a cancel while the platform open blocks is never a completion. */
+    @Test fun cancelWhileTheOpenBlocksIsNotCompleted() {
+        val open = Hold()
+        device.openHold = open
+        val handle = begin(deadline = 1000)
+        open.awaitEntered()
+        device.clock = 5000
+        handle.cancel(ProbeResult.OVERRUN)
+        open.open()
+        val done = deliver()
+        assertEquals(ProbeResult.OVERRUN, done.result)
+        assertEquals(ProbeCounters(), done.counters)
+        assertEquals("no start after the cancel", listOf("open", "release"), device.log.toList())
+        assertTrue(done.released)
+    }
+
+    @Test fun openThatEndsAfterTheDeadlineStartsNoRecording() {
+        device.openStep = 1500
+        begin(deadline = 1000)
+        val done = deliver()
+        assertEquals(ProbeResult.OVERRUN, done.result)
+        assertEquals(0, device.reads)
+        assertEquals(listOf("open", "release"), device.log.toList())
+    }
+
+    @Test fun deadlineWithoutAnyFrameIsNotCompleted() {
+        device.chunk = { null }
+        begin(deadline = 500)
+        val done = deliver()
+        assertEquals(ProbeResult.NO_FRAMES, done.result)
+        assertEquals(0, done.counters.chunks)
+    }
+
+    /** M4: an issue found near the deadline keeps its own result. */
+    @Test fun silencingNearTheDeadlineStaysSilenced() {
+        device.chunk = {
+            if (it == 9) device.issue = RecordingIssue.SILENCED
+            shortArrayOf(4)
+        }
+        begin(deadline = 1000)
+        val done = deliver()
+        assertEquals(ProbeResult.SILENCED, done.result)
+        assertEquals(9, device.reads)
+    }
+
+    @Test fun lateCancelKeepsTheResultOfARunThatEndedByItself() {
+        val handle = begin(deadline = 1000)
+        val task = main.poll(5, TimeUnit.SECONDS)
+        assertNotNull(task)
+        assertTrue(handle.settled)
+        handle.cancel(ProbeResult.STOPPED)
+        task!!.run()
+        assertEquals(ProbeResult.COMPLETED, reports.last().result)
+    }
+
+    /** M5: only reads after the exit and before the return count as background, with their elapsed time. */
+    @Test fun backgroundCountersCoverOnlyTheReadsWhileAway() {
+        val hold = Hold()
+        device.readHold = hold
+        lateinit var handle: BackgroundMicRunner.Handle
+        device.chunk = {
+            if (it == 5) handle.background(false)
+            shortArrayOf(2, 2)
+        }
+        handle = begin(deadline = 1000)
+        hold.awaitEntered()
+        handle.background(true)
+        hold.open()
+        val done = deliver()
+        assertEquals(ProbeResult.COMPLETED, done.result)
+        // Away from the pass at 100 ms (reads 2 to 5) to the pass at 500 ms.
+        assertEquals(ProbeCounters(chunks = 10, samples = 20, backgroundSamples = 8, backgroundMillis = 400), done.counters)
+    }
+
+    /** M3: a small fixed platform buffer, never the one-second buffer of the foreground recorder. */
+    @Test fun platformBufferIsSmallAndFixed() {
+        assertEquals(4096, BackgroundMicRunner.platformBufferBytes(640))
+        assertEquals(4096, BackgroundMicRunner.platformBufferBytes(4096))
+        assertEquals(6144, BackgroundMicRunner.platformBufferBytes(6144))
+        for (minimum in listOf(1, 640, 1280, 3840, 4095, 4097, 32_000)) {
+            val size = BackgroundMicRunner.platformBufferBytes(minimum)
+            assertTrue("$minimum", size >= minimum && size <= maxOf(minimum, 4096))
+        }
+        assertThrows(IllegalArgumentException::class.java) { BackgroundMicRunner.platformBufferBytes(0) }
+        assertThrows(IllegalArgumentException::class.java) { BackgroundMicRunner.platformBufferBytes(-2) }
+    }
+
     @Test fun probeHasNoRecognitionFocusOrPlaybackPath() {
         val types = BackgroundMicRunner::class.java.constructors.flatMap { it.parameterTypes.toList() } +
             BackgroundMicProbe::class.java.constructors.flatMap { it.parameterTypes.toList() }

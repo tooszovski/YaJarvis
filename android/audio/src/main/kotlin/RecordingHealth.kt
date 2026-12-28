@@ -28,7 +28,10 @@ internal class ProbeRecorder(private val context: Context) : ProbeDevice {
         val pcm = AudioFormat.ENCODING_PCM_16BIT
         val minimum = AudioRecord.getMinBufferSize(RATE, mono, pcm)
         if (minimum <= 0) return null
-        if (!permitted()) throw SecurityException("RECORD_AUDIO")
+        // Lint does not follow permitted(), so the explicit check stays directly before the constructor.
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("RECORD_AUDIO")
+        }
         // One second of platform buffer. The probe reads at most 1024 samples per call.
         val record = AudioRecord(MediaRecorder.AudioSource.MIC, RATE, mono, pcm, maxOf(RATE * 2, minimum))
         return RecordingHealth(record, audio, power)

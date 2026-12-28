@@ -6,11 +6,16 @@ import org.junit.Test
 
 /**
  * Source policy of the Android TTS adapter (T8). `:audio` has no host test source set, so this test reads the
- * adapter source. Gradle runs the domain tests in android/domain. The port shape is checked by reflection.
+ * adapter source. android/domain/build.gradle.kts passes the adapter path in the system property [SOURCE] and
+ * declares the file as a test input, so an adapter-only change reruns :domain:test. The port shape is checked
+ * by reflection.
  */
 class TtsAdapterSourceTest {
     private val source: String by lazy {
-        val file = File("../audio/src/main/kotlin/AndroidTts.kt")
+        val path = requireNotNull(System.getProperty(SOURCE)) { "Gradle must set $SOURCE" }
+        val file = File(path)
+        assertEquals("AndroidTts.kt", file.name)
+        assertEquals("audio", file.parentFile.parentFile.parentFile.parentFile.name)
         assertTrue("adapter source not found at ${file.absolutePath}", file.isFile)
         file.readText()
     }
@@ -50,5 +55,9 @@ class TtsAdapterSourceTest {
             .map { it.name }
             .sorted()
         assertEquals(listOf("select", "speak"), stringParameters)
+    }
+
+    private companion object {
+        const val SOURCE = "yajarvis.ttsAdapterSource"
     }
 }

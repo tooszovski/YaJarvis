@@ -7,3 +7,11 @@ S98jarvisd text eol=lf
 *.woff2 binary
 jarvis/vendor/** linguist-vendored
 jarvis/modules/youtube/src/ejs.js linguist-generated
+# Third-party notices are pinned byte for byte (android/app/third_party_notices.py); some upstream headers use CRLF.
+android/app/src/main/assets/libffi-*.txt -text
+android/app/src/main/assets/OpenBLAS-file-NOTICES.txt -text
+android/app/src/main/assets/vosk-model-Apache-2.0.txt -text
+android/app/src/main/assets/GCC-*.txt -text
+android/app/src/main/assets/LLVM-libunwind-LICENSE.txt -text
+android/app/src/main/assets/Kaldi-basic-filebuf-NOTICES.txt -text
+android/app/third-party-notices.json -text

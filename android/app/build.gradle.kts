@@ -12,6 +12,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     defaultConfig {
+        ndk { abiFilters += "arm64-v8a" }
         minSdk = 30
         applicationId = "local.yajarvis.kotlin"
         targetSdk = 35
@@ -48,3 +49,24 @@ dependencies {
 }
 tasks.named("preBuild") { dependsOn(":native-integration:buildNative") }
 kotlin.compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+
+// Supplemental third-party notices (libffi in JNA, OpenBLAS file headers, model Apache-2.0 text,
+// GCC runtime texts for JNA, LLVM libunwind license, Kaldi basic-filebuf.h libc++ comment). Each
+// build checks their pinned bytes; speech/NOTICES.md has the inventory.
+val verifyThirdPartyNotices = tasks.register<Exec>("verifyThirdPartyNotices") {
+    inputs.files("third_party_notices.py", "third-party-notices.json")
+    environment("PYTHONDONTWRITEBYTECODE", "1")
+    commandLine("python3", "-I", file("third_party_notices.py").path, "check-assets",
+        file("src/main/assets").path, file("third-party-notices.json").path)
+    outputs.upToDateWhen { false }
+}
+tasks.named("preBuild") { dependsOn(verifyThirdPartyNotices) }
+
+/** Red/green tests of third_party_notices.py with synthetic fixtures in temporary directories. */
+val testThirdPartyNotices = tasks.register<Exec>("testThirdPartyNotices") {
+    inputs.files("third_party_notices.py", "test_third_party_notices.py")
+    environment("PYTHONDONTWRITEBYTECODE", "1")
+    commandLine("python3", "-I", file("test_third_party_notices.py").path)
+    outputs.upToDateWhen { false }
+}
+tasks.named("check") { dependsOn(testThirdPartyNotices) }

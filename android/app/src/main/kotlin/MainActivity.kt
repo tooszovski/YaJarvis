@@ -253,6 +253,7 @@ private fun CommandScreen(
                         CommandResult.Unsupported -> "Уточнения нет. Команда не выполнена."
                         CommandResult.Malformed -> "Ввод отклонён: пустой, длиннее ${Clarifier.LIMIT} знаков или с битым символом"
                         CommandResult.Unavailable -> "Ядро не загружено: нет библиотеки для этого ABI или ошибка загрузки"
+                        CommandResult.Error -> "Не удалось получить уточнение. Попробуй ещё раз."
                         is CommandResult.Failed -> "Ошибка вызова ядра · код ${result.code}"
                         null -> input.ifEmpty { "Набери «поставь таймер» или «включи»" }
                     },

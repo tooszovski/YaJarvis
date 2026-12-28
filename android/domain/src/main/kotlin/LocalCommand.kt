@@ -14,6 +14,8 @@ sealed interface CommandResult {
     /** The core did not load: no library for this ABI, no library file or a load error. */
     data object Unavailable : CommandResult
 
+    data object Error : CommandResult
+
     /** The core loaded, but the call failed. The implementation defines [code] for diagnostics. */
     data class Failed(val code: Int) : CommandResult
 }

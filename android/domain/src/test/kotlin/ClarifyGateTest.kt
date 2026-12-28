@@ -94,28 +94,49 @@ class ClarifyGateTest {
         assertTrue(worker.tasks.isEmpty())
     }
 
-    @Test fun aFailedCallReleasesTheGate() {
-        val failing = ClarifyGate({ throw IllegalStateException("core") }, worker, main)
-        failing.ask("a")
+    @Test fun aFailedCallIsContainedOnARealExecutor() {
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val completions = java.util.concurrent.LinkedBlockingQueue<Runnable>()
+        var count = 0
+        val failing = ClarifyGate({ if (count++ == 0) throw IllegalStateException("private") else CommandResult.Unsupported }, executor, { completions.add(it) })
         try {
-            worker.runNext()
-        } catch (_: IllegalStateException) {
+            assertTrue(failing.ask("a"))
+            val completion = completions.poll(5, java.util.concurrent.TimeUnit.SECONDS)
+            assertTrue(completion != null)
+            assertTrue(failing.busy)
+            completion!!.run()
+            assertEquals(CommandResult.Error, failing.answer)
+            assertFalse(failing.busy)
+            assertTrue(failing.ask("b"))
+            completions.poll(5, java.util.concurrent.TimeUnit.SECONDS)!!.run()
+            assertEquals(CommandResult.Unsupported, failing.answer)
+        } finally {
+            executor.shutdownNow()
         }
-        main.runNext()
-        assertFalse(failing.busy)
-        assertFalse(failing.asking)
-        assertNull(failing.answer)
-        assertTrue(failing.ask("b"))
     }
 
-    @Test fun aRejectedTaskReleasesTheGate() {
-        val rejecting = ClarifyGate({ CommandResult.Unsupported }, { throw RejectedExecutionException() }, main)
-        try {
-            rejecting.ask("a")
-        } catch (_: RejectedExecutionException) {
-        }
-        assertFalse(rejecting.busy)
-        assertFalse(rejecting.asking)
+    @Test fun aRejectedTaskNotifiesAndAllowsALaterRequest() {
+        var reject = true
+        val executor = Executor { if (reject) throw RejectedExecutionException() else worker.execute(it) }
+        val rejecting = ClarifyGate({ CommandResult.Unsupported }, executor, main)
+        val states = mutableListOf<Triple<Boolean, Boolean, CommandResult?>>()
+        rejecting.watch { states += Triple(rejecting.busy, rejecting.asking, rejecting.answer) }
+        assertFalse(rejecting.ask("a"))
+        assertEquals(listOf(Triple(false, false, CommandResult.Error)), states)
+        reject = false
+        assertTrue(rejecting.ask("b"))
+        finish()
+        assertEquals(CommandResult.Unsupported, rejecting.answer)
+    }
+
+    @Test fun aStaleFailureIsDropped() {
+        val failing = ClarifyGate({ throw IllegalStateException() }, worker, main)
+        assertTrue(failing.ask("a"))
+        failing.forget()
+        assertFalse(failing.ask("b"))
+        finish()
+        assertNull(failing.answer)
+        assertFalse(failing.busy)
     }
 
     @Test fun aClosedWatchGetsNoChanges() {

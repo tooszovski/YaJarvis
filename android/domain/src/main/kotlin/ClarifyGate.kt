@@ -1,6 +1,7 @@
 package local.yajarvis.session
 
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * Runs at most one clarification at a time. While a request is outstanding, [ask] rejects new text,
@@ -41,10 +42,12 @@ class ClarifyGate(
         answer = null
         try {
             worker.execute { call(id, text) }
-        } catch (e: Throwable) {
+        } catch (e: RejectedExecutionException) {
             busy = false
             asking = false
-            throw e
+            answer = CommandResult.Error
+            changed()
+            return false
         }
         changed()
         return true
@@ -65,19 +68,18 @@ class ClarifyGate(
     }
 
     private fun call(id: Long, text: String) {
-        var result: CommandResult? = null
-        try {
-            result = clarifier.clarify(text)
-        } finally {
-            val done = result
-            main.execute {
-                busy = false
-                if (id == ticket) {
-                    asking = false
-                    answer = done
-                }
-                changed()
+        val result = try {
+            clarifier.clarify(text)
+        } catch (e: Exception) {
+            CommandResult.Error
+        }
+        main.execute {
+            busy = false
+            if (id == ticket) {
+                asking = false
+                answer = result
             }
+            changed()
         }
     }
 

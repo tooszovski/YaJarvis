@@ -2,6 +2,8 @@ import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
 
 plugins {
     id("com.android.library")
@@ -24,8 +26,7 @@ android {
 
 dependencies {
     api(project(":domain"))
-    // Pair from the official vosk-android-demo; hashes are pinned in gradle/verification-metadata.xml.
-    implementation("com.alphacephei:vosk-android:0.3.75@aar")
+    // The Java boundary is staged from the pinned source archive.
     implementation("net.java.dev.jna:jna:5.18.1@aar")
     testImplementation("junit:junit:4.13.2")
 }
@@ -250,6 +251,70 @@ abstract class TestStageVoskModel : DefaultTask() {
     }
 }
 
+/**
+ * Runs speech/stage_vosk.py (`python3 -I`, standard library only). The script validates both output
+ * layouts before removing only known generated files, and clears partial generated output on failure.
+ */
+abstract class VoskStageTask : DefaultTask() {
+    @get:Inject abstract val execOperations: ExecOperations
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val script: RegularFileProperty
+
+    /** Absent when -Pyajarvis.voskSource is not set; the action then fails with the property name. */
+    @get:Optional
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val sourceArchive: RegularFileProperty
+
+    protected fun required(value: String?, property: String): String =
+        value?.takeIf { it.isNotBlank() } ?: throw GradleException("Vosk staging: pass -P$property (speech/INTEGRATION.md)")
+
+    protected fun stage(vararg args: String) {
+        execOperations.exec { commandLine(listOf("python3", "-I", script.get().asFile.path) + args) }
+    }
+}
+
+/** Stages the Java binding and COPYING from the pinned vosk-api source archive. */
+abstract class StageVoskSource : VoskStageTask() {
+    @get:OutputDirectory abstract val javaDir: DirectoryProperty
+    @get:OutputDirectory abstract val assetsDir: DirectoryProperty
+
+    @TaskAction
+    fun run() {
+        val archive = required(sourceArchive.orNull?.asFile?.path, "yajarvis.voskSource")
+        stage("source", archive, javaDir.get().asFile.path, assetsDir.get().asFile.path)
+    }
+}
+
+/**
+ * Stages the own-source arm64-v8a libvosk.so and its notices. Both SHA-256 values come from the
+ * parent independently of the receipt and must equal the reviewed lock in stage_vosk.py.
+ * Any missing or other input fails the task, so no APK or AAR is built.
+ */
+abstract class StageVoskNative : VoskStageTask() {
+    @get:Optional @get:Input abstract val receipt: Property<String>
+    @get:Optional @get:Input abstract val receiptSha256: Property<String>
+    @get:Optional @get:Input abstract val librarySha256: Property<String>
+    @get:OutputDirectory abstract val jniDir: DirectoryProperty
+    @get:OutputDirectory abstract val assetsDir: DirectoryProperty
+
+    @TaskAction
+    fun run() {
+        val archive = required(sourceArchive.orNull?.asFile?.path, "yajarvis.voskSource")
+        stage(
+            "native", archive,
+            required(receipt.orNull, "yajarvis.voskReceipt"),
+            required(receiptSha256.orNull, "yajarvis.voskReceiptSha256"),
+            required(librarySha256.orNull, "yajarvis.voskNativeSha256"),
+            jniDir.get().asFile.path, assetsDir.get().asFile.path
+        )
+    }
+}
+
+val voskSource = layout.file(providers.gradleProperty("yajarvis.voskSource").map { File(it) })
+
 val stageVoskModel = tasks.register<StageVoskModel>("stageVoskModel") {
     val default = rootProject.file("../.local/models/vosk-model-small-ru-0.22.zip").path
     archive.set(layout.file(providers.gradleProperty("yajarvis.voskModel").orElse(default).map { File(it) }))
@@ -257,9 +322,34 @@ val stageVoskModel = tasks.register<StageVoskModel>("stageVoskModel") {
     outputDir.set(layout.buildDirectory.dir("generated/vosk-assets"))
 }
 
+val stageVoskSource = tasks.register<StageVoskSource>("stageVoskSource") {
+    script.set(layout.projectDirectory.file("stage_vosk.py"))
+    sourceArchive.set(voskSource)
+    javaDir.set(layout.buildDirectory.dir("generated/vosk-source/java"))
+    assetsDir.set(layout.buildDirectory.dir("generated/vosk-source/assets"))
+}
+
+val stageVoskNative = tasks.register<StageVoskNative>("stageVoskNative") {
+    script.set(layout.projectDirectory.file("stage_vosk.py"))
+    sourceArchive.set(voskSource)
+    receipt.set(providers.gradleProperty("yajarvis.voskReceipt"))
+    receiptSha256.set(providers.gradleProperty("yajarvis.voskReceiptSha256"))
+    librarySha256.set(providers.gradleProperty("yajarvis.voskNativeSha256"))
+    jniDir.set(layout.buildDirectory.dir("generated/vosk-native/jni"))
+    assetsDir.set(layout.buildDirectory.dir("generated/vosk-native/assets"))
+    // The bundle behind the receipt is not a declared input: validate it on every run.
+    outputs.upToDateWhen { false }
+}
+
+// Java sources feed every compilation, also the host unit tests. Only packaging consumes the
+// native outputs, so host tests run without libvosk.so and any AAR or APK fails without it.
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(stageVoskModel, StageVoskModel::outputDir)
+        variant.sources.java?.addGeneratedSourceDirectory(stageVoskSource, StageVoskSource::javaDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(stageVoskSource, StageVoskSource::assetsDir)
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(stageVoskNative, StageVoskNative::jniDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(stageVoskNative, StageVoskNative::assetsDir)
     }
 }
 
@@ -268,3 +358,20 @@ val testStageVoskModel = tasks.register<TestStageVoskModel>("testStageVoskModel"
     outputs.upToDateWhen { false }
 }
 tasks.named("check") { dependsOn(testStageVoskModel) }
+
+/** Red/green tests of stage_vosk.py with synthetic fixtures in temporary directories. */
+val testVoskStaging = tasks.register<Exec>("testVoskStaging") {
+    inputs.files("stage_vosk.py", "test_stage_vosk.py")
+    environment("PYTHONDONTWRITEBYTECODE", "1")
+    commandLine("python3", "-I", file("test_stage_vosk.py").path)
+    outputs.upToDateWhen { false }
+}
+tasks.named("check") { dependsOn(testVoskStaging) }
+
+/**
+ * Host checks that need only the source archive: no model, no libvosk.so, no device.
+ * `check` also runs lint, whose model lists the staged assets and jniLibs, so it needs every input.
+ */
+tasks.register("hostCheck") {
+    dependsOn("testDebugUnitTest", "testReleaseUnitTest", testVoskStaging, testStageVoskModel, "verifyNoMavenVosk")
+}

@@ -1,0 +1,1201 @@
+{
+ "OpenBLAS": {
+  "archive_root": "OpenBLAS-0b678b19dc03f2a999d6e038814c4c50b9640a4e/",
+  "archive_sha256": "6e8c2b26954d7ee1b8afc3d58657a2fcad1cf45176690ddfd8c71844dafeeeae",
+  "build_log_sha256": "d2d99673c2a3ce403103663a65eaf10f997dc491920e902f484c3863c744fa14",
+  "commit": "0b678b19dc03f2a999d6e038814c4c50b9640a4e",
+  "component": "OpenBLAS in libvosk.so (arm64-v8a), static libopenblas.a",
+  "files": [
+   {
+    "bytes": 49479,
+    "compiled_as": [],
+    "excerpt_bytes": 0,
+    "excerpt_sha256": null,
+    "path": "cblas.h",
+    "sha256": "a4f6033fd69c0d9f47559ed1b006eb88e897e2a72c0fd9400d87edca7078f85a"
+   },
+   {
+    "bytes": 21413,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common.h",
+    "sha256": "53402431d10578b074155b806abf89e4439d2e2e43a279f89fa65289d3a1effc"
+   },
+   {
+    "bytes": 5510,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common_alpha.h",
+    "sha256": "e968b960b3899e277d955d12062de925773319ad987de6a96b76bb97943a8313"
+   },
+   {
+    "bytes": 3723,
+    "compiled_as": [],
+    "excerpt_bytes": 1711,
+    "excerpt_sha256": "c66c8f073e680f64bef90af0ea55330493ea0056cd9911509e97bbe936db3d39",
+    "path": "common_arm.h",
+    "sha256": "469675d38214ab80e89e7535a4a344042c8e60e7035893b862f2464667eea8b2"
+   },
+   {
+    "bytes": 4509,
+    "compiled_as": [],
+    "excerpt_bytes": 1711,
+    "excerpt_sha256": "c66c8f073e680f64bef90af0ea55330493ea0056cd9911509e97bbe936db3d39",
+    "path": "common_arm64.h",
+    "sha256": "8c8cff947ee68c3050f15010487076eba7996bb9ffa5c7f77970af33def1b620"
+   },
+   {
+    "bytes": 24701,
+    "compiled_as": [],
+    "excerpt_bytes": 0,
+    "excerpt_sha256": null,
+    "path": "common_c.h",
+    "sha256": "d1492ef02044909e436bbf82c8cdbafd6be1e3bbe14667df0ea69b9aced68a17"
+   },
+   {
+    "bytes": 15393,
+    "compiled_as": [],
+    "excerpt_bytes": 0,
+    "excerpt_sha256": null,
+    "path": "common_d.h",
+    "sha256": "002c85cb65c736f31117a4a6f6c8b7cedebecf35f9043e99b35ac06adb9c2e66"
+   },
+   {
+    "bytes": 2286,
+    "compiled_as": [],
+    "excerpt_bytes": 1711,
+    "excerpt_sha256": "53d8c0395093ba636502f493e818f1377a7c43cc03a45d28284e736f83799650",
+    "path": "common_e2k.h",
+    "sha256": "957daef72a1c95be4338792731ea91bd7af132abaf44c3fc84027af74ebc2a18"
+   },
+   {
+    "bytes": 10225,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common_ia64.h",
+    "sha256": "411a0cb76074ae79d3d53f58be257f02f2ca45172f7383f1a3969755b9ab191f"
+   },
+   {
+    "bytes": 48797,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common_interface.h",
+    "sha256": "837da04aa5f0473beb9cfa14e23fd6352f15efcd17e1429adc79176d28dddf44"
+   },
+   {
+    "bytes": 38250,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common_lapack.h",
+    "sha256": "cd5d67d808706e0d73abe55b6fcc3dde83f7a1f903db56c8d83f568d0fb76819"
+   },
+   {
+    "bytes": 12287,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common_level1.h",
+    "sha256": "fd4dbacda6b418816054287a0563c641639a1d8f5218e8d9cc7316ce45edce95"
+   },
+   {
+    "bytes": 109056,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common_level2.h",
+    "sha256": "56522b6d66983bfaa85b942be633fd715be9892b0e633286182b2de7ada15ffe"
+   },
+   {
+    "bytes": 165290,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common_level3.h",
+    "sha256": "8807f28281c5512a8218efe7ffa99c86d1b9acaea763a11e1af275a68a330a9e"
+   },
+   {
+    "bytes": 4167,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common_linux.h",
+    "sha256": "ede85260c88bdad558f54daf352d9bd7f2732254d4afcdfc097a7c0902cae821"
+   },
+   {
+    "bytes": 7083,
+    "compiled_as": [],
+    "excerpt_bytes": 4373,
+    "excerpt_sha256": "adb630393221ea380954f92a58ffb3b1577ca05c108721fcc6a11412e1babeb6",
+    "path": "common_loongarch64.h",
+    "sha256": "7b0a3d62e3ebf6e7ca56bdf9ade6ad3de341ba50c5d33d54bac5d6018f8ba4ff"
+   },
+   {
+    "bytes": 105149,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common_macro.h",
+    "sha256": "24061514b3b389eed704ce8cf798e2f1cfb3b40d366fc8646129701015b8ddfd"
+   },
+   {
+    "bytes": 2833,
+    "compiled_as": [],
+    "excerpt_bytes": 1706,
+    "excerpt_sha256": "2e71fd4971dc900b4a63b4c9479e057a0d51ab2fa14cb2d93449d3d516dbc129",
+    "path": "common_mips.h",
+    "sha256": "ffefecb782a607ee447190ab1731eeef1ed338039284b9897aa7684efc41f922"
+   },
+   {
+    "bytes": 7887,
+    "compiled_as": [],
+    "excerpt_bytes": 4376,
+    "excerpt_sha256": "1642be644ebfc8aa69563de9d3f776c4f10ed5f7ab3059fee89362e11863a302",
+    "path": "common_mips64.h",
+    "sha256": "1757a44481b1cfff17997a2fd64a6948205362e55fdfac1ac698de06afd0bc67"
+   },
+   {
+    "bytes": 112366,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common_param.h",
+    "sha256": "b49f6d344f1facf16b7cff7c230f17a587088b591714c6ac91933affae5d7678"
+   },
+   {
+    "bytes": 18823,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common_power.h",
+    "sha256": "6e9981d35f3a7ec11d8b800340a0df3285a1a449d15cf41b65d0b478ef7824cf"
+   },
+   {
+    "bytes": 13813,
+    "compiled_as": [],
+    "excerpt_bytes": 0,
+    "excerpt_sha256": null,
+    "path": "common_q.h",
+    "sha256": "d107f22617949be51f234ab418d11552f550c0aa8171b22e708d9de8ffa2dcc2"
+   },
+   {
+    "bytes": 3957,
+    "compiled_as": [],
+    "excerpt_bytes": 1712,
+    "excerpt_sha256": "0643f9763bebbb6271a640f337f3457236f18c96aff3f02e324f4c2ee7a1b2b2",
+    "path": "common_reference.h",
+    "sha256": "83d7567a1345bd3a9c3c758cf26c6cfe0afca9c2b4f2a0dcd79d4d6cedf99197"
+   },
+   {
+    "bytes": 4772,
+    "compiled_as": [],
+    "excerpt_bytes": 4376,
+    "excerpt_sha256": "1642be644ebfc8aa69563de9d3f776c4f10ed5f7ab3059fee89362e11863a302",
+    "path": "common_riscv64.h",
+    "sha256": "00a12522aec3a7ff0ea2152bcb230bf3fc72b112efdbb7c996d9c910845adaf9"
+   },
+   {
+    "bytes": 16011,
+    "compiled_as": [],
+    "excerpt_bytes": 0,
+    "excerpt_sha256": null,
+    "path": "common_s.h",
+    "sha256": "c106fb143e1b3e8d341026e3d004ff4524e9a411da497ea5c7d606da53773a72"
+   },
+   {
+    "bytes": 3227,
+    "compiled_as": [],
+    "excerpt_bytes": 0,
+    "excerpt_sha256": null,
+    "path": "common_sb.h",
+    "sha256": "ed3cbd97a778793d135daa5acd712ac08182f35c59ecf641ea763b1f3aa88670"
+   },
+   {
+    "bytes": 7297,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common_sparc.h",
+    "sha256": "ad95199d4d471a588edd47b5855c4d82f3fb3dd99676e7f48ce31dce47639173"
+   },
+   {
+    "bytes": 3665,
+    "compiled_as": [],
+    "excerpt_bytes": 1648,
+    "excerpt_sha256": "09ce06bec89f1769ab36cd4d3db8f50c0d27f3b032a6be68103dc1df8c03d21b",
+    "path": "common_stackalloc.h",
+    "sha256": "665b4b55ff2840dcd7641f1e3fdfcde234589568df1eb04417eb167308d1d792"
+   },
+   {
+    "bytes": 6950,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common_thread.h",
+    "sha256": "61c25e0f59011f0a0431dc8d5193fc461aa4a840f36af8a8293e859fb48eb3bb"
+   },
+   {
+    "bytes": 20456,
+    "compiled_as": [],
+    "excerpt_bytes": 0,
+    "excerpt_sha256": null,
+    "path": "common_x.h",
+    "sha256": "f115153eece86c97cfb9dce0969efc8e32cf8df342452dcc027547318407d08e"
+   },
+   {
+    "bytes": 10200,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common_x86.h",
+    "sha256": "4427555c36eb510a551562108ebab18e1490ae520f63ba6ada59fde01ff51010"
+   },
+   {
+    "bytes": 12477,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "common_x86_64.h",
+    "sha256": "d1bcd19aa0c9f3b59acdfc094cb5dcd376bb250a3cf9400be7dccbf3f84b9c2d"
+   },
+   {
+    "bytes": 24700,
+    "compiled_as": [],
+    "excerpt_bytes": 0,
+    "excerpt_sha256": null,
+    "path": "common_z.h",
+    "sha256": "2f8d16aa7e4018c6008714e67f992660ff9ed9d1e887264cfe7ff2f9a5a46244"
+   },
+   {
+    "bytes": 3737,
+    "compiled_as": [],
+    "excerpt_bytes": 1711,
+    "excerpt_sha256": "53d8c0395093ba636502f493e818f1377a7c43cc03a45d28284e736f83799650",
+    "path": "common_zarch.h",
+    "sha256": "97530d0ef586d0d0a90a4b12783176c547cb68f56dba26cd8164753744f9dfd7"
+   },
+   {
+    "bytes": 4007,
+    "compiled_as": [
+     "dgbmv_n.o",
+     "dgbmv_t.o",
+     "sgbmv_n.o",
+     "sgbmv_t.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level2/gbmv_k.c",
+    "sha256": "d44913c480213f3cb40f9b7c8931248ce2f76b0e0c1b47d347b421844bc194d4"
+   },
+   {
+    "bytes": 3771,
+    "compiled_as": [
+     "dspmv_L.o",
+     "dspmv_U.o",
+     "sspmv_L.o",
+     "sspmv_U.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level2/spmv_k.c",
+    "sha256": "1432540fd3910ffd7f3d65859cb7f07da9f222a0d71b8995df47c385a142608a"
+   },
+   {
+    "bytes": 3504,
+    "compiled_as": [
+     "dspr2_L.o",
+     "dspr2_U.o",
+     "sspr2_L.o",
+     "sspr2_U.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level2/spr2_k.c",
+    "sha256": "f05a75d8d5e222ddd60a3dd67d503d770fc1e98f0392525eaae288b14772990b"
+   },
+   {
+    "bytes": 3195,
+    "compiled_as": [
+     "dspr_L.o",
+     "dspr_U.o",
+     "sspr_L.o",
+     "sspr_U.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level2/spr_k.c",
+    "sha256": "24e91c1fec203f9ef32fab3c6edd230189acda885a0258eea4add12f07dcf08d"
+   },
+   {
+    "bytes": 3388,
+    "compiled_as": [
+     "dtpmv_NLN.o",
+     "dtpmv_NLU.o",
+     "dtpmv_TUN.o",
+     "dtpmv_TUU.o",
+     "stpmv_NLN.o",
+     "stpmv_NLU.o",
+     "stpmv_TUN.o",
+     "stpmv_TUU.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level2/tpmv_L.c",
+    "sha256": "eab839d04abef67b7a117f3781556a2cfb260bfdb0f045799e1358162db38110"
+   },
+   {
+    "bytes": 3368,
+    "compiled_as": [
+     "dtpmv_NUN.o",
+     "dtpmv_NUU.o",
+     "dtpmv_TLN.o",
+     "dtpmv_TLU.o",
+     "stpmv_NUN.o",
+     "stpmv_NUU.o",
+     "stpmv_TLN.o",
+     "stpmv_TLU.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level2/tpmv_U.c",
+    "sha256": "5051270fe05107c3ce089165d9cb8101eec157260fd316a2c982877fc4323676"
+   },
+   {
+    "bytes": 3357,
+    "compiled_as": [
+     "dtpsv_NLN.o",
+     "dtpsv_NLU.o",
+     "dtpsv_TUN.o",
+     "dtpsv_TUU.o",
+     "stpsv_NLN.o",
+     "stpsv_NLU.o",
+     "stpsv_TUN.o",
+     "stpsv_TUU.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level2/tpsv_L.c",
+    "sha256": "8f446060863b88038c74b3766a5622549f4be206b5e596f6e43ca7923c92f625"
+   },
+   {
+    "bytes": 3356,
+    "compiled_as": [
+     "dtpsv_NUN.o",
+     "dtpsv_NUU.o",
+     "dtpsv_TLN.o",
+     "dtpsv_TLU.o",
+     "stpsv_NUN.o",
+     "stpsv_NUU.o",
+     "stpsv_TLN.o",
+     "stpsv_TLU.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level2/tpsv_U.c",
+    "sha256": "666361a83ed8b5f13b895ad02ac096374a863dd6ab6cf98254392a05ffcb2bf5"
+   },
+   {
+    "bytes": 3049,
+    "compiled_as": [
+     "dgemm_nn.o",
+     "dgemm_nt.o",
+     "dgemm_tn.o",
+     "dgemm_tt.o",
+     "sgemm_nn.o",
+     "sgemm_nt.o",
+     "sgemm_tn.o",
+     "sgemm_tt.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level3/gemm.c",
+    "sha256": "87ffe7e0aa1259e55f2a9920157299d4e51a227fd92fe6b92f0211fb9b9281dd"
+   },
+   {
+    "bytes": 13007,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level3/level3.c",
+    "sha256": "f011e07c2caa4db72c8c4b5e927edfd0912dd1b0fe41c7d01426303eeab1d3d8"
+   },
+   {
+    "bytes": 12550,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level3/level3_syrk.c",
+    "sha256": "2b4e75e47cf1e50eadef82831e3b827201a6c284999854518e29285adff004f5"
+   },
+   {
+    "bytes": 17686,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level3/level3_syrk_threaded.c",
+    "sha256": "ec5c6ca6827343f552725b0f07bf47d732553b56b1c0debf51d01ab2ddc5d49f"
+   },
+   {
+    "bytes": 23773,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level3/level3_thread.c",
+    "sha256": "3e17310ea2cbb19c22d81499a6e5eb8c504f643d44231f87fc59293fcea30841"
+   },
+   {
+    "bytes": 3520,
+    "compiled_as": [
+     "dsymm_LL.o",
+     "dsymm_LU.o",
+     "dsymm_RL.o",
+     "dsymm_RU.o",
+     "ssymm_LL.o",
+     "ssymm_LU.o",
+     "ssymm_RL.o",
+     "ssymm_RU.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level3/symm_k.c",
+    "sha256": "e9c2d8bddef67198b1e1e94ca8855d62d3d370dadd2e8ea493bfcaf1211483b8"
+   },
+   {
+    "bytes": 3828,
+    "compiled_as": [
+     "dsyrk_LN.o",
+     "dsyrk_LT.o",
+     "dsyrk_UN.o",
+     "dsyrk_UT.o",
+     "ssyrk_LN.o",
+     "ssyrk_LT.o",
+     "ssyrk_UN.o",
+     "ssyrk_UT.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level3/syrk_k.c",
+    "sha256": "7ff5f2055e8b8c5c80b5dea7bffc09c9376c2d4fbfd0c4bfaa5c665494c1fa40"
+   },
+   {
+    "bytes": 5970,
+    "compiled_as": [
+     "dsyrk_kernel_L.o",
+     "dsyrk_kernel_U.o",
+     "ssyrk_kernel_L.o",
+     "ssyrk_kernel_U.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/level3/syrk_kernel.c",
+    "sha256": "759b7e172bca0569f6b468ccd74ff5821b6531cb6ecb96cfa5ea8073fc82e8f0"
+   },
+   {
+    "bytes": 84485,
+    "compiled_as": [
+     "memory.o"
+    ],
+    "excerpt_bytes": 4374,
+    "excerpt_sha256": "6fbd0686a9f4d0ea3446f6e4aa17db114ac013976bbda554ad36f85f10533ca0",
+    "path": "driver/others/memory.c",
+    "sha256": "361949987d1fcd14910eead5aa08cbaccfa2983d1a5f7917d2f7847c2fb033a6"
+   },
+   {
+    "bytes": 3213,
+    "compiled_as": [
+     "openblas_env.o"
+    ],
+    "excerpt_bytes": 1727,
+    "excerpt_sha256": "424b3a513ca36dece9166e822263662702542c25a12fa3da6417695fc5da2186",
+    "path": "driver/others/openblas_env.c",
+    "sha256": "5c25d23901e1137091551e1bdcfd5f9f6da137194553c8addb6db03dacaae6c4"
+   },
+   {
+    "bytes": 19115,
+    "compiled_as": [
+     "parameter.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/others/parameter.c",
+    "sha256": "34c36a00ac14256e6ef1d27be1bd0ef3dc4fe55f7a523021b444bd5a919dc1d6"
+   },
+   {
+    "bytes": 3421,
+    "compiled_as": [
+     "xerbla.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "driver/others/xerbla.c",
+    "sha256": "6e868cd332b9ef8db12751a13a574e08d1bb0c0394b10002743b2a53fbb4c671"
+   },
+   {
+    "bytes": 4331,
+    "compiled_as": [
+     "cblas_daxpy.o",
+     "cblas_saxpy.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/axpy.c",
+    "sha256": "f1f11de9db15e2b0866f448b928041faf05e615efb0489fc8b63d733b9f1414e"
+   },
+   {
+    "bytes": 3476,
+    "compiled_as": [
+     "cblas_dcopy.o",
+     "cblas_scopy.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/copy.c",
+    "sha256": "473c21e0bc9b1ebd01b5af73c1913339103dc325bc2ad7daaad0c85d3fe572ca"
+   },
+   {
+    "bytes": 3614,
+    "compiled_as": [
+     "cblas_ddot.o",
+     "cblas_sdot.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/dot.c",
+    "sha256": "3b423ddf6fc1b16080163a49a0036f442c30bef1eb5d741f06f29850fc30320f"
+   },
+   {
+    "bytes": 6839,
+    "compiled_as": [
+     "cblas_dgbmv.o",
+     "cblas_sgbmv.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/gbmv.c",
+    "sha256": "14d85fc36d07a9e3a740d49c652df61c244b1dc433ff87305d336673778602a6"
+   },
+   {
+    "bytes": 16502,
+    "compiled_as": [
+     "cblas_dgemm.o",
+     "cblas_sgemm.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/gemm.c",
+    "sha256": "d093642d3e72ad4851d33df11d64d98cdc78ff7703ea90df9d5b9ec89631145a"
+   },
+   {
+    "bytes": 7139,
+    "compiled_as": [
+     "cblas_dgemv.o",
+     "cblas_sgemv.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/gemv.c",
+    "sha256": "94c5f65ac36f8458ea03834cf182036c53e06c08a8b8f17c1d0c321b457d5ebb"
+   },
+   {
+    "bytes": 5661,
+    "compiled_as": [
+     "cblas_dger.o",
+     "cblas_sger.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/ger.c",
+    "sha256": "0ef9e5ed3434b259d0435980bfbc2494fc0e31c9fda845cd7bca32d90a3ed055"
+   },
+   {
+    "bytes": 3364,
+    "compiled_as": [
+     "cblas_drot.o",
+     "cblas_srot.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/rot.c",
+    "sha256": "e77746f66903bfd3115044c745e2685830d0197649fb65366d2c204a366946f0"
+   },
+   {
+    "bytes": 3747,
+    "compiled_as": [
+     "cblas_dscal.o",
+     "cblas_sscal.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/scal.c",
+    "sha256": "9ef2ae0341bf0fae3ef7ef598cb31328a6892f6da46e3d59c801cbaa51195bf8"
+   },
+   {
+    "bytes": 5865,
+    "compiled_as": [
+     "cblas_dspmv.o",
+     "cblas_sspmv.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/spmv.c",
+    "sha256": "fee773392265b11a3a01fbd62c8c0a7f936df947797d6b00495b564bb482ca97"
+   },
+   {
+    "bytes": 5838,
+    "compiled_as": [
+     "cblas_dspr.o",
+     "cblas_sspr.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/spr.c",
+    "sha256": "cad1d8246bb7162c5c2958937810bcd73730574885e202920d299d1cbaa66f3c"
+   },
+   {
+    "bytes": 6210,
+    "compiled_as": [
+     "cblas_dspr2.o",
+     "cblas_sspr2.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/spr2.c",
+    "sha256": "5dc4adb6544ba57ab043d146de9332a465152d0129edcc193bf1373f608ae2e2"
+   },
+   {
+    "bytes": 10450,
+    "compiled_as": [
+     "cblas_dsymm.o",
+     "cblas_ssymm.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/symm.c",
+    "sha256": "3b1bf1e43ec399af61cfa5d42502e7cbae32acfb199c02d1b14e25440a9dbb58"
+   },
+   {
+    "bytes": 9967,
+    "compiled_as": [
+     "cblas_dsyrk.o",
+     "cblas_ssyrk.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/syrk.c",
+    "sha256": "1314612b9dd499e5992ce30618acd40e207f83e52641955f0c977b169735d12b"
+   },
+   {
+    "bytes": 7432,
+    "compiled_as": [
+     "cblas_dtpmv.o",
+     "cblas_stpmv.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/tpmv.c",
+    "sha256": "ce7ea09c67aa462f36fae4cc3ed96e8b0ee9a534d75cf821999863cdd3791eda"
+   },
+   {
+    "bytes": 6326,
+    "compiled_as": [
+     "cblas_dtpsv.o",
+     "cblas_stpsv.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "interface/tpsv.c",
+    "sha256": "e96054eca11b63161aa95ecef8b6fd402f617ca4af5dd43fcae45f195cefb411"
+   },
+   {
+    "bytes": 4678,
+    "compiled_as": [
+     "daxpy_k.o",
+     "saxpy_k.o"
+    ],
+    "excerpt_bytes": 1648,
+    "excerpt_sha256": "fcd56bb6642114a967cb2bb674db7d329bd034c69b581f2199f2d726b8e7ea45",
+    "path": "kernel/arm64/axpy.S",
+    "sha256": "4c5e687b9e575584280dff17d859658a7afaf5442e93c716284921f8ef12faae"
+   },
+   {
+    "bytes": 4687,
+    "compiled_as": [
+     "dcopy_k.o",
+     "scopy_k.o"
+    ],
+    "excerpt_bytes": 1648,
+    "excerpt_sha256": "fcd56bb6642114a967cb2bb674db7d329bd034c69b581f2199f2d726b8e7ea45",
+    "path": "kernel/arm64/copy.S",
+    "sha256": "3a7a83e20f81a2cd5b00905f77057b09a4c70020fb00b11d35f710ef345493e8"
+   },
+   {
+    "bytes": 5486,
+    "compiled_as": [
+     "dgemm_beta.o"
+    ],
+    "excerpt_bytes": 1644,
+    "excerpt_sha256": "3e6d612e8faf209cfc7a80506c7f7f8ca1bb588dbea6016f45147c10d36a4817",
+    "path": "kernel/arm64/dgemm_beta.S",
+    "sha256": "35315330b37fba98bf69b1dc624340709a9e2e4aed9f7581a98ae63276e900b1"
+   },
+   {
+    "bytes": 31171,
+    "compiled_as": [
+     "dgemm_kernel.o"
+    ],
+    "excerpt_bytes": 1648,
+    "excerpt_sha256": "fcd56bb6642114a967cb2bb674db7d329bd034c69b581f2199f2d726b8e7ea45",
+    "path": "kernel/arm64/dgemm_kernel_4x8.S",
+    "sha256": "88a5f9bffa8fd372aae5b86ffa94e08acc8363afaf2087a68cdc057f9143f408"
+   },
+   {
+    "bytes": 4994,
+    "compiled_as": [
+     "ddot_k.o"
+    ],
+    "excerpt_bytes": 1648,
+    "excerpt_sha256": "fcd56bb6642114a967cb2bb674db7d329bd034c69b581f2199f2d726b8e7ea45",
+    "path": "kernel/arm64/dot.S",
+    "sha256": "d9e4db75c65919ee1a57f948f50bc7b2ca0fe2271dc7c3b0595dc8881ba69b2b"
+   },
+   {
+    "bytes": 7363,
+    "compiled_as": [
+     "dgemv_n.o",
+     "sgemv_n.o"
+    ],
+    "excerpt_bytes": 1648,
+    "excerpt_sha256": "fcd56bb6642114a967cb2bb674db7d329bd034c69b581f2199f2d726b8e7ea45",
+    "path": "kernel/arm64/gemv_n.S",
+    "sha256": "14ae4f9b4715a389a118331691ff64b62d0319cb0b83155926f8dbb441d2483d"
+   },
+   {
+    "bytes": 8338,
+    "compiled_as": [
+     "dgemv_t.o",
+     "sgemv_t.o"
+    ],
+    "excerpt_bytes": 1648,
+    "excerpt_sha256": "fcd56bb6642114a967cb2bb674db7d329bd034c69b581f2199f2d726b8e7ea45",
+    "path": "kernel/arm64/gemv_t.S",
+    "sha256": "4afb18191142b40385bfd7e77ee2bbac2f0b0b60a43e56a331ef98686a96b210"
+   },
+   {
+    "bytes": 6004,
+    "compiled_as": [
+     "drot_k.o",
+     "srot_k.o"
+    ],
+    "excerpt_bytes": 1648,
+    "excerpt_sha256": "fcd56bb6642114a967cb2bb674db7d329bd034c69b581f2199f2d726b8e7ea45",
+    "path": "kernel/arm64/rot.S",
+    "sha256": "1d70440496fd70a575086dc210ad9f5d63223fae823f7912d3ef4e820b7cac2f"
+   },
+   {
+    "bytes": 5143,
+    "compiled_as": [
+     "dscal_k.o",
+     "sscal_k.o"
+    ],
+    "excerpt_bytes": 1648,
+    "excerpt_sha256": "fcd56bb6642114a967cb2bb674db7d329bd034c69b581f2199f2d726b8e7ea45",
+    "path": "kernel/arm64/scal.S",
+    "sha256": "a9e205c63f6525ba86293d074a4685daa7f4f8d24d5aa293e40b4ff821c1f248"
+   },
+   {
+    "bytes": 5498,
+    "compiled_as": [
+     "sgemm_beta.o"
+    ],
+    "excerpt_bytes": 1644,
+    "excerpt_sha256": "3e6d612e8faf209cfc7a80506c7f7f8ca1bb588dbea6016f45147c10d36a4817",
+    "path": "kernel/arm64/sgemm_beta.S",
+    "sha256": "8b2dfb5b0b1082f8741c0a0c9e937c9f3e7939ae75c132e9643372f800efee0c"
+   },
+   {
+    "bytes": 36934,
+    "compiled_as": [
+     "sgemm_kernel.o"
+    ],
+    "excerpt_bytes": 1648,
+    "excerpt_sha256": "fcd56bb6642114a967cb2bb674db7d329bd034c69b581f2199f2d726b8e7ea45",
+    "path": "kernel/arm64/sgemm_kernel_16x4.S",
+    "sha256": "fe54593432914f976e17cfee687601a771cf08f2e3e87bf6abf82c8812325ee9"
+   },
+   {
+    "bytes": 7142,
+    "compiled_as": [
+     "sgemm_oncopy.o"
+    ],
+    "excerpt_bytes": 1670,
+    "excerpt_sha256": "5df004d40ea6a385c2a7dd5c99d06f61582b412e9605c22d745b022bc710b16d",
+    "path": "kernel/arm64/sgemm_ncopy_4.S",
+    "sha256": "02759a392168a5dd0c8316a6028f8296987df0e65329d27d27d34b38f9493e96"
+   },
+   {
+    "bytes": 15578,
+    "compiled_as": [
+     "sgemm_itcopy.o"
+    ],
+    "excerpt_bytes": 222,
+    "excerpt_sha256": "a86ab3fd8a8081239ed7eb121a34a54f3c070f07af0abe23cbe6b5e1bf32a33a",
+    "path": "kernel/arm64/sgemm_tcopy_16.S",
+    "sha256": "2d754941606d0c16ccc0510896352c77d114427b1a099fbdb627509589779c46"
+   },
+   {
+    "bytes": 4011,
+    "compiled_as": [
+     "sdot_k.o"
+    ],
+    "excerpt_bytes": 1642,
+    "excerpt_sha256": "fb80c0a2b4223ee83df8223808559de867657b9de82bbedc61f71332a1ec5f1c",
+    "path": "kernel/generic/dot.c",
+    "sha256": "f27940f2398893e81d877cb2fa7ad6572803f63c562a7e9cfd32cce1afb8763e"
+   },
+   {
+    "bytes": 11662,
+    "compiled_as": [
+     "sgemm_incopy.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "kernel/generic/gemm_ncopy_16.c",
+    "sha256": "826c6151d16f2963b269eda5fd518cd38570f56cbf893301cf416cebe3d38b9d"
+   },
+   {
+    "bytes": 6472,
+    "compiled_as": [
+     "dgemm_incopy.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "kernel/generic/gemm_ncopy_4.c",
+    "sha256": "f9e1aa393eff49a0fc6f337aae879d87aae0848419cc7374fe4f124a56112b0a"
+   },
+   {
+    "bytes": 11552,
+    "compiled_as": [
+     "dgemm_oncopy.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "kernel/generic/gemm_ncopy_8.c",
+    "sha256": "a1fe5ebf95438379a0bd3cbfd8210de75f22245ca8b0de1084505b9cf9fc4cb6"
+   },
+   {
+    "bytes": 7558,
+    "compiled_as": [
+     "dgemm_itcopy.o",
+     "sgemm_otcopy.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "kernel/generic/gemm_tcopy_4.c",
+    "sha256": "d17e8ebe56b9b215d8529c76e5db72314bc935c1352cd50eb45d5875d5bae22b"
+   },
+   {
+    "bytes": 20445,
+    "compiled_as": [
+     "dgemm_otcopy.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "kernel/generic/gemm_tcopy_8.c",
+    "sha256": "7ec4dbe67309a9e0778f5b20f9426d95d3e274425c446bba39258b361bb672a5"
+   },
+   {
+    "bytes": 3088,
+    "compiled_as": [
+     "dger_k.o",
+     "sger_k.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "kernel/generic/ger.c",
+    "sha256": "895aee197385ff8f7847c9902277cc41403f614815e15d2c905b6cae6ba3a81e"
+   },
+   {
+    "bytes": 2813,
+    "compiled_as": [
+     "lsame.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "kernel/generic/lsame.c",
+    "sha256": "85227defd5c6e5f149f21387284f0852e2abfca5559f70c7a7526dfe7cc9b837"
+   },
+   {
+    "bytes": 9969,
+    "compiled_as": [
+     "ssymm_iltcopy.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "kernel/generic/symm_lcopy_16.c",
+    "sha256": "d0e9abd3f7f9d370182d393278767ac5a1dd56503f8ff8ba9d381b7fc95a7886"
+   },
+   {
+    "bytes": 4738,
+    "compiled_as": [
+     "dsymm_iltcopy.o",
+     "ssymm_oltcopy.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "kernel/generic/symm_lcopy_4.c",
+    "sha256": "a468ac7572cf6a506d73e857ce2815508d0eb742541356fbdd40b817e8fedcea"
+   },
+   {
+    "bytes": 6482,
+    "compiled_as": [
+     "dsymm_oltcopy.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "kernel/generic/symm_lcopy_8.c",
+    "sha256": "021af680314d5aaee825be64af735515fdac91fb96675318fd4329ea39030fbb"
+   },
+   {
+    "bytes": 9979,
+    "compiled_as": [
+     "ssymm_iutcopy.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "kernel/generic/symm_ucopy_16.c",
+    "sha256": "db397a352d69a25101ba87e197dacc59149a2c1f25670f84b7fe04a0ad2cc12b"
+   },
+   {
+    "bytes": 4736,
+    "compiled_as": [
+     "dsymm_iutcopy.o",
+     "ssymm_outcopy.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "kernel/generic/symm_ucopy_4.c",
+    "sha256": "8aa943fd662a04e55e1f0e2486b4666723aeb69001d6fe2aed7b3974c965b56a"
+   },
+   {
+    "bytes": 6482,
+    "compiled_as": [
+     "dsymm_outcopy.o"
+    ],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "kernel/generic/symm_ucopy_8.c",
+    "sha256": "025e5738ef35055afd55eb162aa06cde5bcda1d4ccb7bb1d7fa6021ac4567c57"
+   },
+   {
+    "bytes": 1319,
+    "compiled_as": [],
+    "excerpt_bytes": 0,
+    "excerpt_sha256": null,
+    "path": "kernel/simd/intrin.h",
+    "sha256": "baaa57845c159dceabdd8221fea1b1f253364105a1d1804d8c7f8e67a0bb3ee8"
+   },
+   {
+    "bytes": 2310,
+    "compiled_as": [],
+    "excerpt_bytes": 0,
+    "excerpt_sha256": null,
+    "path": "kernel/simd/intrin_avx.h",
+    "sha256": "f5b7ac19cb4c4fc6513e55d2f603ea07ac4d2bb16a580524dcf811240084918e"
+   },
+   {
+    "bytes": 2146,
+    "compiled_as": [],
+    "excerpt_bytes": 0,
+    "excerpt_sha256": null,
+    "path": "kernel/simd/intrin_avx512.h",
+    "sha256": "ee6471d14c1e7580a739981b82874f0efcacc89bb4f0424f35fa6fd9c9f7afd9"
+   },
+   {
+    "bytes": 2207,
+    "compiled_as": [],
+    "excerpt_bytes": 0,
+    "excerpt_sha256": null,
+    "path": "kernel/simd/intrin_neon.h",
+    "sha256": "9bb06c774e841e5cace9ec57d5830b6f7020491225b0ff6d7bc6c63003d0b2b6"
+   },
+   {
+    "bytes": 2453,
+    "compiled_as": [],
+    "excerpt_bytes": 0,
+    "excerpt_sha256": null,
+    "path": "kernel/simd/intrin_sse.h",
+    "sha256": "d86ed24b1eac2081c51f47085f7b7a7ea5511b1ac04628849e83e4d9d4e94082"
+   },
+   {
+    "bytes": 2096,
+    "compiled_as": [],
+    "excerpt_bytes": 0,
+    "excerpt_sha256": null,
+    "path": "l1param.h",
+    "sha256": "180571d9bbea1cef9b2f4d7567aeaed97cb206d123f553ea42f6acca18abe187"
+   },
+   {
+    "bytes": 90221,
+    "compiled_as": [],
+    "excerpt_bytes": 4377,
+    "excerpt_sha256": "f68127ea2a6db9e5322d0b2a225dde132eebd8e016bba6497d4617df6b5b42f1",
+    "path": "param.h",
+    "sha256": "ef5d8324215438ce1987a0be2badd1464002d20ed18519d9ca98433f1999eafd"
+   },
+   {
+    "bytes": 30165,
+    "compiled_as": [],
+    "excerpt_bytes": 2664,
+    "excerpt_sha256": "587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad",
+    "path": "symcopy.h",
+    "sha256": "4835b3b0b69772b132bc6851d20a232b73fe7ac77cd8d242535148cdfc093ce9"
+   }
+  ],
+  "link_map_sha256": "34c9fc1944b921f08299437efb44d8f42e8df1fe21555f7b149a777b22f0e0d4",
+  "linked_members": 149,
+  "repository": "https://github.com/xianyi/OpenBLAS"
+ },
+ "format": 1,
+ "libffi": {
+  "binary_sha256": "abc26e994517bcaa3309acdb0a27373864086c7569c89d3087b8626fada9ef06",
+  "commit": "3c493c1642b1555d541755e0984c968ba6c0f540",
+  "component": "libffi in JNA 5.18.1 libjnidispatch.so (arm64-v8a)",
+  "configure_ac": {
+   "git_blob": "7e8cd98a4ce893dd653eafaa031fa9779214dfdf",
+   "sha256": "b78dbea3292cbe4454c778009dda02b0a41a39fea218f850fd40949e1454e86a"
+  },
+  "elf_file_symbols": [
+   "closures.c",
+   "ffi.c",
+   "prep_cif.c",
+   "sysv.o",
+   "tramp.c",
+   "types.c"
+  ],
+  "elf_other_file_symbols": {
+   "callback.c": "JNA",
+   "dispatch.c": "JNA",
+   "libgcc2.c": "GCC runtime",
+   "sync-cache.c": "GCC runtime"
+  },
+  "files": [
+   {
+    "bytes": 29505,
+    "excerpt_bytes": 1081,
+    "excerpt_sha256": "c6fc3d176f12fe9e8ceca729e5f18082481121032655a8505af5bde1d9e7dff9",
+    "git_blob": "6544ac0fe3e1c5410abb7d063ffc226ed91a9568",
+    "path": "native/libffi/src/aarch64/ffi.c",
+    "sha256": "bfc8f82aeb2f6a6d26f81cc9c4caf57a4957405c032f986e88bfe08d0a356e0c"
+   },
+   {
+    "bytes": 14264,
+    "excerpt_bytes": 1081,
+    "excerpt_sha256": "c6fc3d176f12fe9e8ceca729e5f18082481121032655a8505af5bde1d9e7dff9",
+    "git_blob": "329889cfb37945cdd0242a53a41f5847880e96f2",
+    "path": "native/libffi/src/aarch64/sysv.S",
+    "sha256": "54ba35926b6bfe914c16b366b4efbf5ec3d072c4c20903da3da0c6dc23023908"
+   },
+   {
+    "bytes": 3105,
+    "excerpt_bytes": 1035,
+    "excerpt_sha256": "8aa4ccd28963413c929194b98cf2ff8243948914feeff6c41136a521290651b4",
+    "git_blob": "b5d102b4add2c5948a9309b23f79977e52458d8a",
+    "path": "native/libffi/src/aarch64/internal.h",
+    "sha256": "449e978d4d211d5ae3c1a72ebbf364f3a704f9f1316ae71bf6c935397a9ee4a0"
+   },
+   {
+    "bytes": 2748,
+    "excerpt_bytes": 1081,
+    "excerpt_sha256": "c6fc3d176f12fe9e8ceca729e5f18082481121032655a8505af5bde1d9e7dff9",
+    "git_blob": "d5622e133625cac90c334476b41d7b6b1aee6f88",
+    "path": "native/libffi/src/aarch64/ffitarget.h",
+    "sha256": "f416ed82c7c3a024433bfa269f4aeaae3b2880f9f82eb46cacb43e388e94a0f2"
+   },
+   {
+    "bytes": 30016,
+    "excerpt_bytes": 1551,
+    "excerpt_sha256": "e1f67a8073e5eaeaa00cdab0cb65e3b42b40e206b831fffa9761f058f545fdd5",
+    "git_blob": "9aafbec4b8c2a10ad77158fd5d58e46e17398a08",
+    "path": "native/libffi/src/closures.c",
+    "sha256": "8b83d1b65271d601b66323d4d650d7f240f16407b9843f41467ddf836e5d3d72"
+   },
+   {
+    "bytes": 183699,
+    "excerpt_bytes": 269,
+    "excerpt_sha256": "20c7671ac65f77fc9f404397f2ecba481ca78a1ff2076369a26182078162b871",
+    "git_blob": "6f4a5f6c464361d4a57e508390478e8d288c50ef",
+    "path": "native/libffi/src/dlmalloc.c",
+    "sha256": "962edeb826b66f9ae3462226ee89cd9d9afdcdeb533e53529e0612f2fea22ebd"
+   },
+   {
+    "bytes": 8391,
+    "excerpt_bytes": 1422,
+    "excerpt_sha256": "cdd19421c35a030666fdc234600ab1ee68cbf8e7edfc1c07c108ad6f262965b7",
+    "git_blob": "2d0f2521f07e432ebf8821f0f2719bd76772e364",
+    "path": "native/libffi/src/prep_cif.c",
+    "sha256": "68fca3e5b7a49055787f0de50317c016481511eaa59361d7e00da11901f9a7a7"
+   },
+   {
+    "bytes": 3890,
+    "excerpt_bytes": 1332,
+    "excerpt_sha256": "17ba10d7c6541feba3693ad309a61f2ada073632efeb74b9d467b16608181aa5",
+    "git_blob": "9ec27f6cf37676d83bfb489bbe1bb7c7c7363378",
+    "path": "native/libffi/src/types.c",
+    "sha256": "466735ab14f3f53b3f147c6f3ab245105e8c262e89daed8426e6e9fa569f792a"
+   },
+   {
+    "bytes": 16886,
+    "excerpt_bytes": 1422,
+    "excerpt_sha256": "2763e57beb3702137f9413f4c27d3c79ea693ba2a7074f79c53983b992af358b",
+    "git_blob": "b9d273a1a389445c249e560505ed96539fbd1026",
+    "path": "native/libffi/src/tramp.c",
+    "sha256": "a6326218ad11f485120083497aef1518fd758b6f80390733b3d254bf78d15efc"
+   },
+   {
+    "bytes": 14424,
+    "excerpt_bytes": 1375,
+    "excerpt_sha256": "b23af31fbd5b1f2ffc194656174f91cb151e689c18c7258e7217bfbcbd738f14",
+    "git_blob": "227ac79ca4292204d9aa76502718d1f09ccd5e75",
+    "path": "native/libffi/include/ffi.h.in",
+    "sha256": "f1b72e1162a55ab007cb7756d2bd6f68ae1a99e7dc7177ea6201aee8790e908d"
+   },
+   {
+    "bytes": 5386,
+    "excerpt_bytes": 1519,
+    "excerpt_sha256": "bbb343d3d48f05ba5c2ebb9276790e835c91d7f8958c0a97323565f235931d8d",
+    "git_blob": "2bd31b03d0f9d1252d637c57d81185a3049174b4",
+    "path": "native/libffi/include/ffi_common.h",
+    "sha256": "2b3f3d2ca1b16d6ae98d6b27ca0467fcd7605847b14cb681e844e51dea11527d"
+   },
+   {
+    "bytes": 1667,
+    "excerpt_bytes": 1322,
+    "excerpt_sha256": "e3b1547a0369ec2d3c6f68c1e3f677847bf5b42a08635327ecd0a9097ffb93ef",
+    "git_blob": "e14e463e83a6e04c119bf6d9ba0ebe7b7c2b6b51",
+    "path": "native/libffi/include/tramp.h",
+    "sha256": "ef20dace99925672167a5f3b3898299d462ace170f0b90ca47fd36b30cfc7fbf"
+   },
+   {
+    "bytes": 3023,
+    "excerpt_bytes": 1362,
+    "excerpt_sha256": "968b614167570d9f48d25b098fd47f9cb6882dd6c369d1362bc4bb70b0ff283b",
+    "git_blob": "f4c292d004049d031cbe4bd0ba16097da14b30a3",
+    "path": "native/libffi/include/ffi_cfi.h",
+    "sha256": "165495aafcdb15ad48340b8b9906514032c284db3db372c31e3f4d6b35888dc5"
+   }
+  ],
+  "license": {
+   "bytes": 1132,
+   "git_blob": "75d1bce11f9118ccfd96b24a2e49af078da1b469",
+   "path": "native/libffi/LICENSE",
+   "sha256": "2c9c2acb9743e6b007b91350475308aee44691d96aa20eacef8e199988c8c388"
+  },
+  "repository": "https://github.com/java-native-access/jna",
+  "source_version": "libffi 3.4.4 (AC_INIT in native/libffi/configure.ac)",
+  "tag": "5.18.1"
+ }
+}

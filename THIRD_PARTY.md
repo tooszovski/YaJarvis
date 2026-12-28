@@ -38,21 +38,40 @@ and uses RustCrypto ML-KEM (MIT OR Apache-2.0).
 The experimental Android app in `android/` (local build only, device use pending) adds offline
 speech recognition:
 
-- Vosk Android binding 0.3.75 (`com.alphacephei:vosk-android`, Apache-2.0 declared in the POM) with
-  `libvosk.so`. The AAR has no license or NOTICE file. Its PGP signature is not verified: GnuPG
-  could not check it, because the retrieved signer key expired on 2023-11-07 and has no usable
-  subkey. This is not a demonstrated mismatch. Only the SHA-256 against Maven Central matches. The
-  native provenance is unresolved (https://github.com/alphacep/vosk-api/issues/2072). No APK with
-  this binary is released.
+- Vosk (Apache-2.0): the Java binding is compiled from the source archive of commit
+  `625e44c62607a3b48fec6d72a30118448909e83f` (SHA-256 `053c6275…4d5c`); its `COPYING` is packaged as
+  `VOSK-LICENSE.txt`. `libvosk.so` (arm64-v8a) must come from the reviewed own source build of the
+  pinned Vosk, Kaldi, OpenFst, OpenBLAS and CLAPACK/libf2c sources with NDK 28.2.13676358; the build
+  checks its receipt, library, evidence and notices against a reviewed lock. That build's 14 notice
+  files, including the Android NDK and NDK toolchain notices, are packaged under
+  `vosk-native/notices/`. The file-level OpenBLAS notices of the linked code are packaged as
+  `OpenBLAS-file-NOTICES.txt`. The complete NDK `sysroot/NOTICE` (bionic CRT objects) occurs byte for
+  byte in both packaged NDK notices, and the LLVM libc++abi license in the NDK toolchain notice. The
+  LLVM libunwind license of the NDK toolchain commit `97a699bf` is packaged explicitly as
+  `LLVM-libunwind-LICENSE.txt`. Kaldi `src/util/basic-filebuf.h` (in `kaldi-io.o`) carries libc++
+  code under the dual University of Illinois/NCSA and MIT license; its trailing license comment with
+  the embedded CREDITS list is packaged as `Kaldi-basic-filebuf-NOTICES.txt`. No Maven Vosk artifact
+  is used.
 - JNA 5.18.1 (`net.java.dev.jna:jna`, Apache-2.0 OR LGPL-2.1-or-later) with `libjnidispatch.so`. Its
-  license texts are packaged as `JNA-LICENSE.txt`, `JNA-AL2.0.txt` and `JNA-LGPL2.1.txt`.
+  license texts are packaged as `JNA-LICENSE.txt`, `JNA-AL2.0.txt` and `JNA-LGPL2.1.txt`. The AAR has a
+  valid OpenPGP signature (FA7929F83AD44C4590F6CC6815C71C0A4E0B8EDD) and matches the GitHub tag
+  distribution. `libjnidispatch.so` includes libffi (MIT-style, 3.4.4 source tree of JNA commit
+  `3c493c1`): its LICENSE and the file notices, with the public-domain dlmalloc statement, are packaged
+  as `libffi-LICENSE.txt` and `libffi-NOTICES.txt`. It also has static GCC 4.9.x runtime code
+  (`__clear_cache` and `__aarch64_sync_cache_range` from libgcc; GPL-3.0-or-later with the GCC
+  Runtime Library Exception 3.1). The license comments of `libgcc2.c` and `sync-cache.c`, `COPYING3`
+  and `COPYING.RUNTIME` are packaged as `GCC-*.txt`, taken from the compatible Android GCC source
+  snapshot `3791dafe`. The GCC commit that compiled the published binary is not established; the
+  texts are a terms baseline, not proof of eligibility for the exception or a legal clearance.
 - The Vosk model `vosk-model-small-ru-0.22` (Apache-2.0 per the official model catalog; the archive has
   no license file), pinned in `android/speech/model/vosk-model-small-ru-0.22.lock` and never committed.
-- Libraries embedded in the native binaries and identified from symbols only: Kaldi, OpenFst, OpenBLAS,
-  CLAPACK, LLVM libc++/libunwind (in `libvosk.so`) and libffi (in `libjnidispatch.so`). Their versions
-  and exact license texts are not confirmed.
+  The Apache-2.0 text is packaged as `vosk-model-Apache-2.0.txt`.
 
-The evidence and the open gaps are in [android/speech/NOTICES.md](android/speech/NOTICES.md); the app
-packages that file as `speech-NOTICES.txt`.
+The app is for the owner's own device; it is not cleared for distribution or public release. A
+private upload for the owner's device test needs the final review, an independent check of the exact
+final APK, the YaOS rights requirements and the owner's hardware gate. The evidence, the targeted
+(not exhaustive) source inventory and these conditions are in
+[android/speech/NOTICES.md](android/speech/NOTICES.md); the app packages that file as
+`speech-NOTICES.txt`.
 
 License texts for bundled fonts, model components and bundled dependencies are collected under `LICENSES/`. Release archives include these notices alongside the binaries.

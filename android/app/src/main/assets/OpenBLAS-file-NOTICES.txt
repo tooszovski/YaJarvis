@@ -1,0 +1,917 @@
+OpenBLAS file-level copyright notices
+
+Component: OpenBLAS in libvosk.so (arm64-v8a), static libopenblas.a.
+Source: https://github.com/xianyi/OpenBLAS, commit 0b678b19dc03f2a999d6e038814c4c50b9640a4e,
+archive SHA-256 6e8c2b26954d7ee1b8afc3d58657a2fcad1cf45176690ddfd8c71844dafeeeae.
+The project-level texts are in vosk-native/notices/OpenBLAS-*.txt.
+
+Scope: the 149 members of libopenblas.a in the link map of libvosk.so,
+their source files from the build log, and every file that these sources reach
+with #include "..." (105 files). The include list is textual: it also has
+headers that #if excludes on arm64, so it can list more files than the compiler read.
+
+Each section holds a leading comment block without change, the same bytes as at
+the start of each file listed under it. The list gives the SHA-256 of each
+complete file and the archive members compiled from it.
+
+------------------------------------------------------------------------
+Notice 1 of 16: 2664 bytes, SHA-256 587cb907e52b53b71e2c221ad40e7c11adb5fda627917216d75621941b192cad
+------------------------------------------------------------------------
+/*********************************************************************/
+/* Copyright 2009, 2010 The University of Texas at Austin.           */
+/* All rights reserved.                                              */
+/*                                                                   */
+/* Redistribution and use in source and binary forms, with or        */
+/* without modification, are permitted provided that the following   */
+/* conditions are met:                                               */
+/*                                                                   */
+/*   1. Redistributions of source code must retain the above         */
+/*      copyright notice, this list of conditions and the following  */
+/*      disclaimer.                                                  */
+/*                                                                   */
+/*   2. Redistributions in binary form must reproduce the above      */
+/*      copyright notice, this list of conditions and the following  */
+/*      disclaimer in the documentation and/or other materials       */
+/*      provided with the distribution.                              */
+/*                                                                   */
+/*    THIS  SOFTWARE IS PROVIDED  BY THE  UNIVERSITY OF  TEXAS AT    */
+/*    AUSTIN  ``AS IS''  AND ANY  EXPRESS OR  IMPLIED WARRANTIES,    */
+/*    INCLUDING, BUT  NOT LIMITED  TO, THE IMPLIED  WARRANTIES OF    */
+/*    MERCHANTABILITY  AND FITNESS FOR  A PARTICULAR  PURPOSE ARE    */
+/*    DISCLAIMED.  IN  NO EVENT SHALL THE UNIVERSITY  OF TEXAS AT    */
+/*    AUSTIN OR CONTRIBUTORS BE  LIABLE FOR ANY DIRECT, INDIRECT,    */
+/*    INCIDENTAL,  SPECIAL, EXEMPLARY,  OR  CONSEQUENTIAL DAMAGES    */
+/*    (INCLUDING, BUT  NOT LIMITED TO,  PROCUREMENT OF SUBSTITUTE    */
+/*    GOODS  OR  SERVICES; LOSS  OF  USE,  DATA,  OR PROFITS;  OR    */
+/*    BUSINESS INTERRUPTION) HOWEVER CAUSED  AND ON ANY THEORY OF    */
+/*    LIABILITY, WHETHER  IN CONTRACT, STRICT  LIABILITY, OR TORT    */
+/*    (INCLUDING NEGLIGENCE OR OTHERWISE)  ARISING IN ANY WAY OUT    */
+/*    OF  THE  USE OF  THIS  SOFTWARE,  EVEN  IF ADVISED  OF  THE    */
+/*    POSSIBILITY OF SUCH DAMAGE.                                    */
+/*                                                                   */
+/* The views and conclusions contained in the software and           */
+/* documentation are those of the authors and should not be          */
+/* interpreted as representing official policies, either expressed   */
+/* or implied, of The University of Texas at Austin.                 */
+/*********************************************************************/
+
+Applies to:
+  common.h
+    SHA-256 53402431d10578b074155b806abf89e4439d2e2e43a279f89fa65289d3a1effc; included only
+  common_alpha.h
+    SHA-256 e968b960b3899e277d955d12062de925773319ad987de6a96b76bb97943a8313; included only
+  common_ia64.h
+    SHA-256 411a0cb76074ae79d3d53f58be257f02f2ca45172f7383f1a3969755b9ab191f; included only
+  common_interface.h
+    SHA-256 837da04aa5f0473beb9cfa14e23fd6352f15efcd17e1429adc79176d28dddf44; included only
+  common_lapack.h
+    SHA-256 cd5d67d808706e0d73abe55b6fcc3dde83f7a1f903db56c8d83f568d0fb76819; included only
+  common_level1.h
+    SHA-256 fd4dbacda6b418816054287a0563c641639a1d8f5218e8d9cc7316ce45edce95; included only
+  common_level2.h
+    SHA-256 56522b6d66983bfaa85b942be633fd715be9892b0e633286182b2de7ada15ffe; included only
+  common_level3.h
+    SHA-256 8807f28281c5512a8218efe7ffa99c86d1b9acaea763a11e1af275a68a330a9e; included only
+  common_linux.h
+    SHA-256 ede85260c88bdad558f54daf352d9bd7f2732254d4afcdfc097a7c0902cae821; included only
+  common_macro.h
+    SHA-256 24061514b3b389eed704ce8cf798e2f1cfb3b40d366fc8646129701015b8ddfd; included only
+  common_param.h
+    SHA-256 b49f6d344f1facf16b7cff7c230f17a587088b591714c6ac91933affae5d7678; included only
+  common_power.h
+    SHA-256 6e9981d35f3a7ec11d8b800340a0df3285a1a449d15cf41b65d0b478ef7824cf; included only
+  common_sparc.h
+    SHA-256 ad95199d4d471a588edd47b5855c4d82f3fb3dd99676e7f48ce31dce47639173; included only
+  common_thread.h
+    SHA-256 61c25e0f59011f0a0431dc8d5193fc461aa4a840f36af8a8293e859fb48eb3bb; included only
+  common_x86.h
+    SHA-256 4427555c36eb510a551562108ebab18e1490ae520f63ba6ada59fde01ff51010; included only
+  common_x86_64.h
+    SHA-256 d1bcd19aa0c9f3b59acdfc094cb5dcd376bb250a3cf9400be7dccbf3f84b9c2d; included only
+  driver/level2/gbmv_k.c
+    SHA-256 d44913c480213f3cb40f9b7c8931248ce2f76b0e0c1b47d347b421844bc194d4; dgbmv_n.o, dgbmv_t.o, sgbmv_n.o, sgbmv_t.o
+  driver/level2/spmv_k.c
+    SHA-256 1432540fd3910ffd7f3d65859cb7f07da9f222a0d71b8995df47c385a142608a; dspmv_L.o, dspmv_U.o, sspmv_L.o, sspmv_U.o
+  driver/level2/spr2_k.c
+    SHA-256 f05a75d8d5e222ddd60a3dd67d503d770fc1e98f0392525eaae288b14772990b; dspr2_L.o, dspr2_U.o, sspr2_L.o, sspr2_U.o
+  driver/level2/spr_k.c
+    SHA-256 24e91c1fec203f9ef32fab3c6edd230189acda885a0258eea4add12f07dcf08d; dspr_L.o, dspr_U.o, sspr_L.o, sspr_U.o
+  driver/level2/tpmv_L.c
+    SHA-256 eab839d04abef67b7a117f3781556a2cfb260bfdb0f045799e1358162db38110; dtpmv_NLN.o, dtpmv_NLU.o, dtpmv_TUN.o, dtpmv_TUU.o, stpmv_NLN.o, stpmv_NLU.o, stpmv_TUN.o, stpmv_TUU.o
+  driver/level2/tpmv_U.c
+    SHA-256 5051270fe05107c3ce089165d9cb8101eec157260fd316a2c982877fc4323676; dtpmv_NUN.o, dtpmv_NUU.o, dtpmv_TLN.o, dtpmv_TLU.o, stpmv_NUN.o, stpmv_NUU.o, stpmv_TLN.o, stpmv_TLU.o
+  driver/level2/tpsv_L.c
+    SHA-256 8f446060863b88038c74b3766a5622549f4be206b5e596f6e43ca7923c92f625; dtpsv_NLN.o, dtpsv_NLU.o, dtpsv_TUN.o, dtpsv_TUU.o, stpsv_NLN.o, stpsv_NLU.o, stpsv_TUN.o, stpsv_TUU.o
+  driver/level2/tpsv_U.c
+    SHA-256 666361a83ed8b5f13b895ad02ac096374a863dd6ab6cf98254392a05ffcb2bf5; dtpsv_NUN.o, dtpsv_NUU.o, dtpsv_TLN.o, dtpsv_TLU.o, stpsv_NUN.o, stpsv_NUU.o, stpsv_TLN.o, stpsv_TLU.o
+  driver/level3/gemm.c
+    SHA-256 87ffe7e0aa1259e55f2a9920157299d4e51a227fd92fe6b92f0211fb9b9281dd; dgemm_nn.o, dgemm_nt.o, dgemm_tn.o, dgemm_tt.o, sgemm_nn.o, sgemm_nt.o, sgemm_tn.o, sgemm_tt.o
+  driver/level3/level3.c
+    SHA-256 f011e07c2caa4db72c8c4b5e927edfd0912dd1b0fe41c7d01426303eeab1d3d8; included only
+  driver/level3/level3_syrk.c
+    SHA-256 2b4e75e47cf1e50eadef82831e3b827201a6c284999854518e29285adff004f5; included only
+  driver/level3/level3_syrk_threaded.c
+    SHA-256 ec5c6ca6827343f552725b0f07bf47d732553b56b1c0debf51d01ab2ddc5d49f; included only
+  driver/level3/level3_thread.c
+    SHA-256 3e17310ea2cbb19c22d81499a6e5eb8c504f643d44231f87fc59293fcea30841; included only
+  driver/level3/symm_k.c
+    SHA-256 e9c2d8bddef67198b1e1e94ca8855d62d3d370dadd2e8ea493bfcaf1211483b8; dsymm_LL.o, dsymm_LU.o, dsymm_RL.o, dsymm_RU.o, ssymm_LL.o, ssymm_LU.o, ssymm_RL.o, ssymm_RU.o
+  driver/level3/syrk_k.c
+    SHA-256 7ff5f2055e8b8c5c80b5dea7bffc09c9376c2d4fbfd0c4bfaa5c665494c1fa40; dsyrk_LN.o, dsyrk_LT.o, dsyrk_UN.o, dsyrk_UT.o, ssyrk_LN.o, ssyrk_LT.o, ssyrk_UN.o, ssyrk_UT.o
+  driver/level3/syrk_kernel.c
+    SHA-256 759b7e172bca0569f6b468ccd74ff5821b6531cb6ecb96cfa5ea8073fc82e8f0; dsyrk_kernel_L.o, dsyrk_kernel_U.o, ssyrk_kernel_L.o, ssyrk_kernel_U.o
+  driver/others/parameter.c
+    SHA-256 34c36a00ac14256e6ef1d27be1bd0ef3dc4fe55f7a523021b444bd5a919dc1d6; parameter.o
+  driver/others/xerbla.c
+    SHA-256 6e868cd332b9ef8db12751a13a574e08d1bb0c0394b10002743b2a53fbb4c671; xerbla.o
+  interface/axpy.c
+    SHA-256 f1f11de9db15e2b0866f448b928041faf05e615efb0489fc8b63d733b9f1414e; cblas_daxpy.o, cblas_saxpy.o
+  interface/copy.c
+    SHA-256 473c21e0bc9b1ebd01b5af73c1913339103dc325bc2ad7daaad0c85d3fe572ca; cblas_dcopy.o, cblas_scopy.o
+  interface/dot.c
+    SHA-256 3b423ddf6fc1b16080163a49a0036f442c30bef1eb5d741f06f29850fc30320f; cblas_ddot.o, cblas_sdot.o
+  interface/gbmv.c
+    SHA-256 14d85fc36d07a9e3a740d49c652df61c244b1dc433ff87305d336673778602a6; cblas_dgbmv.o, cblas_sgbmv.o
+  interface/gemm.c
+    SHA-256 d093642d3e72ad4851d33df11d64d98cdc78ff7703ea90df9d5b9ec89631145a; cblas_dgemm.o, cblas_sgemm.o
+  interface/gemv.c
+    SHA-256 94c5f65ac36f8458ea03834cf182036c53e06c08a8b8f17c1d0c321b457d5ebb; cblas_dgemv.o, cblas_sgemv.o
+  interface/ger.c
+    SHA-256 0ef9e5ed3434b259d0435980bfbc2494fc0e31c9fda845cd7bca32d90a3ed055; cblas_dger.o, cblas_sger.o
+  interface/rot.c
+    SHA-256 e77746f66903bfd3115044c745e2685830d0197649fb65366d2c204a366946f0; cblas_drot.o, cblas_srot.o
+  interface/scal.c
+    SHA-256 9ef2ae0341bf0fae3ef7ef598cb31328a6892f6da46e3d59c801cbaa51195bf8; cblas_dscal.o, cblas_sscal.o
+  interface/spmv.c
+    SHA-256 fee773392265b11a3a01fbd62c8c0a7f936df947797d6b00495b564bb482ca97; cblas_dspmv.o, cblas_sspmv.o
+  interface/spr.c
+    SHA-256 cad1d8246bb7162c5c2958937810bcd73730574885e202920d299d1cbaa66f3c; cblas_dspr.o, cblas_sspr.o
+  interface/spr2.c
+    SHA-256 5dc4adb6544ba57ab043d146de9332a465152d0129edcc193bf1373f608ae2e2; cblas_dspr2.o, cblas_sspr2.o
+  interface/symm.c
+    SHA-256 3b1bf1e43ec399af61cfa5d42502e7cbae32acfb199c02d1b14e25440a9dbb58; cblas_dsymm.o, cblas_ssymm.o
+  interface/syrk.c
+    SHA-256 1314612b9dd499e5992ce30618acd40e207f83e52641955f0c977b169735d12b; cblas_dsyrk.o, cblas_ssyrk.o
+  interface/tpmv.c
+    SHA-256 ce7ea09c67aa462f36fae4cc3ed96e8b0ee9a534d75cf821999863cdd3791eda; cblas_dtpmv.o, cblas_stpmv.o
+  interface/tpsv.c
+    SHA-256 e96054eca11b63161aa95ecef8b6fd402f617ca4af5dd43fcae45f195cefb411; cblas_dtpsv.o, cblas_stpsv.o
+  kernel/generic/gemm_ncopy_16.c
+    SHA-256 826c6151d16f2963b269eda5fd518cd38570f56cbf893301cf416cebe3d38b9d; sgemm_incopy.o
+  kernel/generic/gemm_ncopy_4.c
+    SHA-256 f9e1aa393eff49a0fc6f337aae879d87aae0848419cc7374fe4f124a56112b0a; dgemm_incopy.o
+  kernel/generic/gemm_ncopy_8.c
+    SHA-256 a1fe5ebf95438379a0bd3cbfd8210de75f22245ca8b0de1084505b9cf9fc4cb6; dgemm_oncopy.o
+  kernel/generic/gemm_tcopy_4.c
+    SHA-256 d17e8ebe56b9b215d8529c76e5db72314bc935c1352cd50eb45d5875d5bae22b; dgemm_itcopy.o, sgemm_otcopy.o
+  kernel/generic/gemm_tcopy_8.c
+    SHA-256 7ec4dbe67309a9e0778f5b20f9426d95d3e274425c446bba39258b361bb672a5; dgemm_otcopy.o
+  kernel/generic/ger.c
+    SHA-256 895aee197385ff8f7847c9902277cc41403f614815e15d2c905b6cae6ba3a81e; dger_k.o, sger_k.o
+  kernel/generic/lsame.c
+    SHA-256 85227defd5c6e5f149f21387284f0852e2abfca5559f70c7a7526dfe7cc9b837; lsame.o
+  kernel/generic/symm_lcopy_16.c
+    SHA-256 d0e9abd3f7f9d370182d393278767ac5a1dd56503f8ff8ba9d381b7fc95a7886; ssymm_iltcopy.o
+  kernel/generic/symm_lcopy_4.c
+    SHA-256 a468ac7572cf6a506d73e857ce2815508d0eb742541356fbdd40b817e8fedcea; dsymm_iltcopy.o, ssymm_oltcopy.o
+  kernel/generic/symm_lcopy_8.c
+    SHA-256 021af680314d5aaee825be64af735515fdac91fb96675318fd4329ea39030fbb; dsymm_oltcopy.o
+  kernel/generic/symm_ucopy_16.c
+    SHA-256 db397a352d69a25101ba87e197dacc59149a2c1f25670f84b7fe04a0ad2cc12b; ssymm_iutcopy.o
+  kernel/generic/symm_ucopy_4.c
+    SHA-256 8aa943fd662a04e55e1f0e2486b4666723aeb69001d6fe2aed7b3974c965b56a; dsymm_iutcopy.o, ssymm_outcopy.o
+  kernel/generic/symm_ucopy_8.c
+    SHA-256 025e5738ef35055afd55eb162aa06cde5bcda1d4ccb7bb1d7fa6021ac4567c57; dsymm_outcopy.o
+  symcopy.h
+    SHA-256 4835b3b0b69772b132bc6851d20a232b73fe7ac77cd8d242535148cdfc093ce9; included only
+
+------------------------------------------------------------------------
+Notice 2 of 16: 1711 bytes, SHA-256 c66c8f073e680f64bef90af0ea55330493ea0056cd9911509e97bbe936db3d39
+------------------------------------------------------------------------
+/*****************************************************************************
+Copyright (c) 2011-2015, The OpenBLAS Project
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   1. Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+   2. Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in
+      the documentation and/or other materials provided with the
+      distribution.
+   3. Neither the name of the OpenBLAS project nor the names of 
+      its contributors may be used to endorse or promote products 
+      derived from this software without specific prior written 
+      permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+**********************************************************************************/
+
+Applies to:
+  common_arm.h
+    SHA-256 469675d38214ab80e89e7535a4a344042c8e60e7035893b862f2464667eea8b2; included only
+  common_arm64.h
+    SHA-256 8c8cff947ee68c3050f15010487076eba7996bb9ffa5c7f77970af33def1b620; included only
+
+------------------------------------------------------------------------
+Notice 3 of 16: 1711 bytes, SHA-256 53d8c0395093ba636502f493e818f1377a7c43cc03a45d28284e736f83799650
+------------------------------------------------------------------------
+/*****************************************************************************
+Copyright (c) 2011-2016, The OpenBLAS Project
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   1. Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+   2. Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in
+      the documentation and/or other materials provided with the
+      distribution.
+   3. Neither the name of the OpenBLAS project nor the names of 
+      its contributors may be used to endorse or promote products 
+      derived from this software without specific prior written 
+      permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+**********************************************************************************/
+
+Applies to:
+  common_e2k.h
+    SHA-256 957daef72a1c95be4338792731ea91bd7af132abaf44c3fc84027af74ebc2a18; included only
+  common_zarch.h
+    SHA-256 97530d0ef586d0d0a90a4b12783176c547cb68f56dba26cd8164753744f9dfd7; included only
+
+------------------------------------------------------------------------
+Notice 4 of 16: 4373 bytes, SHA-256 adb630393221ea380954f92a58ffb3b1577ca05c108721fcc6a11412e1babeb6
+------------------------------------------------------------------------
+/*****************************************************************************
+Copyright (c) 2011-2020, The OpenBLAS Project
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   1. Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+   2. Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in
+      the documentation and/or other materials provided with the
+      distribution.
+   3. Neither the name of the OpenBLAS project nor the names of
+      its contributors may be used to endorse or promote products
+      derived from this software without specific prior written
+      permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+**********************************************************************************/
+
+/*********************************************************************/
+/* Copyright 2009, 2010 The University of Texas at Austin.           */
+/* All rights reserved.                                              */
+/*                                                                   */
+/* Redistribution and use in source and binary forms, with or        */
+/* without modification, are permitted provided that the following   */
+/* conditions are met:                                               */
+/*                                                                   */
+/*   1. Redistributions of source code must retain the above         */
+/*      copyright notice, this list of conditions and the following  */
+/*      disclaimer.                                                  */
+/*                                                                   */
+/*   2. Redistributions in binary form must reproduce the above      */
+/*      copyright notice, this list of conditions and the following  */
+/*      disclaimer in the documentation and/or other materials       */
+/*      provided with the distribution.                              */
+/*                                                                   */
+/*    THIS  SOFTWARE IS PROVIDED  BY THE  UNIVERSITY OF  TEXAS AT    */
+/*    AUSTIN  ``AS IS''  AND ANY  EXPRESS OR  IMPLIED WARRANTIES,    */
+/*    INCLUDING, BUT  NOT LIMITED  TO, THE IMPLIED  WARRANTIES OF    */
+/*    MERCHANTABILITY  AND FITNESS FOR  A PARTICULAR  PURPOSE ARE    */
+/*    DISCLAIMED.  IN  NO EVENT SHALL THE UNIVERSITY  OF TEXAS AT    */
+/*    AUSTIN OR CONTRIBUTORS BE  LIABLE FOR ANY DIRECT, INDIRECT,    */
+/*    INCIDENTAL,  SPECIAL, EXEMPLARY,  OR  CONSEQUENTIAL DAMAGES    */
+/*    (INCLUDING, BUT  NOT LIMITED TO,  PROCUREMENT OF SUBSTITUTE    */
+/*    GOODS  OR  SERVICES; LOSS  OF  USE,  DATA,  OR PROFITS;  OR    */
+/*    BUSINESS INTERRUPTION) HOWEVER CAUSED  AND ON ANY THEORY OF    */
+/*    LIABILITY, WHETHER  IN CONTRACT, STRICT  LIABILITY, OR TORT    */
+/*    (INCLUDING NEGLIGENCE OR OTHERWISE)  ARISING IN ANY WAY OUT    */
+/*    OF  THE  USE OF  THIS  SOFTWARE,  EVEN  IF ADVISED  OF  THE    */
+/*    POSSIBILITY OF SUCH DAMAGE.                                    */
+/*                                                                   */
+/* The views and conclusions contained in the software and           */
+/* documentation are those of the authors and should not be          */
+/* interpreted as representing official policies, either expressed   */
+/* or implied, of The University of Texas at Austin.                 */
+/*********************************************************************/
+
+Applies to:
+  common_loongarch64.h
+    SHA-256 7b0a3d62e3ebf6e7ca56bdf9ade6ad3de341ba50c5d33d54bac5d6018f8ba4ff; included only
+
+------------------------------------------------------------------------
+Notice 5 of 16: 1706 bytes, SHA-256 2e71fd4971dc900b4a63b4c9479e057a0d51ab2fa14cb2d93449d3d516dbc129
+------------------------------------------------------------------------
+/*****************************************************************************
+Copyright (c) 2016, The OpenBLAS Project
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   1. Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+   2. Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in
+      the documentation and/or other materials provided with the
+      distribution.
+   3. Neither the name of the OpenBLAS project nor the names of 
+      its contributors may be used to endorse or promote products 
+      derived from this software without specific prior written 
+      permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+**********************************************************************************/
+
+Applies to:
+  common_mips.h
+    SHA-256 ffefecb782a607ee447190ab1731eeef1ed338039284b9897aa7684efc41f922; included only
+
+------------------------------------------------------------------------
+Notice 6 of 16: 4376 bytes, SHA-256 1642be644ebfc8aa69563de9d3f776c4f10ed5f7ab3059fee89362e11863a302
+------------------------------------------------------------------------
+/*****************************************************************************
+Copyright (c) 2011-2014, The OpenBLAS Project
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   1. Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+   2. Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in
+      the documentation and/or other materials provided with the
+      distribution.
+   3. Neither the name of the OpenBLAS project nor the names of 
+      its contributors may be used to endorse or promote products 
+      derived from this software without specific prior written 
+      permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+**********************************************************************************/
+
+/*********************************************************************/
+/* Copyright 2009, 2010 The University of Texas at Austin.           */
+/* All rights reserved.                                              */
+/*                                                                   */
+/* Redistribution and use in source and binary forms, with or        */
+/* without modification, are permitted provided that the following   */
+/* conditions are met:                                               */
+/*                                                                   */
+/*   1. Redistributions of source code must retain the above         */
+/*      copyright notice, this list of conditions and the following  */
+/*      disclaimer.                                                  */
+/*                                                                   */
+/*   2. Redistributions in binary form must reproduce the above      */
+/*      copyright notice, this list of conditions and the following  */
+/*      disclaimer in the documentation and/or other materials       */
+/*      provided with the distribution.                              */
+/*                                                                   */
+/*    THIS  SOFTWARE IS PROVIDED  BY THE  UNIVERSITY OF  TEXAS AT    */
+/*    AUSTIN  ``AS IS''  AND ANY  EXPRESS OR  IMPLIED WARRANTIES,    */
+/*    INCLUDING, BUT  NOT LIMITED  TO, THE IMPLIED  WARRANTIES OF    */
+/*    MERCHANTABILITY  AND FITNESS FOR  A PARTICULAR  PURPOSE ARE    */
+/*    DISCLAIMED.  IN  NO EVENT SHALL THE UNIVERSITY  OF TEXAS AT    */
+/*    AUSTIN OR CONTRIBUTORS BE  LIABLE FOR ANY DIRECT, INDIRECT,    */
+/*    INCIDENTAL,  SPECIAL, EXEMPLARY,  OR  CONSEQUENTIAL DAMAGES    */
+/*    (INCLUDING, BUT  NOT LIMITED TO,  PROCUREMENT OF SUBSTITUTE    */
+/*    GOODS  OR  SERVICES; LOSS  OF  USE,  DATA,  OR PROFITS;  OR    */
+/*    BUSINESS INTERRUPTION) HOWEVER CAUSED  AND ON ANY THEORY OF    */
+/*    LIABILITY, WHETHER  IN CONTRACT, STRICT  LIABILITY, OR TORT    */
+/*    (INCLUDING NEGLIGENCE OR OTHERWISE)  ARISING IN ANY WAY OUT    */
+/*    OF  THE  USE OF  THIS  SOFTWARE,  EVEN  IF ADVISED  OF  THE    */
+/*    POSSIBILITY OF SUCH DAMAGE.                                    */
+/*                                                                   */
+/* The views and conclusions contained in the software and           */
+/* documentation are those of the authors and should not be          */
+/* interpreted as representing official policies, either expressed   */
+/* or implied, of The University of Texas at Austin.                 */
+/*********************************************************************/
+
+Applies to:
+  common_mips64.h
+    SHA-256 1757a44481b1cfff17997a2fd64a6948205362e55fdfac1ac698de06afd0bc67; included only
+  common_riscv64.h
+    SHA-256 00a12522aec3a7ff0ea2152bcb230bf3fc72b112efdbb7c996d9c910845adaf9; included only
+
+------------------------------------------------------------------------
+Notice 7 of 16: 1712 bytes, SHA-256 0643f9763bebbb6271a640f337f3457236f18c96aff3f02e324f4c2ee7a1b2b2
+------------------------------------------------------------------------
+/*****************************************************************************
+Copyright (c) 2011-2014, The OpenBLAS Project
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   1. Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+   2. Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in
+      the documentation and/or other materials provided with the
+      distribution.
+   3. Neither the name of the OpenBLAS project nor the names of 
+      its contributors may be used to endorse or promote products 
+      derived from this software without specific prior written 
+      permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+**********************************************************************************/
+
+Applies to:
+  common_reference.h
+    SHA-256 83d7567a1345bd3a9c3c758cf26c6cfe0afca9c2b4f2a0dcd79d4d6cedf99197; included only
+
+------------------------------------------------------------------------
+Notice 8 of 16: 1648 bytes, SHA-256 09ce06bec89f1769ab36cd4d3db8f50c0d27f3b032a6be68103dc1df8c03d21b
+------------------------------------------------------------------------
+/*******************************************************************************
+Copyright (c) 2016, The OpenBLAS Project
+All rights reserved.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in
+the documentation and/or other materials provided with the
+distribution.
+3. Neither the name of the OpenBLAS project nor the names of
+its contributors may be used to endorse or promote products
+derived from this software without specific prior written permission.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE OPENBLAS PROJECT OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*******************************************************************************/
+
+Applies to:
+  common_stackalloc.h
+    SHA-256 665b4b55ff2840dcd7641f1e3fdfcde234589568df1eb04417eb167308d1d792; included only
+
+------------------------------------------------------------------------
+Notice 9 of 16: 4374 bytes, SHA-256 6fbd0686a9f4d0ea3446f6e4aa17db114ac013976bbda554ad36f85f10533ca0
+------------------------------------------------------------------------
+/*****************************************************************************
+Copyright (c) 2011-2014, The OpenBLAS Project
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   1. Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+   2. Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in
+      the documentation and/or other materials provided with the
+      distribution.
+   3. Neither the name of the OpenBLAS project nor the names of
+      its contributors may be used to endorse or promote products
+      derived from this software without specific prior written
+      permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+**********************************************************************************/
+
+/*********************************************************************/
+/* Copyright 2009, 2010 The University of Texas at Austin.           */
+/* All rights reserved.                                              */
+/*                                                                   */
+/* Redistribution and use in source and binary forms, with or        */
+/* without modification, are permitted provided that the following   */
+/* conditions are met:                                               */
+/*                                                                   */
+/*   1. Redistributions of source code must retain the above         */
+/*      copyright notice, this list of conditions and the following  */
+/*      disclaimer.                                                  */
+/*                                                                   */
+/*   2. Redistributions in binary form must reproduce the above      */
+/*      copyright notice, this list of conditions and the following  */
+/*      disclaimer in the documentation and/or other materials       */
+/*      provided with the distribution.                              */
+/*                                                                   */
+/*    THIS  SOFTWARE IS PROVIDED  BY THE  UNIVERSITY OF  TEXAS AT    */
+/*    AUSTIN  ``AS IS''  AND ANY  EXPRESS OR  IMPLIED WARRANTIES,    */
+/*    INCLUDING, BUT  NOT LIMITED  TO, THE IMPLIED  WARRANTIES OF    */
+/*    MERCHANTABILITY  AND FITNESS FOR  A PARTICULAR  PURPOSE ARE    */
+/*    DISCLAIMED.  IN  NO EVENT SHALL THE UNIVERSITY  OF TEXAS AT    */
+/*    AUSTIN OR CONTRIBUTORS BE  LIABLE FOR ANY DIRECT, INDIRECT,    */
+/*    INCIDENTAL,  SPECIAL, EXEMPLARY,  OR  CONSEQUENTIAL DAMAGES    */
+/*    (INCLUDING, BUT  NOT LIMITED TO,  PROCUREMENT OF SUBSTITUTE    */
+/*    GOODS  OR  SERVICES; LOSS  OF  USE,  DATA,  OR PROFITS;  OR    */
+/*    BUSINESS INTERRUPTION) HOWEVER CAUSED  AND ON ANY THEORY OF    */
+/*    LIABILITY, WHETHER  IN CONTRACT, STRICT  LIABILITY, OR TORT    */
+/*    (INCLUDING NEGLIGENCE OR OTHERWISE)  ARISING IN ANY WAY OUT    */
+/*    OF  THE  USE OF  THIS  SOFTWARE,  EVEN  IF ADVISED  OF  THE    */
+/*    POSSIBILITY OF SUCH DAMAGE.                                    */
+/*                                                                   */
+/* The views and conclusions contained in the software and           */
+/* documentation are those of the authors and should not be          */
+/* interpreted as representing official policies, either expressed   */
+/* or implied, of The University of Texas at Austin.                 */
+/*********************************************************************/
+
+Applies to:
+  driver/others/memory.c
+    SHA-256 361949987d1fcd14910eead5aa08cbaccfa2983d1a5f7917d2f7847c2fb033a6; memory.o
+
+------------------------------------------------------------------------
+Notice 10 of 16: 1727 bytes, SHA-256 424b3a513ca36dece9166e822263662702542c25a12fa3da6417695fc5da2186
+------------------------------------------------------------------------
+/***************************************************************************
+Copyright (c) 2011-2016,                              The OpenBLAS Project
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   1. Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+   2. Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in
+      the documentation and/or other materials provided with the
+      distribution.
+
+   3. Neither the name of the OpenBLAS project nor the names of
+      its contributors may be used to endorse or promote products
+      derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE OPENBLAS PROJECT OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+*****************************************************************************/
+
+Applies to:
+  driver/others/openblas_env.c
+    SHA-256 5c25d23901e1137091551e1bdcfd5f9f6da137194553c8addb6db03dacaae6c4; openblas_env.o
+
+------------------------------------------------------------------------
+Notice 11 of 16: 1648 bytes, SHA-256 fcd56bb6642114a967cb2bb674db7d329bd034c69b581f2199f2d726b8e7ea45
+------------------------------------------------------------------------
+/*******************************************************************************
+Copyright (c) 2015, The OpenBLAS Project
+All rights reserved.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in
+the documentation and/or other materials provided with the
+distribution.
+3. Neither the name of the OpenBLAS project nor the names of
+its contributors may be used to endorse or promote products
+derived from this software without specific prior written permission.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE OPENBLAS PROJECT OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*******************************************************************************/
+
+Applies to:
+  kernel/arm64/axpy.S
+    SHA-256 4c5e687b9e575584280dff17d859658a7afaf5442e93c716284921f8ef12faae; daxpy_k.o, saxpy_k.o
+  kernel/arm64/copy.S
+    SHA-256 3a7a83e20f81a2cd5b00905f77057b09a4c70020fb00b11d35f710ef345493e8; dcopy_k.o, scopy_k.o
+  kernel/arm64/dgemm_kernel_4x8.S
+    SHA-256 88a5f9bffa8fd372aae5b86ffa94e08acc8363afaf2087a68cdc057f9143f408; dgemm_kernel.o
+  kernel/arm64/dot.S
+    SHA-256 d9e4db75c65919ee1a57f948f50bc7b2ca0fe2271dc7c3b0595dc8881ba69b2b; ddot_k.o
+  kernel/arm64/gemv_n.S
+    SHA-256 14ae4f9b4715a389a118331691ff64b62d0319cb0b83155926f8dbb441d2483d; dgemv_n.o, sgemv_n.o
+  kernel/arm64/gemv_t.S
+    SHA-256 4afb18191142b40385bfd7e77ee2bbac2f0b0b60a43e56a331ef98686a96b210; dgemv_t.o, sgemv_t.o
+  kernel/arm64/rot.S
+    SHA-256 1d70440496fd70a575086dc210ad9f5d63223fae823f7912d3ef4e820b7cac2f; drot_k.o, srot_k.o
+  kernel/arm64/scal.S
+    SHA-256 a9e205c63f6525ba86293d074a4685daa7f4f8d24d5aa293e40b4ff821c1f248; dscal_k.o, sscal_k.o
+  kernel/arm64/sgemm_kernel_16x4.S
+    SHA-256 fe54593432914f976e17cfee687601a771cf08f2e3e87bf6abf82c8812325ee9; sgemm_kernel.o
+
+------------------------------------------------------------------------
+Notice 12 of 16: 1644 bytes, SHA-256 3e6d612e8faf209cfc7a80506c7f7f8ca1bb588dbea6016f45147c10d36a4817
+------------------------------------------------------------------------
+/***************************************************************************
+Copyright (c) 2016, The OpenBLAS Project
+All rights reserved.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in
+the documentation and/or other materials provided with the
+distribution.
+3. Neither the name of the OpenBLAS project nor the names of
+its contributors may be used to endorse or promote products
+derived from this software without specific prior written permission.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A00 PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE OPENBLAS PROJECT OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*****************************************************************************/
+
+Applies to:
+  kernel/arm64/dgemm_beta.S
+    SHA-256 35315330b37fba98bf69b1dc624340709a9e2e4aed9f7581a98ae63276e900b1; dgemm_beta.o
+  kernel/arm64/sgemm_beta.S
+    SHA-256 8b2dfb5b0b1082f8741c0a0c9e937c9f3e7939ae75c132e9643372f800efee0c; sgemm_beta.o
+
+------------------------------------------------------------------------
+Notice 13 of 16: 1670 bytes, SHA-256 5df004d40ea6a385c2a7dd5c99d06f61582b412e9605c22d745b022bc710b16d
+------------------------------------------------------------------------
+/***************************************************************************
+Copyright (c) 2016, The OpenBLAS Project
+All rights reserved.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in
+the documentation and/or other materials provided with the
+distribution.
+3. Neither the name of the OpenBLAS project nor the names of
+its contributors may be used to endorse or promote products
+derived from this software without specific prior written permission.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A00 PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE OPENBLAS PROJECT OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*****************************************************************************/
+
+Applies to:
+  kernel/arm64/sgemm_ncopy_4.S
+    SHA-256 02759a392168a5dd0c8316a6028f8296987df0e65329d27d27d34b38f9493e96; sgemm_oncopy.o
+
+------------------------------------------------------------------------
+Notice 14 of 16: 222 bytes, SHA-256 a86ab3fd8a8081239ed7eb121a34a54f3c070f07af0abe23cbe6b5e1bf32a33a
+------------------------------------------------------------------------
+/***************************************************************************
+Copyright (c) 2019, The OpenBLAS Project
+All rights reserved.
+*****************************************************************************/
+
+Applies to:
+  kernel/arm64/sgemm_tcopy_16.S
+    SHA-256 2d754941606d0c16ccc0510896352c77d114427b1a099fbdb627509589779c46; sgemm_itcopy.o
+
+------------------------------------------------------------------------
+Notice 15 of 16: 1642 bytes, SHA-256 fb80c0a2b4223ee83df8223808559de867657b9de82bbedc61f71332a1ec5f1c
+------------------------------------------------------------------------
+/***************************************************************************
+Copyright (c) 2014, The OpenBLAS Project
+All rights reserved.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in
+the documentation and/or other materials provided with the
+distribution.
+3. Neither the name of the OpenBLAS project nor the names of
+its contributors may be used to endorse or promote products
+derived from this software without specific prior written permission.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE OPENBLAS PROJECT OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*****************************************************************************/
+
+Applies to:
+  kernel/generic/dot.c
+    SHA-256 f27940f2398893e81d877cb2fa7ad6572803f63c562a7e9cfd32cce1afb8763e; sdot_k.o
+
+------------------------------------------------------------------------
+Notice 16 of 16: 4377 bytes, SHA-256 f68127ea2a6db9e5322d0b2a225dde132eebd8e016bba6497d4617df6b5b42f1
+------------------------------------------------------------------------
+/*****************************************************************************
+Copyright (c) 2011-2014, The OpenBLAS Project
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   1. Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+   2. Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in
+      the documentation and/or other materials provided with the
+      distribution.
+   3. Neither the name of the OpenBLAS project nor the names of 
+      its contributors may be used to endorse or promote products 
+      derived from this software without specific prior written 
+      permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+**********************************************************************************/
+
+/*********************************************************************/
+/* Copyright 2009, 2010 The University of Texas at Austin.           */
+/* All rights reserved.                                              */
+/*                                                                   */
+/* Redistribution and use in source and binary forms, with or        */
+/* without modification, are permitted provided that the following   */
+/* conditions are met:                                               */
+/*                                                                   */
+/*   1. Redistributions of source code must retain the above         */
+/*      copyright notice, this list of conditions and the following  */
+/*      disclaimer.                                                  */
+/*                                                                   */
+/*   2. Redistributions in binary form must reproduce the above      */
+/*      copyright notice, this list of conditions and the following  */
+/*      disclaimer in the documentation and/or other materials       */
+/*      provided with the distribution.                              */
+/*                                                                   */
+/*    THIS  SOFTWARE IS PROVIDED  BY THE  UNIVERSITY OF  TEXAS AT    */
+/*    AUSTIN  ``AS IS''  AND ANY  EXPRESS OR  IMPLIED WARRANTIES,    */
+/*    INCLUDING, BUT  NOT LIMITED  TO, THE IMPLIED  WARRANTIES OF    */
+/*    MERCHANTABILITY  AND FITNESS FOR  A PARTICULAR  PURPOSE ARE    */
+/*    DISCLAIMED.  IN  NO EVENT SHALL THE UNIVERSITY  OF TEXAS AT    */
+/*    AUSTIN OR CONTRIBUTORS BE  LIABLE FOR ANY DIRECT, INDIRECT,    */
+/*    INCIDENTAL,  SPECIAL, EXEMPLARY,  OR  CONSEQUENTIAL DAMAGES    */
+/*    (INCLUDING, BUT  NOT LIMITED TO,  PROCUREMENT OF SUBSTITUTE    */
+/*    GOODS  OR  SERVICES; LOSS  OF  USE,  DATA,  OR PROFITS;  OR    */
+/*    BUSINESS INTERRUPTION) HOWEVER CAUSED  AND ON ANY THEORY OF    */
+/*    LIABILITY, WHETHER  IN CONTRACT, STRICT  LIABILITY, OR TORT    */
+/*    (INCLUDING NEGLIGENCE OR OTHERWISE)  ARISING IN ANY WAY OUT    */
+/*    OF  THE  USE OF  THIS  SOFTWARE,  EVEN  IF ADVISED  OF  THE    */
+/*    POSSIBILITY OF SUCH DAMAGE.                                    */
+/*                                                                   */
+/* The views and conclusions contained in the software and           */
+/* documentation are those of the authors and should not be          */
+/* interpreted as representing official policies, either expressed   */
+/* or implied, of The University of Texas at Austin.                 */
+/*********************************************************************/
+
+Applies to:
+  param.h
+    SHA-256 ef5d8324215438ce1987a0be2badd1464002d20ed18519d9ca98433f1999eafd; included only
+
+------------------------------------------------------------------------
+Files in the scope that hold no copyright or license comment:
+------------------------------------------------------------------------
+  cblas.h
+  common_c.h
+  common_d.h
+  common_q.h
+  common_s.h
+  common_sb.h
+  common_x.h
+  common_z.h
+  kernel/simd/intrin.h
+  kernel/simd/intrin_avx.h
+  kernel/simd/intrin_avx512.h
+  kernel/simd/intrin_neon.h
+  kernel/simd/intrin_sse.h
+  l1param.h

@@ -24,7 +24,10 @@ enum class Result {
     BUSY,
     /** No TTS engine, an engine that could not be created, or an init failure. */
     TTS_INIT_FAILED,
-    /** No declared installed Russian voice without network, or the engine did not confirm the selected voice. */
+    /**
+     * No usable voice: none declared as installed Russian without network, or only under a duplicate name. Or
+     * `setVoice` failed, or the client voice that `getVoice` then described was not the chosen eligible voice.
+     */
     TTS_NO_VOICE,
     /** The check found an eligible voice. This is declared capability, not proof of offline synthesis. */
     TTS_ELIGIBLE,

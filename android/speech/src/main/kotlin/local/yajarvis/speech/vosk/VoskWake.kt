@@ -213,7 +213,10 @@ internal class WakeAdapter(private val engine: WakeEngine) : WakeRecognition {
     }
 }
 
-/** The native engine. Not covered by JVM tests: it needs libvosk and the staged model. */
+/**
+ * The native engine. [openModel] is not covered by JVM tests: it needs libvosk and the staged model.
+ * [verifiedModel] makes no native call; ModelStoreVerifyTest covers its refusal of a model that is not the pin.
+ */
 internal class VoskWakeEngine(private val store: ModelStore) : WakeEngine {
     override fun verifiedModel(cancelled: () -> Boolean): File {
         val verified = store.stageVerified(cancelled)

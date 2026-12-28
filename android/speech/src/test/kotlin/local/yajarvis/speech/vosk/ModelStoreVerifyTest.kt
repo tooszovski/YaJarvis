@@ -29,9 +29,9 @@ class ModelStoreVerifyTest {
         "graph/phones/word_boundary.int" to "1 nonword".toByteArray()
     )
 
-    private fun assets(id: Char = 'a'): (String) -> InputStream {
+    private fun assets(id: Char = 'a', archive: String = id.toString().repeat(64)): (String) -> InputStream {
         val manifest = buildString {
-            append("vosk-model 1\narchive ${id.toString().repeat(64)} 1 root/\n")
+            append("vosk-model 1\narchive $archive 1 root/\n")
             files.forEach { (path, bytes) -> append("file ${sha(bytes)} ${bytes.size} $path\n") }
         }.toByteArray()
         return { name ->
@@ -154,5 +154,29 @@ class ModelStoreVerifyTest {
         assertEquals("b".repeat(64), verified.archiveSha)
         assertFalse(verified.archiveSha == WakePins.ARCHIVE_SHA)
         assertFalse(verified.files == WakePins.FILES)
+    }
+
+    /**
+     * W1: [VoskWakeEngine.verifiedModel] is the only binding of the staged model to [WakePins]. It stages and
+     * hashes through the store and makes no native call, so it runs without libvosk. The staged copy itself
+     * passes the store check; only the pin check refuses it, also when the archive ID alone equals the pin.
+     */
+    @Test fun wakeEngineRefusesAVerifiedModelThatIsNotThePin() {
+        val cases = mapOf(
+            "other archive, other files" to assets('b'),
+            "pinned archive ID, other files" to assets(archive = WakePins.ARCHIVE_SHA)
+        )
+        for ((case, packaged) in cases) {
+            val root = tmp.newFolder()
+            val store = ModelStore(root, packaged)
+            store.stageVerified() // The store accepts the copy: the refusal below comes from the pin check.
+            try {
+                VoskWakeEngine(store).verifiedModel { false }
+                fail("$case: the pin check must refuse the model")
+            } catch (expected: IOException) {
+                assertEquals(case, "staged model is not the pinned wake model", expected.message)
+            }
+            assertTrue("$case: the pin check removes nothing", File(store.stageVerified().dir, "graph/Gr.fst").isFile)
+        }
     }
 }

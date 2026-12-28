@@ -48,6 +48,30 @@ class TtsProbeTest {
         assertEquals(ua, TtsVoices.choose(listOf(network, ua)))
     }
 
+    /** T4: a name that occurs twice is never usable, eligible or not, in either order. */
+    @Test fun duplicateNamesAreRejectedBeforeSelection() {
+        val ineligible = offline.copy(networkRequired = true)
+        val otherEligible = offline.copy(features = emptySet())
+        val duplicates = mapOf(
+            "eligible then ineligible" to listOf(offline, ineligible),
+            "ineligible then eligible" to listOf(ineligible, offline),
+            "eligible then other eligible" to listOf(offline, otherEligible),
+            "other eligible then eligible" to listOf(otherEligible, offline),
+            "equal entries" to listOf(offline, offline)
+        )
+        val unique = offline.copy(name = "z-ru-RU-unique")
+        for ((case, voices) in duplicates) {
+            assertTrue(case, voices.any(TtsVoices::eligible))
+            assertEquals(case, emptyList<TtsVoice>(), TtsVoices.usable(voices))
+            assertNull(case, TtsVoices.choose(voices))
+            // Another eligible voice with a unique name stays usable; the duplicate name never comes back.
+            for (order in listOf(voices + unique, listOf(unique) + voices)) {
+                assertEquals(case, listOf(unique), TtsVoices.usable(order))
+                assertEquals(case, unique, TtsVoices.choose(order))
+            }
+        }
+    }
+
     @Test fun labelKeepsOnlyBoundedIdentifiers() {
         assertEquals("com.example.tts", TtsVoices.label("com.example.tts"))
         assertEquals("ru-ru-x_1", TtsVoices.label("ru-ru-x_1 ✓\n"))

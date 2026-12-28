@@ -414,6 +414,8 @@ class RunnerTest {
         /** Added to [clock] by each now() call of the worker. */
         @Volatile var tick = 0L
         var created = true
+        /** Thrown by open after the log entry: the adapter could not confirm that no partial instance remains. */
+        var openFailure: Throwable? = null
         /** The init status. Null: the engine never reports. */
         var init: Boolean? = true
         /** Report init from another thread after open returned, then report the opposite status. */
@@ -451,6 +453,7 @@ class RunnerTest {
             openGate?.pass()
             log += "open"
             this.callbacks = callbacks
+            openFailure?.let { throw it }
             if (!created) return null
             val status = init
             if (status != null && !lateInit) callbacks.initialized(status)
@@ -504,10 +507,12 @@ class RunnerTest {
         }
     }
 
-    /** A manual watchdog. The test fires the newest pending task. */
+    /** A manual watchdog. The test fires the newest pending task. [delays] records each requested delay. */
     private class Alarms : (Long, Runnable) -> AutoCloseable {
         val pending = java.util.Collections.synchronizedList(mutableListOf<Runnable>())
+        val delays = java.util.Collections.synchronizedList(mutableListOf<Long>())
         override fun invoke(millis: Long, task: Runnable): AutoCloseable {
+            delays += millis
             pending += task
             return AutoCloseable { pending -= task }
         }
@@ -576,7 +581,11 @@ class RunnerTest {
             "not installed" to listOf(RU.copy(features = setOf(TtsVoices.NOT_INSTALLED))),
             "features unknown" to listOf(RU.copy(features = null)),
             "network synthesis" to listOf(RU.copy(features = setOf(TtsVoices.NETWORK_SYNTHESIS))),
-            "other language" to listOf(RU.copy(name = "en-US", language = "en", country = "US"))
+            "other language" to listOf(RU.copy(name = "en-US", language = "en", country = "US")),
+            // T4: setVoice gets a voice by name, so a duplicate name is rejected before selection in either order.
+            "duplicate: eligible, then ineligible" to listOf(RU, RU.copy(networkRequired = true)),
+            "duplicate: ineligible, then eligible" to listOf(RU.copy(features = setOf(TtsVoices.NOT_INSTALLED)), RU),
+            "duplicate: two eligible entries" to listOf(RU, RU.copy(features = setOf("embeddedTts")))
         )
         for ((case, voices) in cases) {
             for (operation in listOf(Operation.TTS_CHECK, Operation.TTS_PLAY)) {
@@ -584,10 +593,26 @@ class RunnerTest {
                 val completion = spoken(operation)
                 assertEquals(case, Result.TTS_NO_VOICE, completion.result)
                 assertTrue(case, completion.released)
+                assertEquals(case, 0, completion.tts!!.eligible)
+                assertNull(case, completion.tts!!.voice)
                 assertEquals(case, listOf("open", "engine", "voices", "shutdown"), tts.log.toList())
             }
         }
         assertTrue(tts.utterances.isEmpty())
+    }
+
+    /** T4: a duplicate name never reaches setVoice; a unique eligible voice in the same list still does. */
+    @Test fun duplicateNameIsSkippedAndAUniqueVoiceIsSelected() {
+        val unique = RU.copy(name = "ru-RU-unique")
+        for (duplicates in listOf(listOf(RU, RU.copy(networkRequired = true)), listOf(RU.copy(networkRequired = true), RU))) {
+            tts.installed = duplicates + unique
+            val completion = spoken()
+            assertEquals(Result.TTS_COMPLETED, completion.result)
+            assertEquals(1, completion.tts!!.eligible)
+            assertEquals("ru-RU-unique", completion.tts!!.voice)
+            assertTrue(tts.log.none { it == "select:ru-RU-local" })
+            assertTrue("select:ru-RU-unique" in tts.log)
+        }
     }
 
     @Test fun failedSelectionOrMismatchedVoiceBlocksSpeech() {
@@ -605,9 +630,14 @@ class RunnerTest {
             val completion = spoken()
             assertEquals(case, Result.TTS_NO_VOICE, completion.result)
             assertFalse(case, completion.tts!!.confirmed)
+            // A failed setVoice ends the run before the read-back; every other case reads the client voice back.
+            val readBack = if (case == "setVoice failed") emptyList() else listOf("current")
             assertEquals(
-                case, listOf("open", "engine", "voices", "select:ru-RU-local", "current", "shutdown"), tts.log.toList()
+                case,
+                listOf("open", "engine", "voices", "select:ru-RU-local") + readBack + "shutdown",
+                tts.log.toList()
             )
+            assertFalse(case, "speak" in tts.log)
         }
         assertTrue(tts.utterances.isEmpty())
     }
@@ -870,6 +900,57 @@ class RunnerTest {
         // The returning worker still attempts every release step.
         assertEquals(listOf("stop", "abandon", "shutdown"), tts.log.takeLast(3))
         assertTrue(gate.closed)
+    }
+
+    /** T5: the release budget starts at the release. A blocked release ends after that budget, not at an earlier stage limit. */
+    @Test fun releaseArmsTheWatchdogAgainAtTheReleaseLimit() {
+        for (operation in listOf(Operation.TTS_CHECK, Operation.TTS_PLAY)) {
+            val gate = ReleaseGate()
+            tts.clock = 0
+            tts.log.clear()
+            done.clear()
+            alarms.delays.clear()
+            tts.shutdownGate = Gate()
+            ttsRunner(gate).voice(operation)
+            tts.shutdownGate!!.awaitEntered()
+            assertEquals("$operation", AudioRunner.TTS_INIT_MILLIS + AudioRunner.TTS_RELEASE_MILLIS, alarms.delays.first())
+            assertEquals("$operation", AudioRunner.TTS_RELEASE_MILLIS, alarms.delays.last())
+            // The earlier alarm at the later limit is closed: only the release alarm is pending.
+            assertEquals("$operation", 1, alarms.pending.size)
+            // Before the release limit the watchdog only arms again.
+            tts.clock = AudioRunner.TTS_RELEASE_MILLIS - 1
+            alarms.fire()
+            assertEquals("$operation", 1, alarms.pending.size)
+            assertTrue("$operation", main.isEmpty())
+            assertFalse("$operation", gate.closed)
+            tts.clock = AudioRunner.TTS_RELEASE_MILLIS
+            alarms.fire()
+            deliver()
+            val expired = done.single()
+            assertEquals("$operation", Result.RELEASE_FAILED, expired.result)
+            assertFalse("$operation", expired.released)
+            assertTrue("$operation", gate.closed)
+            // The blocked call returns: no second report and no alarm left.
+            tts.shutdownGate!!.open()
+            drain()
+            assertEquals("$operation", 1, done.size)
+            assertTrue("$operation", alarms.pending.isEmpty())
+        }
+    }
+
+    /** T7: an open that throws may leave a partial instance. The run fails closed and claims no release. */
+    @Test fun throwingOpenClosesTheGateWithoutAReleaseClaim() {
+        for (failure in listOf(IllegalStateException("open"), SecurityException("open"), LinkageError("open"))) {
+            val gate = ReleaseGate()
+            tts.openFailure = failure
+            val completion = spoken(gate = gate)
+            assertEquals("$failure", Result.ERROR, completion.result)
+            assertFalse("$failure", completion.released)
+            assertEquals("$failure", listOf("open"), tts.log.toList())
+            assertTrue("$failure", gate.closed)
+            assertTrue("$failure", alarms.pending.isEmpty())
+        }
+        assertTrue(tts.utterances.isEmpty())
     }
 
     @Test fun ttsWithoutWatchdogFailsClosedAndWithoutEngineReportsInitFailure() {

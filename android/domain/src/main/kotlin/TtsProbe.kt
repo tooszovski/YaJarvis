@@ -10,7 +10,9 @@ package local.yajarvis.session
  */
 interface TtsPlatform {
     /**
-     * Creates one instance of the default system engine. Returns null if creation failed.
+     * Creates one instance of the default system engine. Returns null if creation failed and the adapter
+     * confirmed that no part of the instance remains. Throws if the adapter cannot confirm that; the run then
+     * closes the [ReleaseGate] for the process, because a partial instance may still hold an engine connection.
      * The platform may call [TtsCallbacks.initialized] before this call returns, later, more than once or never.
      * The adapter must not start an engine install, a data download or a settings screen.
      */
@@ -31,10 +33,17 @@ interface TtsEngine {
     /** The voices that the engine declares. Null if the engine gave no list. Never selects a voice. */
     fun voices(): List<TtsVoice>?
 
-    /** Selects the voice with [name] from the last [voices] result. Returns true only for a success status. */
+    /**
+     * Selects the voice with [name] from the last [voices] result. Returns false without a platform call if
+     * [name] occurs more than once in that result. Returns true only for a success status.
+     */
     fun select(name: String): Boolean
 
-    /** The voice that the engine reports as selected now, or null. */
+    /**
+     * The voice of this client as `TextToSpeech.getVoice()` describes it, or null. On Android this can be the
+     * voice name that this client requested, looked up in a new voice list. It is not proof of the voice that
+     * the engine uses for synthesis, and not proof of synthesis without a network.
+     */
     fun current(): TtsVoice?
 
     /**
@@ -78,10 +87,15 @@ data class TtsReport(
     /** The size of the declared voice list. Null if the list was not read or not given. */
     val voices: Int? = null,
     val russian: Int = 0,
+    /** The eligible voices with a name that occurs once in the list. See [TtsVoices.usable]. */
     val eligible: Int = 0,
     /** The eligible voice that the run chose. */
     val voice: String? = null,
-    /** Playback only: the engine accepted the voice and reported the same eligible voice after selection. */
+    /**
+     * Playback only: `setVoice` returned success, and the client voice that [TtsEngine.current] then described
+     * had the chosen name and was eligible. This describes the request of this client, not the voice that the
+     * engine uses, and it is not proof of synthesis without a network.
+     */
     val confirmed: Boolean = false
 ) {
     fun summary() = listOfNotNull(
@@ -120,9 +134,20 @@ object TtsVoices {
             features.none { it in CONFLICTING }
     }
 
-    /** A stable choice: ru-RU first, then the name. Null if no voice is eligible. */
-    fun choose(voices: Collection<TtsVoice>?): TtsVoice? = voices.orEmpty()
-        .filter(::eligible)
+    /**
+     * The eligible voices of [voices] whose name occurs exactly once in [voices]. The rule runs before any
+     * selection: `setVoice` gets a platform voice by name, so with two entries of one name it could get the
+     * entry that is not eligible, or another eligible entry than the one checked. A duplicate name therefore
+     * removes every entry of that name, eligible or not, in any order.
+     */
+    fun usable(voices: Collection<TtsVoice>?): List<TtsVoice> {
+        val all = voices.orEmpty()
+        val count = all.groupingBy { it.name }.eachCount()
+        return all.filter { count[it.name] == 1 && eligible(it) }
+    }
+
+    /** A stable choice from [usable]: ru-RU first, then the name. Null if no voice is usable. */
+    fun choose(voices: Collection<TtsVoice>?): TtsVoice? = usable(voices)
         .sortedWith(compareBy<TtsVoice>({ it.country != "RU" }, { it.name }))
         .firstOrNull()
 

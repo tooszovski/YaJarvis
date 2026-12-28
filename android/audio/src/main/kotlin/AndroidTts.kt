@@ -29,12 +29,22 @@ internal class AndroidTts(private val context: Context) : TtsPlatform {
         // The domain filter compares raw feature keys. A platform with other keys gets no engine: fail closed.
         if (!FEATURE_KEYS_MATCH) return null
         // The default constructor binds the default system engine. The listener may run before the constructor returns.
+        // If the constructor throws, a partial binding is possible: the throw goes to the runner, which fails closed.
         val tts = TextToSpeech(context) { status -> callbacks.initialized(status == TextToSpeech.SUCCESS) }
         return try {
             Engine(tts, callbacks)
-        } catch (failure: RuntimeException) {
-            tts.shutdown()
-            throw failure
+        } catch (failure: Throwable) {
+            // The same order as Engine.shutdown: the listener, then the instance. If a step throws, that throw goes
+            // to the runner, which fails closed: the release of this instance is not confirmed.
+            try {
+                tts.setOnUtteranceProgressListener(null)
+            } finally {
+                tts.shutdown()
+            }
+            // Both steps returned: no part of this instance remains. Report a creation failure for a RuntimeException;
+            // any other throw goes on to the runner.
+            if (failure !is RuntimeException) throw failure
+            null
         }
     }
 
@@ -55,7 +65,10 @@ internal class AndroidTts(private val context: Context) : TtsPlatform {
     override fun now() = SystemClock.elapsedRealtime()
 
     private class Engine(private val tts: TextToSpeech, callbacks: TtsCallbacks) : TtsEngine {
-        /** The platform voices of the last [voices] call. [select] accepts only these. */
+        /**
+         * The platform voices of the last [voices] call whose name occurs once in it. [select] accepts only these:
+         * with a duplicate name, a lookup by name could give the entry that the domain did not check.
+         */
         private var listed = emptyMap<String, Voice>()
 
         init {
@@ -78,7 +91,7 @@ internal class AndroidTts(private val context: Context) : TtsPlatform {
             listed = emptyMap()
             val found: Set<Voice?> = tts.voices ?: return null
             val voices = found.filterNotNull()
-            listed = voices.associateBy { it.name }
+            listed = voices.groupBy { it.name }.filterValues { it.size == 1 }.mapValues { it.value.single() }
             return voices.map(::describe)
         }
 
@@ -87,6 +100,7 @@ internal class AndroidTts(private val context: Context) : TtsPlatform {
             return tts.setVoice(voice) == TextToSpeech.SUCCESS
         }
 
+        /** getVoice describes the voice that this client requested. It is not proof of the voice of synthesis. */
         override fun current(): TtsVoice? = tts.voice?.let(::describe)
 
         override fun speak(utterance: String): Boolean =

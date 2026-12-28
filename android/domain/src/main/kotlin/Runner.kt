@@ -196,13 +196,16 @@ internal class Owned {
  *
  * TTS_CHECK and TTS_PLAY: one new instance of the default engine of [tts] per run, under the same gate and worker.
  * The check reads the declared voices and never selects a voice or speaks. The playback checks the voices again,
- * selects only an eligible voice, confirms the selection, then takes focus and speaks the fixed phrase once.
- * Budgets: [ttsInitMillis] for init and the voice check, [ttsPlayMillis] from the speak call to its end, and
- * [ttsReleaseMillis] for the release. The run releases stop, focus and the engine instance; each step runs also
- * after a failure. The independent [watchdog] covers a platform call that does not return: when the budget ends,
- * it closes the gate for the process and reports [Result.RELEASE_FAILED] without a confirmed release. The gate stays
- * owned until the worker returns. Without [watchdog], a TTS run fails closed and touches no engine. A stop of the
- * engine playback is not proven by this process: the engine is an external component.
+ * selects only a usable voice ([TtsVoices.usable]), reads the client voice back, then takes focus and speaks the
+ * fixed phrase once. Budgets: [ttsInitMillis] for init and the voice check, [ttsPlayMillis] from the speak call to
+ * its end, and [ttsReleaseMillis] for the release. When the release starts, the run arms the watchdog again at the
+ * release limit, so a blocked release ends after [ttsReleaseMillis] and not at the later limit of an earlier stage.
+ * The run releases stop, focus and the engine instance; each step runs also after a failure. The independent
+ * [watchdog] covers a platform call that does not return: when the budget ends, it closes the gate for the process
+ * and reports [Result.RELEASE_FAILED] without a confirmed release. The gate stays owned until the worker returns.
+ * Without [watchdog], a TTS run fails closed and touches no engine. If [TtsPlatform.open] throws, the release of a
+ * partial instance is not confirmed and the gate closes. A stop of the engine playback is not proven by this
+ * process: the engine is an external component.
  */
 class AudioRunner(
     private val device: AudioDevice,
@@ -328,8 +331,9 @@ class AudioRunner(
             }
         } finally {
             if (run.operation == Operation.SPEECH || run.operation == Operation.TEXT) run.phase(Phase.RELEASING)
-            // The release budget starts now. A clock failure keeps the earlier limit and never skips the release.
-            if (run.voiced) tts?.let { platform -> runCatching { run.limit = platform.now() + ttsReleaseMillis } }
+            // The release budget starts now. A clock or alarm failure keeps the earlier alarm armed and never skips
+            // the release.
+            if (run.voiced) tts?.let { platform -> watchdog?.let { alarm -> releaseBudget(run, platform, alarm) } }
             owned.releaseTo(0)
             // If the watchdog settled the run first, its verdict stands: the release was not confirmed in time.
             val own = run.settled.compareAndSet(false, true)
@@ -384,7 +388,13 @@ class AudioRunner(
         val signals = TtsSignals("yj-tts-${UTTERANCES.incrementAndGet()}")
 
         run.ensureActive()
-        val engine = platform.open(signals) ?: return end(Result.TTS_INIT_FAILED)
+        val engine = try {
+            platform.open(signals)
+        } catch (_: Throwable) {
+            // The adapter could not confirm that no partial instance remains. Fail closed for the process.
+            owned.released = false
+            return end(Result.ERROR)
+        } ?: return end(Result.TTS_INIT_FAILED)
         owned.add(Release(engine::shutdown))
         // The init callback may come before open returned, later, twice or never. Only the first status counts.
         while (signals.initialized == null) {
@@ -397,11 +407,12 @@ class AudioRunner(
         run.ensureActive()
         val voices = engine.voices()
         // The filter runs before any voice selection: a selection could start a download of missing data.
+        // A name that occurs twice is never usable, so setVoice cannot get another entry of that name.
         val chosen = TtsVoices.choose(voices)
         report = report.copy(
             voices = voices?.size,
             russian = voices.orEmpty().count { it.language == "ru" },
-            eligible = voices.orEmpty().count(TtsVoices::eligible),
+            eligible = TtsVoices.usable(voices).size,
             voice = TtsVoices.label(chosen?.name)
         )
         if (chosen == null) return end(Result.TTS_NO_VOICE)
@@ -411,6 +422,7 @@ class AudioRunner(
         run.ensureActive()
         if (!engine.select(chosen.name)) return end(Result.TTS_NO_VOICE)
         run.ensureActive()
+        // The client voice as getVoice describes it: the requested name in a new list, not the voice of synthesis.
         val selected = engine.current()
         if (selected == null || selected.name != chosen.name || !TtsVoices.eligible(selected)) {
             return end(Result.TTS_NO_VOICE)
@@ -457,6 +469,30 @@ class AudioRunner(
                 publish(run, Completion(Result.RELEASE_FAILED, false))
             }
         })
+    }
+
+    /**
+     * Starts the release budget: moves [Run.limit] to now plus [ttsReleaseMillis] and arms the watchdog at that
+     * limit. Only the earlier alarm is closed, and only after the new alarm is armed. If the clock or the alarm
+     * throws, the earlier alarm stays armed and still ends the run at its own, later time, so the release stays
+     * bounded. Does nothing when [voice] armed no watchdog or when the watchdog already settled the run.
+     * An earlier alarm that fires at the same time can arm one more alarm. The alarm that this call armed stays
+     * pending in that case, so the new limit still holds; the extra alarm later finds the run settled.
+     */
+    private fun releaseBudget(run: Run, platform: TtsPlatform, alarm: (Long, Runnable) -> AutoCloseable) {
+        val earlier = run.alarm ?: return
+        if (run.settled.get()) return
+        try {
+            run.limit = platform.now() + ttsReleaseMillis
+            guard(run, platform, alarm)
+        } catch (_: Throwable) {
+            return
+        }
+        try {
+            earlier.close()
+        } catch (_: Throwable) {
+            // An earlier alarm that cannot be cancelled fires once, finds the new limit and arms again or ends the run.
+        }
     }
 
     private fun play(run: Run, owned: Owned): Result {

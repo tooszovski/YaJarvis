@@ -97,7 +97,8 @@ class RunnerTest {
         worker.shutdownNow()
     }
 
-    private fun AudioRunner.begin(operation: Operation = Operation.MIC) = start(operation) { r, ok -> reports += r to ok }
+    private fun AudioRunner.begin(operation: Operation = Operation.MIC) =
+        start(Request(operation), {}) { reports += it.result to it.released }
     private fun start(operation: Operation = Operation.MIC) = runner.begin(operation)
 
     /** Runs the next main-thread callback, as the Android main looper would. */
@@ -250,16 +251,20 @@ class RunnerTest {
         assertTrue(runner.unreleased)
     }
 
-    @Test fun nextRunWaitsForPreviousRelease() {
+    /** Admission: a request while the previous run still releases is refused, not queued. */
+    @Test fun nextRunIsRefusedUntilPreviousRelease() {
         val gate = Gate()
         device.startGate = gate
         start()
         gate.awaitEntered()
         runner.cancel()
         start(Operation.TONE)
-        assertEquals(listOf("focus", "open", "start"), device.log.toList())
+        deliver()
+        assertEquals(listOf(Result.BUSY to true), reports)
+        runner.cancel()
         gate.open()
         deliver()
+        start(Operation.TONE)
         deliver()
         runner.cancel()
         settle()
@@ -268,7 +273,7 @@ class RunnerTest {
                 "focus", "beeper", "play", "stopTone", "releaseTone", "abandon"),
             device.log
         )
-        assertEquals(listOf(Result.STOPPED to true, Result.TONE_END to true), reports)
+        assertEquals(listOf(Result.BUSY to true, Result.STOPPED to true, Result.TONE_END to true), reports)
     }
 
     /** Finding 1: failure before recreation. The recreated runner sees it and touches nothing. */
@@ -300,8 +305,8 @@ class RunnerTest {
         assertEquals(Result.RELEASE_FAILED to true, reports.last())
     }
 
-    /** Finding 1: failure during recreation. A run queued behind the failing run never starts. */
-    @Test fun queuedRunAfterFailedReleaseTouchesNothing() {
+    /** Finding 1: failure during recreation. A run requested during the failing run is refused and never starts. */
+    @Test fun refusedRunDuringFailedReleaseTouchesNothing() {
         device.fail = setOf("abandon")
         device.startGate = Gate()
         start()
@@ -315,8 +320,13 @@ class RunnerTest {
         device.startGate!!.open()
         drain()
         assertEquals(listOf("focus", "open", "start", "stop", "release", "abandon"), device.log.toList())
-        assertEquals(listOf(Result.STOPPED to false, Result.RELEASE_FAILED to true), reports)
+        assertEquals(listOf(Result.BUSY to true, Result.STOPPED to false), reports)
         assertEquals(1, notified)
+        recreated.cancel()
+        recreated.begin(Operation.TONE)
+        drain()
+        assertEquals(Result.RELEASE_FAILED to true, reports.last())
+        assertEquals(6, device.log.size)
         watch.close()
     }
 

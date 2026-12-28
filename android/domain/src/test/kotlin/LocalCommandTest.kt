@@ -3,6 +3,7 @@ package local.yajarvis.session
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,6 +20,15 @@ class LocalCommandTest {
             "\uD800", "\uDC00", "a\uD800", "\uD800b", "\uDC00\uD800", "🕰\uDD70",
         )
         for (text in samples) assertTrue(text, Clarifier.malformed(text))
+    }
+
+    @Test fun acceptTrimsOuterWhitespaceOnly() {
+        assertEquals("поставь  таймер", Clarifier.accept(" \t поставь  таймер \n"))
+        assertEquals("таймер\u0000", Clarifier.accept("таймер\u0000"))
+        assertEquals("x".repeat(Clarifier.LIMIT), Clarifier.accept(" " + "x".repeat(Clarifier.LIMIT) + " "))
+        for (text in listOf("", "  ", "x".repeat(Clarifier.LIMIT + 1), " a\uD800 ", "\uDC00")) {
+            assertNull(text, Clarifier.accept(text))
+        }
     }
 
     @Test fun resultsStayDistinct() {

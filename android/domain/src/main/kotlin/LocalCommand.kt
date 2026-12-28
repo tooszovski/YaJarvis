@@ -31,6 +31,12 @@ fun interface Clarifier {
          * Malformed input is blank text, text longer than [LIMIT] UTF-16 code units,
          * or text with an unpaired surrogate. A clarifier returns [CommandResult.Malformed] for it.
          */
+        /**
+         * The one input check of typed text and transcripts. Removes outer whitespace and keeps the
+         * interior text. Returns null if the result is [malformed]. Never truncates.
+         */
+        fun accept(text: String): String? = text.trim().takeUnless(::malformed)
+
         fun malformed(text: String): Boolean {
             if (text.isBlank() || text.length > LIMIT) return true
             var i = 0

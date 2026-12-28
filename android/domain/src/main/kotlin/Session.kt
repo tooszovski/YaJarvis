@@ -1,9 +1,47 @@
 package local.yajarvis.session
 
-enum class Operation { MIC, TONE }
+/** MIC and TONE are the manual probes. SPEECH is one manual capture, decode and clarification. TEXT clarifies typed text. */
+enum class Operation { MIC, TONE, SPEECH, TEXT }
+
+/** The phase of a SPEECH or TEXT run. Probes report no phase. */
+enum class Phase { PREPARING, CAPTURING, DECODING, CLARIFYING, RELEASING }
+
 enum class Stop { USER, BACK, PAUSE, BACKGROUND, WINDOW, FOCUS, PERMISSION, DESTROY }
 enum class Result {
-    READY, DENIED, STOPPED, SIGNAL, ZERO_PCM, NO_DATA, TONE_END, NO_FOCUS, ERROR, RELEASE_FAILED
+    READY, DENIED, STOPPED, SIGNAL, ZERO_PCM, NO_DATA, TONE_END, NO_FOCUS, ERROR, RELEASE_FAILED,
+    /** The Rust core answered. [State.answer] holds the accepted text and the [CommandResult]. */
+    ANSWER,
+    /** The decoder found no speech. Typed input stays available. */
+    NO_SPEECH,
+    /** Model preparation or the decoder failed, and the release is confirmed. Typed input stays available. */
+    SPEECH_UNAVAILABLE,
+    /** The text is blank, longer than [Clarifier.LIMIT] or malformed. The core did not receive it. */
+    INVALID_INPUT,
+    /** Another run of this process still owns the operation gate. The request was not queued. */
+    BUSY
+}
+
+/**
+ * Visible content of one clarification: the accepted text and the result of the Rust core.
+ * Keep it in transient memory only. [toString] hides the text so that it cannot reach logs by accident.
+ */
+class Answer(val text: String, val result: CommandResult) {
+    override fun toString() = "Answer(length=${text.length}, ${result::class.simpleName})"
+}
+
+/** One operation request. Only [Operation.TEXT] carries [text]. [toString] hides the text. */
+class Request(val operation: Operation, val text: String? = null) {
+    init { require((operation == Operation.TEXT) == (text != null)) }
+    override fun toString() = "Request($operation)"
+}
+
+/**
+ * The single report of one run, after every release attempt. [answer] is present only for
+ * [Result.ANSWER] with a confirmed release.
+ */
+class Completion(val result: Result, val released: Boolean, val answer: Answer? = null) {
+    init { require(answer == null || (released && result == Result.ANSWER)) }
+    override fun toString() = "Completion($result, released=$released, answer=${answer != null})"
 }
 
 data class State(
@@ -13,7 +51,11 @@ data class State(
     /** The audio layer has not yet confirmed that run [id] released its resources. */
     val releasing: Boolean = false,
     /** A run in this process could not confirm release. Only the end of the process clears it. */
-    val blocked: Boolean = false
+    val blocked: Boolean = false,
+    /** The reported phase of the current SPEECH or TEXT run. */
+    val phase: Phase? = null,
+    /** The content of the last [Result.ANSWER]. Interruptions and [Event.Clear] remove it. */
+    val answer: Answer? = null
 ) {
     val idle get() = operation == null && !releasing && !blocked
     /** The copied diagnostic status. [version] is the version name of the installed app. */
@@ -23,28 +65,46 @@ data class State(
 sealed interface Event {
     data class Mic(val allowed: Boolean) : Event
     data object Tone : Event
+    /** A manual tap on the speech button. [allowed] is the current microphone permission. */
+    data class Speech(val allowed: Boolean) : Event
+    /** A manual submit of typed text. [toString] hides the text. */
+    class Text(val text: String) : Event {
+        override fun toString() = "Text(length=${text.length})"
+    }
+    /** Run [id] entered [phase]. */
+    data class Progress(val id: Long, val phase: Phase) : Event
+    /** Removes the shown result and answer while idle. */
+    data object Clear : Event
     data class Permission(val allowed: Boolean) : Event
     data class Interrupt(val reason: Stop) : Event
     /** Run [id] ended. [released] is false if a release step failed. */
-    data class Done(val id: Long, val result: Result, val released: Boolean = true) : Event
+    data class Done(val id: Long, val result: Result, val released: Boolean = true, val answer: Answer? = null) : Event
     /** The process-wide release gate closed. A run of any session could not confirm release. */
     data object Unreleased : Event
 }
 
-enum class Effect { NONE, REQUEST, CAPTURE, TONE, CLOSE }
+enum class Effect { NONE, REQUEST, CAPTURE, TONE, SPEECH, TEXT, CLOSE }
 data class Step(val state: State, val effect: Effect = Effect.NONE)
 
 fun reduce(state: State, event: Event): Step {
     fun start(op: Operation, effect: Effect) = Step(State(op, id = state.id + 1), effect)
-    fun settle(done: Event.Done, result: Result): State {
+    fun settle(done: Event.Done, result: Result, answer: Answer?): State {
         val failed = state.blocked || !done.released || done.result == Result.RELEASE_FAILED
-        return State(result = if (failed) Result.RELEASE_FAILED else result, id = state.id, blocked = failed)
+        // An answer exists only with a confirmed release; a stopped run keeps its stop result and no content.
+        val shown = answer?.takeIf { !failed && result == Result.ANSWER }
+        val final = when {
+            failed -> Result.RELEASE_FAILED
+            result == Result.ANSWER && shown == null -> Result.ERROR
+            else -> result
+        }
+        return State(result = final, id = state.id, blocked = failed, answer = shown)
     }
     if (event is Event.Unreleased) return if (state.operation != null) Step(
         State(result = Result.RELEASE_FAILED, id = state.id, releasing = true, blocked = true), Effect.CLOSE
-    ) else Step(state.copy(result = Result.RELEASE_FAILED, blocked = true))
+    ) else Step(state.copy(result = Result.RELEASE_FAILED, blocked = true, phase = null, answer = null))
     if (state.operation != null) return when {
-        event is Event.Done && event.id == state.id -> Step(settle(event, event.result), Effect.CLOSE)
+        event is Event.Done && event.id == state.id -> Step(settle(event, event.result, event.answer), Effect.CLOSE)
+        event is Event.Progress && event.id == state.id -> Step(state.copy(phase = event.phase))
         event is Event.Interrupt -> Step(State(
             result = when (event.reason) {
                 Stop.PERMISSION -> Result.DENIED
@@ -57,7 +117,7 @@ fun reduce(state: State, event: Event): Step {
         else -> Step(state)
     }
     if (state.releasing) return when {
-        event is Event.Done && event.id == state.id -> Step(settle(event, state.result))
+        event is Event.Done && event.id == state.id -> Step(settle(event, state.result, null))
         else -> Step(state)
     }
     if (state.blocked) return Step(state)
@@ -65,7 +125,14 @@ fun reduce(state: State, event: Event): Step {
         is Event.Mic -> if (event.allowed) start(Operation.MIC, Effect.CAPTURE)
             else Step(state, Effect.REQUEST)
         Event.Tone -> start(Operation.TONE, Effect.TONE)
-        is Event.Permission -> Step(state.copy(result = if (event.allowed) Result.READY else Result.DENIED))
+        is Event.Speech -> if (event.allowed) start(Operation.SPEECH, Effect.SPEECH)
+            else Step(state.copy(answer = null), Effect.REQUEST)
+        is Event.Text -> start(Operation.TEXT, Effect.TEXT)
+        // Approval updates the permission status only. It never starts capture and keeps no content.
+        is Event.Permission -> Step(state.copy(result = if (event.allowed) Result.READY else Result.DENIED, answer = null))
+        Event.Clear -> Step(state.copy(result = Result.READY, answer = null))
+        // An interruption while idle removes the shown content.
+        is Event.Interrupt -> Step(state.copy(answer = null))
         else -> Step(state)
     }
 }
@@ -77,9 +144,10 @@ interface ForegroundAudio {
     /**
      * Calls [report] exactly once, on the dispatch thread, after the run attempted every release step.
      * If [unreleased] is true, or becomes true before the run begins, the run touches no resource and
-     * reports [Result.RELEASE_FAILED].
+     * reports [Result.RELEASE_FAILED]. If another run of the process is admitted, it reports [Result.BUSY]
+     * and queues nothing. [progress] runs on the dispatch thread before [report], only while the run is not cancelled.
      */
-    fun start(operation: Operation, report: (result: Result, released: Boolean) -> Unit)
+    fun start(request: Request, progress: (Phase) -> Unit, report: (Completion) -> Unit)
 
     /** Cancels the current run. Does not block and does not release resources itself. */
     fun cancel()
@@ -122,11 +190,12 @@ class Session(
         state = step.state
         when (step.effect) {
             Effect.REQUEST -> if (foreground()) request()
-            Effect.CAPTURE, Effect.TONE -> {
+            Effect.CAPTURE, Effect.TONE, Effect.SPEECH, Effect.TEXT -> {
                 val id = state.id
                 if (!foreground()) return dispatch(Event.Done(id, Result.STOPPED))
-                audio.start(requireNotNull(state.operation)) { result, released ->
-                    dispatch(Event.Done(id, result, released))
+                val request = Request(requireNotNull(state.operation), (event as? Event.Text)?.text)
+                audio.start(request, { dispatch(Event.Progress(id, it)) }) {
+                    dispatch(Event.Done(id, it.result, it.released, it.answer))
                 }
             }
             Effect.CLOSE -> audio.cancel()

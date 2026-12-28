@@ -11,10 +11,13 @@ import java.util.concurrent.TimeUnit
 import local.yajarvis.session.AudioDevice
 import local.yajarvis.session.AudioRunner
 import local.yajarvis.session.Beeper
+import local.yajarvis.session.Clarifier
 import local.yajarvis.session.ForegroundAudio
 import local.yajarvis.session.Microphone
 import local.yajarvis.session.Release
 import local.yajarvis.session.ReleaseGate
+import local.yajarvis.speech.SpeechFormat
+import local.yajarvis.speech.SpeechRecognizer
 
 /** Android adapter. All calls below run on the shared audio worker, never on the main thread. */
 private class AndroidDevice(private val context: Context) : AudioDevice {
@@ -36,7 +39,7 @@ private class AndroidDevice(private val context: Context) : AudioDevice {
     }
 
     override fun microphone(): Microphone? {
-        val rate = 16000
+        val rate = SpeechFormat.SAMPLE_RATE
         val mono = AudioFormat.CHANNEL_IN_MONO
         val pcm = AudioFormat.ENCODING_PCM_16BIT
         val minimum = AudioRecord.getMinBufferSize(rate, mono, pcm)
@@ -44,7 +47,8 @@ private class AndroidDevice(private val context: Context) : AudioDevice {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("RECORD_AUDIO")
         }
-        val input = AudioRecord(MediaRecorder.AudioSource.MIC, rate, mono, pcm, maxOf(4096, minimum))
+        // One second of platform buffer, so a late poll of the worker does not drop samples.
+        val input = AudioRecord(MediaRecorder.AudioSource.MIC, rate, mono, pcm, maxOf(rate * 2, minimum))
         return object : Microphone {
             override val ready get() = input.state == AudioRecord.STATE_INITIALIZED
             override fun start(): Boolean {
@@ -73,15 +77,17 @@ private class AndroidDevice(private val context: Context) : AudioDevice {
 }
 
 /**
- * Creates the foreground audio runner of one Activity. The worker and the release gate are
- * process-wide: a run from a recreated Activity starts only after the previous run released
- * its resources, and a failed release blocks every later run until the process ends.
+ * Creates the foreground runner of one Activity. The worker and the release gate are process-wide:
+ * a request from a recreated Activity is refused while the previous run still releases its resources,
+ * and a failed release blocks every later run until the process ends. Give the same process-wide
+ * [speech] and [clarifier] instances to every call. [speech] null means that speech is unavailable.
  */
-fun androidAudio(context: Context): ForegroundAudio =
-    AudioRunner(AndroidDevice(context.applicationContext), worker, context.mainExecutor, gate)
+fun androidAudio(context: Context, speech: SpeechRecognizer?, clarifier: Clarifier): ForegroundAudio =
+    AudioRunner(AndroidDevice(context.applicationContext), worker, context.mainExecutor, gate, speech, clarifier)
 
 private val gate = ReleaseGate()
 
 private val worker = ThreadPoolExecutor(1, 1, 5, TimeUnit.SECONDS, LinkedBlockingQueue()) { task ->
+    // Prepare, capture, decode and the Rust call all run here, never on the main thread.
     Thread(task, "yajarvis-audio")
 }.apply { allowCoreThreadTimeOut(true) }

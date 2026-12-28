@@ -75,36 +75,57 @@ class ModelStoreVerifyTest {
         assertEquals(sha(files.getValue("graph/Gr.fst")), sha(File(again.dir, "graph/Gr.fst").readBytes()))
     }
 
-    @Test fun extraFilesAndDirectoriesFail() {
+    private fun expectRefused(label: String, block: () -> Unit) {
+        try {
+            block()
+            fail("$label: the store must refuse the layout")
+        } catch (expected: IOException) {
+            assertTrue("$label: ${expected.message}", expected.message!!.startsWith(ModelStore.UNKNOWN_LAYOUT))
+        }
+    }
+
+    // Intentional stricter change (YJ-036): an extra name is data that the store did not write, so the
+    // check refuses the copy and removes nothing. Before, the check deleted the whole copy. Foreground
+    // reuse still accepts the copy; the wake path stays closed until the app data is cleared.
+    @Test fun extraFilesAndDirectoriesFailAndStay() {
         val extras = listOf("graph/HCLG.fst", "graph/words.txt", "words.txt", "graph/phones/extra", "new/file", ".hidden")
         for (extra in extras) {
             val root = tmp.newFolder()
             val dir = ModelStore(root, assets()).stageVerified().dir
-            File(dir, extra).apply { parentFile.mkdirs(); writeText("x") }
-            expectMismatch(ModelStore(root, assets()))
-            assertTrue(extra, root.list()!!.isEmpty())
+            val file = File(dir, extra).apply { parentFile.mkdirs(); writeText("x") }
+            expectRefused(extra) { ModelStore(root, assets()).stageVerified() }
+            assertEquals(extra, "x", file.readText())
+            assertTrue(extra, File(dir, "graph/Gr.fst").isFile)
+            assertEquals(extra, dir, ModelStore(root, assets()).stage())
+            expectRefused("$extra again") { ModelStore(root, assets()).stageVerified() }
         }
         val root = tmp.newFolder()
         val dir = ModelStore(root, assets()).stageVerified().dir
         assertTrue(File(dir, "empty").mkdir())
-        expectMismatch(ModelStore(root, assets()))
+        expectRefused("empty") { ModelStore(root, assets()).stageVerified() }
+        assertTrue(File(dir, "empty").isDirectory)
     }
 
-    @Test fun symlinksFailAndTheirTargetsStay() {
+    // Intentional stricter change (YJ-036): reuse checks the layout without a link follow, so a link
+    // fails reuse, and the store refuses to remove the link. Before, reuse accepted a link with the
+    // staged size and the check removed the link. The link target always stays.
+    @Test fun symlinksFailAndTheyAndTheirTargetsStay() {
         val outside = tmp.newFolder("outside")
         File(outside, "model.conf").writeBytes(files.getValue("conf/model.conf"))
-        // A file link and a directory link that both keep the staged sizes, so reuse accepts them.
         for (link in listOf("conf/model.conf", "conf")) {
             val root = tmp.newFolder()
             val dir = ModelStore(root, assets()).stageVerified().dir
             val path = File(dir, link)
-            path.deleteRecursively()
+            assertTrue(path.deleteRecursively())
             val target = if (link == "conf") outside else File(outside, "model.conf")
             Files.createSymbolicLink(path.toPath(), target.toPath())
-            ModelStore(root, assets()).stage()
-            expectMismatch(ModelStore(root, assets()))
+            expectRefused("$link stage") { ModelStore(root, assets()).stage() }
+            expectRefused("$link verify") { ModelStore(root, assets()).stageVerified() }
             assertEquals("target stays", "conf", File(outside, "model.conf").readText())
-            assertFalse(Files.exists(path.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            assertEquals(listOf("model.conf"), outside.list()!!.toList())
+            assertTrue("link stays", Files.isSymbolicLink(path.toPath()))
+            assertTrue("copy stays", File(dir, "graph/Gr.fst").isFile)
+            assertFalse("no partial copy", File(root, "a".repeat(64) + ".partial").exists())
         }
     }
 

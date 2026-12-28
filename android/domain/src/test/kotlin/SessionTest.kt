@@ -50,19 +50,24 @@ class SessionTest {
         for (outcome in listOf(Result.ZERO_PCM, Result.SIGNAL, Result.ERROR, Result.NO_DATA, Result.NO_FOCUS)) {
             val step = reduce(active, Event.Done(active.id, outcome))
             assertEquals(Effect.CLOSE, step.effect)
-            assertEquals("YJ 0.1 · ${outcome.name}", step.state.summary)
+            assertEquals("YJ 0.2 · ${outcome.name}", step.state.summary("0.2"))
         }
+    }
+
+    @Test fun statusNamesTheGivenAppVersion() {
+        assertEquals("YJ 0.3-test · READY", idle.summary("0.3-test"))
+        assertEquals("YJ 0.2 · MIC", active.summary("0.2"))
     }
 
     @Test fun releaseFailureIsVisibleAndBoundToItsRun() {
         val done = reduce(active, Event.Done(active.id, Result.SIGNAL, released = false))
-        assertEquals("YJ 0.1 · RELEASE_FAILED", done.state.summary)
+        assertEquals("YJ 0.2 · RELEASE_FAILED", done.state.summary("0.2"))
         assertTrue(done.state.blocked)
         val stop = reduce(active, Event.Interrupt(Stop.USER)).state
-        assertEquals("YJ 0.1 · RELEASING", stop.summary)
+        assertEquals("YJ 0.2 · RELEASING", stop.summary("0.2"))
         assertEquals(Step(stop), reduce(stop, Event.Done(active.id - 1, Result.SIGNAL, released = false)))
         val failed = reduce(stop, Event.Done(active.id, Result.SIGNAL, released = false)).state
-        assertEquals("YJ 0.1 · RELEASE_FAILED", failed.summary)
+        assertEquals("YJ 0.2 · RELEASE_FAILED", failed.summary("0.2"))
         assertTrue(failed.blocked)
         assertFalse(failed.idle)
         for (event in listOf(Event.Mic(true), Event.Mic(false), Event.Tone, Event.Permission(true),
@@ -86,7 +91,7 @@ class SessionTest {
             assertTrue(step.state.blocked)
             assertEquals(state.operation != null || state.releasing, step.state.releasing)
             val end = if (step.state.releasing) reduce(step.state, Event.Done(state.id, Result.SIGNAL)).state else step.state
-            assertEquals("YJ 0.1 · RELEASE_FAILED", end.summary)
+            assertEquals("YJ 0.2 · RELEASE_FAILED", end.summary("0.2"))
             assertTrue(end.blocked)
             assertEquals(Step(end), reduce(end, Event.Mic(true)))
         }

@@ -5,6 +5,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -23,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import local.yajarvis.audio.androidAudio
 import local.yajarvis.nativeintegration.NativeClarifier
+import local.yajarvis.session.ClarifyGate
 import local.yajarvis.session.Clarifier
 import local.yajarvis.session.CommandResult
 import local.yajarvis.session.Event
@@ -31,12 +34,18 @@ import local.yajarvis.session.Session
 import local.yajarvis.session.Stop
 import local.yajarvis.session.State
 import local.yajarvis.session.Result
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
-/** Loads the core and runs each clarification off the main thread, one at a time. */
-private val clarifier = Executors.newSingleThreadExecutor { task ->
-    Thread(task, "yajarvis-clarifier").apply { isDaemon = true }
-}
+/**
+ * One gate for the process: an Activity that the system recreates cannot start a second request
+ * while the request of the old Activity still runs. The worker thread loads the core and runs the call.
+ */
+private val clarifications = ClarifyGate(
+    NativeClarifier,
+    Executors.newSingleThreadExecutor { task -> Thread(task, "yajarvis-clarifier").apply { isDaemon = true } },
+    Handler(Looper.getMainLooper()).let { main -> Executor { main.post(it) } }
+)
 
 class MainActivity : ComponentActivity() {
     private var state by mutableStateOf(State())
@@ -44,9 +53,9 @@ class MainActivity : ComponentActivity() {
     private var command by mutableStateOf("")
     private var answer by mutableStateOf<CommandResult?>(null)
     private var asking by mutableStateOf(false)
-    /** Main thread only. Each change makes the pending clarification stale. */
-    private var ticket = 0
+    private var busy by mutableStateOf(false)
     private var resumed = false
+    private lateinit var watch: AutoCloseable
     private val request = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         granted = allowed()
         dispatch(Event.Permission(granted))
@@ -60,6 +69,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        watch = clarifications.watch(::sync)
+        sync()
         // The session reads the process-wide release gate, so a recreated Activity shows a retained failure.
         session = Session(
             audio = androidAudio(this),
@@ -78,7 +89,7 @@ class MainActivity : ComponentActivity() {
                 if (state.operation != null) interrupt(Stop.BACK) else if (!state.releasing) audio = false
             }
             if (!audio) {
-                CommandScreen(command, answer, asking, edit = {
+                CommandScreen(command, answer, asking, busy, edit = {
                     forget()
                     command = it
                 }, submit = ::ask, probe = {
@@ -87,9 +98,9 @@ class MainActivity : ComponentActivity() {
                 })
                 return@setContent
             }
-            AudioScreen(state, granted, ::dispatch, ::closeProcess, { audio = false }) {
+            AudioScreen(state, granted, BuildConfig.VERSION_NAME, ::dispatch, ::closeProcess, { audio = false }) {
                 getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("YaJarvis", state.summary))
+                    .setPrimaryClip(ClipData.newPlainText("YaJarvis", state.summary(BuildConfig.VERSION_NAME)))
                 Toast.makeText(this, "Статус скопирован", Toast.LENGTH_SHORT).show()
             }
         }
@@ -104,29 +115,21 @@ class MainActivity : ComponentActivity() {
         Process.killProcess(Process.myPid())
     }
 
+    /** The gate rejects the text while any request is outstanding, also a stale one. Nothing waits in a queue. */
     private fun ask() {
-        val text = command
-        val id = ++ticket
-        command = ""
-        answer = null
-        asking = true
-        clarifier.execute {
-            val result = NativeClarifier.clarify(text)
-            mainExecutor.execute {
-                if (id == ticket) {
-                    answer = result
-                    asking = false
-                }
-            }
-        }
+        if (clarifications.ask(command)) command = ""
     }
 
-    /** Clears the input and the answer and makes a pending clarification stale. */
+    /** Clears the input and the answer and makes the outstanding clarification stale. */
     private fun forget() {
-        ticket++
         command = ""
-        answer = null
-        asking = false
+        clarifications.forget()
+    }
+
+    private fun sync() {
+        answer = clarifications.answer
+        asking = clarifications.asking
+        busy = clarifications.busy
     }
 
     private fun dispatch(event: Event): Unit = session.dispatch(event)
@@ -164,6 +167,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        watch.close()
         session.close()
         super.onDestroy()
     }
@@ -173,6 +177,7 @@ class MainActivity : ComponentActivity() {
 private fun AudioScreen(
     state: State,
     granted: Boolean,
+    version: String,
     send: (Event) -> Unit,
     exit: () -> Unit,
     commands: () -> Unit,
@@ -217,7 +222,7 @@ private fun AudioScreen(
                     Text("Микрофон, тон или аудиофокус могли остаться занятыми. Новые проверки заблокированы до закрытия приложения.")
                     Button(exit, Modifier.heightIn(min = 56.dp)) { Text("Закрыть приложение") }
                 }
-                TextButton(copy, enabled = state.operation == null && !state.releasing) { Text("Скопировать статус · ${state.summary}") }
+                TextButton(copy, enabled = state.operation == null && !state.releasing) { Text("Скопировать статус · ${state.summary(version)}") }
                 Text("Без сохранения звука. Распознавание речи не подключено.")
                 if (state.operation == null && !state.releasing) TextButton(commands) { Text("К командам") }
             }
@@ -230,6 +235,7 @@ private fun CommandScreen(
     input: String,
     result: CommandResult?,
     asking: Boolean,
+    busy: Boolean,
     edit: (String) -> Unit,
     submit: () -> Unit,
     probe: () -> Unit
@@ -269,7 +275,7 @@ private fun CommandScreen(
                     OutlinedButton({ edit(input + " ") }, enabled = input.isNotEmpty() &&
                         !input.endsWith(' ') && input.length < Clarifier.LIMIT) { Text("Пробел") }
                     TextButton({ edit(input.dropLast(1)) }, enabled = input.isNotEmpty()) { Text("Стереть") }
-                    Button(submit, enabled = !asking && input.isNotBlank()) { Text("Спросить") }
+                    Button(submit, enabled = !busy && input.isNotBlank()) { Text("Спросить") }
                 }
                 TextButton(probe) { Text("Проверить звук и микрофон · без распознавания") }
             }

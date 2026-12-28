@@ -371,7 +371,7 @@ class RunnerTest {
         device.startGate!!.open()
         drain()
         val failed = rendered.last()
-        assertEquals("YJ 0.1 · RELEASE_FAILED", failed.summary)
+        assertEquals("YJ 0.2 · RELEASE_FAILED", failed.summary("0.2"))
         assertTrue(failed.blocked)
         assertFalse(failed.releasing)
         assertEquals(1, device.log.count { it == "focus" })

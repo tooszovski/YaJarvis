@@ -18,7 +18,10 @@ android {
         versionCode = 2
         versionName = "0.2"
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     sourceSets["main"].jniLibs.srcDir(rootProject.file("core/target/jni"))
     packaging { jniLibs.keepDebugSymbols += "**/liblocal_command.so" }
     buildTypes {

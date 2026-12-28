@@ -22,10 +22,10 @@ import local.yajarvis.session.ProbeStage
 import local.yajarvis.session.ProbeState
 
 /**
- * The only service of the app: an unexported microphone foreground service for the timed background probe.
- * It never starts a probe by itself. It claims the one-shot ticket of a visible tap, promotes itself to the
- * foreground, confirms that its notification is posted, and only then lets the worker open the microphone.
- * START_NOT_STICKY: the platform never restarts it. All calls run on the main thread.
+ * The only service of the app: an unexported microphone foreground service for the timed background probe and
+ * the bounded wake test. It never starts a run by itself. It claims the one-shot ticket of a visible tap, promotes
+ * itself to the foreground, confirms that its notification is posted, and only then lets the worker open the
+ * recognizer and the microphone. START_NOT_STICKY: the platform never restarts it. All calls run on the main thread.
  */
 class BackgroundMicService : Service() {
     private lateinit var probe: BackgroundMicProbe
@@ -47,7 +47,7 @@ class BackgroundMicService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        probe = AudioRuntime.probe(this)
+        probe = AudioRuntime.probe(this) { wakeRecognition(this) }
         watch = probe.watch(::render)
     }
 
@@ -61,6 +61,7 @@ class BackgroundMicService : Service() {
             ACTION_STOP -> probe.stop(requested, ProbeResult.STOPPED)
             ACTION_DRY -> begin(ProbeKind.DRY, requested)
             ACTION_CAPTURE -> begin(ProbeKind.CAPTURE, requested)
+            ACTION_WAKE -> begin(ProbeKind.WAKE, requested)
         }
         if (generation == 0L) stopSelf(startId)
         return START_NOT_STICKY
@@ -75,7 +76,7 @@ class BackgroundMicService : Service() {
             return
         }
         try {
-            // Promotion before any microphone open. The worker starts only after shown(posted = true).
+            // Promotion before any recognizer or microphone open. The worker starts only after shown(posted = true).
             startForeground(
                 BackgroundMicNotification.ID, BackgroundMicNotification.build(this, probe.state),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
@@ -150,6 +151,7 @@ class BackgroundMicService : Service() {
     companion object {
         private const val ACTION_DRY = "local.yajarvis.kotlin.app.probe.DRY"
         private const val ACTION_CAPTURE = "local.yajarvis.kotlin.app.probe.CAPTURE"
+        private const val ACTION_WAKE = "local.yajarvis.kotlin.app.probe.WAKE"
         private const val ACTION_STOP = "local.yajarvis.kotlin.app.probe.STOP"
         private const val EXTRA_GENERATION = "generation"
         private const val TICK_MILLIS = 500L
@@ -159,6 +161,8 @@ class BackgroundMicService : Service() {
         fun dryIntent(context: Context, generation: Long) = intent(context, ACTION_DRY, generation)
 
         fun captureIntent(context: Context, generation: Long) = intent(context, ACTION_CAPTURE, generation)
+
+        fun wakeIntent(context: Context, generation: Long) = intent(context, ACTION_WAKE, generation)
 
         fun stopIntent(context: Context, generation: Long) = intent(context, ACTION_STOP, generation)
 

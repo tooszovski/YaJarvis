@@ -16,6 +16,8 @@ STARTUP = 'androidx.startup.InitializationProvider'
 SERVICE_ATTRIBUTES = {'android:name', 'android:exported', 'android:foregroundServiceType'}
 FALSE = '(type 0x12)0x0'
 MICROPHONE = '(type 0x11)0x80'
+# The TTS diagnostic binds the default engine; target 35 needs exactly this one package visibility query.
+TTS_QUERY = 'android.intent.action.TTS_SERVICE'
 
 
 def parse(text):
@@ -51,8 +53,45 @@ def named(element, name):
     return element['attributes'].get('android:name', '').startswith('"%s"' % name)
 
 
+def parent(elements, index):
+    depth = elements[index]['depth']
+    for element in reversed(elements[:index]):
+        if element['depth'] < depth:
+            return element['tag']
+    return None
+
+
+def queries_policy(elements):
+    # Exactly one queries element, a direct child of manifest, with exactly one intent that holds exactly one
+    # action TTS_SERVICE and nothing else: no package, provider, category, data or second intent.
+    found = [index for index, element in enumerate(elements) if element['tag'] == 'queries']
+    if len(found) != 1:
+        return [f'Expected exactly one queries element, found {len(found)}']
+    index = found[0]
+    query = elements[index]
+    problems = []
+    if parent(elements, index) != 'manifest':
+        problems.append('The queries element must be a direct child of manifest')
+    if query['attributes']:
+        problems.append('The queries element has attributes')
+    children = descendants(elements, index)
+    shape = [(child['tag'], child['depth']) for child in children]
+    if len(children) != 2 or [tag for tag, _ in shape] != ['intent', 'action'] or \
+            not query['depth'] < children[0]['depth'] < children[1]['depth']:
+        problems.append('The queries element must hold exactly one intent with one action: ' +
+                        ', '.join(tag for tag, _ in shape))
+        return problems
+    intent, action = children
+    if intent['attributes']:
+        problems.append('The query intent has attributes')
+    if set(action['attributes']) != {'android:name'} or not named(action, TTS_QUERY):
+        problems.append('The query action must be exactly ' + TTS_QUERY)
+    return problems
+
+
 def policy(text):
     elements, problems = parse(text)
+    problems += queries_policy(elements)
     tags = [element['tag'] for element in elements]
     for tag in ('receiver', 'activity-alias'):
         if tag in tags:
@@ -86,6 +125,10 @@ def policy(text):
 GREEN = '''N: android=http://schemas.android.com/apk/res/android
   E: manifest (line=2)
     A: package="local.yajarvis.kotlin" (Raw: "local.yajarvis.kotlin")
+    E: queries (line=8)
+      E: intent (line=9)
+        E: action (line=10)
+          A: android:name(0x01010003)="android.intent.action.TTS_SERVICE" (Raw: "android.intent.action.TTS_SERVICE")
     E: application (line=10)
       A: android:label(0x01010001)="x" (Raw: "x")
       E: activity (line=12)
@@ -106,6 +149,11 @@ GREEN = '''N: android=http://schemas.android.com/apk/res/android
           A: android:name(0x01010003)="androidx.profileinstaller.ProfileInstallerInitializer" (Raw: "androidx.profileinstaller.ProfileInstallerInitializer")
 '''
 TYPE = '        A: android:foregroundServiceType(0x01010599)=(type 0x11)0x80\n'
+QUERY_ACTION = ('        E: action (line=10)\n'
+                '          A: android:name(0x01010003)="android.intent.action.TTS_SERVICE" (Raw: "android.intent.action.TTS_SERVICE")\n')
+QUERIES = '    E: queries (line=8)\n      E: intent (line=9)\n' + QUERY_ACTION
+APPLICATION = '    E: application (line=10)\n'
+NESTED_QUERIES = ''.join('  ' + line + '\n' for line in QUERIES.splitlines())
 SECOND_SERVICE = ('      E: service (line=40)\n'
                   '        A: android:name(0x01010003)="local.yajarvis.kotlin.app.Other" (Raw: "local.yajarvis.kotlin.app.Other")\n')
 RED = {
@@ -124,10 +172,27 @@ RED = {
     'no service': GREEN.replace('E: service (line=19)', 'E: other (line=19)'),
     'receiver': GREEN + '      E: receiver (line=50)\n',
     'activity-alias': GREEN + '      E: activity-alias (line=50)\n',
+    'second service type': GREEN.replace('(type 0x11)0x80', '(type 0x11)0x40000080'),
     'second activity': GREEN + '      E: activity (line=50)\n',
     'other provider': GREEN.replace('"androidx.startup.InitializationProvider"', '"local.yajarvis.P"', 1),
     'exported provider': GREEN.replace('(type 0x12)0x0\n        A: android:authorities',
                                        '(type 0x12)0xffffffff\n        A: android:authorities'),
+    'no queries': GREEN.replace(QUERIES, ''),
+    'second queries': GREEN.replace(QUERIES, QUERIES + QUERIES),
+    'query package': GREEN.replace(QUERIES, QUERIES + '      E: package (line=12)\n'
+                                   '        A: android:name(0x01010003)="com.example" (Raw: "com.example")\n'),
+    'query provider': GREEN.replace(QUERIES, QUERIES + '      E: provider (line=12)\n'
+                                    '        A: android:authorities(0x01010018)="x" (Raw: "x")\n'),
+    'second query intent': GREEN.replace(QUERIES, QUERIES + '      E: intent (line=12)\n' + QUERY_ACTION),
+    'second query action': GREEN.replace(QUERY_ACTION, QUERY_ACTION + QUERY_ACTION),
+    'query category': GREEN.replace(QUERY_ACTION, QUERY_ACTION + '        E: category (line=11)\n'),
+    'query data': GREEN.replace(QUERY_ACTION, QUERY_ACTION + '        E: data (line=11)\n'),
+    'other query action': GREEN.replace('="android.intent.action.TTS_SERVICE" (Raw: "android.intent.action.TTS_SERVICE")',
+                                        '="android.intent.action.VIEW" (Raw: "android.intent.action.VIEW")'),
+    'query action attribute': GREEN.replace(QUERY_ACTION, QUERY_ACTION +
+                                            '          A: android:priority(0x0101001c)=(type 0x10)0x1\n'),
+    'queries attribute': GREEN.replace('    E: queries (line=8)\n', '    E: queries (line=8)\n      A: android:x="y"\n'),
+    'queries in application': GREEN.replace(QUERIES, '').replace(APPLICATION, APPLICATION + NESTED_QUERIES),
 }
 if policy(GREEN):
     sys.exit('Verifier self-test: the green manifest fails: ' + '; '.join(policy(GREEN)))
@@ -188,7 +253,9 @@ test "$permissions" = "$expected" || { echo "Unexpected permission set: $permiss
 if grep -E 'E: receiver|android:debuggable|E: uses-permission-sdk' "$tmp/manifest"; then exit 1; fi
 # Exactly one service: the unexported microphone foreground service of the background probe, with exactly
 # name, exported and foregroundServiceType and no child element. Exactly one activity; no receiver or
-# activity-alias; providers only the unexported AndroidX startup provider.
+# activity-alias; providers only the unexported AndroidX startup provider. Exactly one queries element with one
+# intent and one action TTS_SERVICE, nothing else (the permission allowlist above already rejects
+# QUERY_ALL_PACKAGES and INTERNET).
 manifest_policy "$tmp/manifest"
 icon=$(sed -n "s/^application-icon-160:'\(.*\)'/\1/p" "$tmp/badging")
 "$b/aapt" dump xmltree "$apk" "$icon" > "$tmp/icon"

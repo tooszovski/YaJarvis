@@ -14,7 +14,7 @@ import local.yajarvis.session.ProbeDevice
 import local.yajarvis.session.ProbeMicrophone
 import local.yajarvis.session.RecordingIssue
 
-/** The Android device of the background probe. Every call runs on the shared audio worker. */
+/** The Android device of the background probe and of the wake test. Every call runs on the shared audio worker. */
 internal class ProbeRecorder(private val context: Context) : ProbeDevice {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
@@ -30,7 +30,12 @@ internal class ProbeRecorder(private val context: Context) : ProbeDevice {
         else -> null
     }
 
-    override fun microphone(): ProbeMicrophone? {
+    override fun microphone(): ProbeMicrophone? = open(strict = false)
+
+    /** The same recorder, with health checks that treat an unknown route or configuration as a failure. */
+    override fun wakeMicrophone(): ProbeMicrophone? = open(strict = true)
+
+    private fun open(strict: Boolean): ProbeMicrophone? {
         val mono = AudioFormat.CHANNEL_IN_MONO
         val pcm = AudioFormat.ENCODING_PCM_16BIT
         val minimum = AudioRecord.getMinBufferSize(RATE, mono, pcm)
@@ -39,12 +44,12 @@ internal class ProbeRecorder(private val context: Context) : ProbeDevice {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("RECORD_AUDIO")
         }
-        // A small fixed platform buffer, not the one second of the foreground recorder. The probe reads at most
+        // A small fixed platform buffer, not the one second of the foreground recorder. Both runs read at most
         // 1024 samples per call.
         val record = AudioRecord(
             MediaRecorder.AudioSource.MIC, RATE, mono, pcm, BackgroundMicRunner.platformBufferBytes(minimum)
         )
-        return RecordingHealth(record, audio, power)
+        return RecordingHealth(record, audio, power, strict)
     }
 
     private companion object {
@@ -53,17 +58,23 @@ internal class ProbeRecorder(private val context: Context) : ProbeDevice {
 }
 
 /**
- * One probe recorder with its platform health checks. An issue is sticky: after the first mute,
- * silenced client, route change or screen off, the capture never resumes.
- * The route check runs only after the platform reports a routed device.
+ * One recorder with its platform health checks, polled before every read. A found issue is sticky: after the
+ * first mute, silenced client, route change or screen off, the capture never resumes. The route check runs only
+ * after the platform reports a routed device; a routed device that disappears later counts as a route change.
+ *
+ * [strict] (wake test): a missing routed device or a missing active recording configuration is
+ * [RecordingIssue.UNKNOWN]. Before the first healthy check it is not sticky, so the runner can wait a bounded
+ * settle time; after one healthy check it is sticky. There are no health callbacks; polling only.
  */
 internal class RecordingHealth(
     private val record: AudioRecord,
     private val audio: AudioManager,
-    private val power: PowerManager
+    private val power: PowerManager,
+    private val strict: Boolean = false
 ) : ProbeMicrophone {
     private var route: Int? = null
     private var issue: RecordingIssue? = null
+    private var healthy = false
 
     override val ready get() = record.state == AudioRecord.STATE_INITIALIZED
 
@@ -76,19 +87,26 @@ internal class RecordingHealth(
 
     override fun issue(): RecordingIssue? {
         issue?.let { return it }
+        val configuration = record.activeRecordingConfiguration
+        val routed = record.routedDevice?.id
         val found = when {
             !power.isInteractive -> RecordingIssue.SCREEN_OFF
             audio.isMicrophoneMute -> RecordingIssue.MUTED
-            record.activeRecordingConfiguration?.isClientSilenced == true -> RecordingIssue.SILENCED
-            routeChanged() -> RecordingIssue.ROUTE_CHANGED
+            configuration?.isClientSilenced == true -> RecordingIssue.SILENCED
+            routeChanged(routed) -> RecordingIssue.ROUTE_CHANGED
             else -> null
         }
         issue = found
-        return found
+        if (found != null || !strict) return found
+        if (configuration == null || routed == null) {
+            if (healthy) issue = RecordingIssue.UNKNOWN
+            return RecordingIssue.UNKNOWN
+        }
+        healthy = true
+        return null
     }
 
-    private fun routeChanged(): Boolean {
-        val now = record.routedDevice?.id
+    private fun routeChanged(now: Int?): Boolean {
         val first = route
         if (first == null) {
             route = now

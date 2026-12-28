@@ -14,7 +14,12 @@ enum class RecordingIssue(val result: ProbeResult) {
     SILENCED(ProbeResult.SILENCED),
     /** The input route changed during the capture. Checked only when the platform reports a route. */
     ROUTE_CHANGED(ProbeResult.ROUTE_CHANGED),
-    SCREEN_OFF(ProbeResult.SCREEN_OFF)
+    SCREEN_OFF(ProbeResult.SCREEN_OFF),
+    /**
+     * Only the strict recorder of the wake test reports it: the platform gives no routed device or no active
+     * recording configuration, so the health is not known. The probe recorder never reports it.
+     */
+    UNKNOWN(ProbeResult.UNKNOWN_STATE)
 }
 
 /** One recorder of the probe: MIC source, mono, PCM16, 16 kHz. Every call may block; only the worker calls it. */
@@ -36,6 +41,11 @@ interface ProbeDevice {
     fun preflight(): RecordingIssue?
     /** Returns null if the platform reports no usable buffer size. */
     fun microphone(): ProbeMicrophone?
+    /**
+     * The strict recorder of the wake test, with the same format as [microphone]. Its [ProbeMicrophone.issue]
+     * reports [RecordingIssue.UNKNOWN] for an unknown route or recording configuration. Null: no wake test.
+     */
+    fun wakeMicrophone(): ProbeMicrophone? = null
     /** Monotonic milliseconds. */
     fun now(): Long
 }

@@ -15,8 +15,8 @@ import local.yajarvis.session.ProbeStage
 import local.yajarvis.session.ProbeState
 
 /**
- * The ongoing notification of the background probe: the visible indicator, the countdown and Stop.
- * The probe refuses to start, and stops, when the platform does not show this notification.
+ * The ongoing notification of the background probe and the wake test: the visible indicator, the countdown and
+ * Stop. A run refuses to start, and stops, when the platform does not show this notification.
  */
 internal object BackgroundMicNotification {
     const val ID = 4401
@@ -50,9 +50,13 @@ internal object BackgroundMicNotification {
 
     fun build(context: Context, state: ProbeState): Notification {
         val capture = state.stage == ProbeStage.CAPTURE_STARTING || state.stage == ProbeStage.CAPTURE
+        val wake = state.stage == ProbeStage.WAKE_STARTING || state.stage == ProbeStage.WAKE
         val text = when {
-            state.stage == ProbeStage.RELEASING -> "Освобождаю микрофон…"
+            state.stage == ProbeStage.RELEASING -> "Освобождаю микрофон и распознаватель…"
             capture -> "Микрофон читается без сохранения и распознавания, до 30 с. «Стоп» завершает."
+            // Truthful: the wake test uses the microphone and local recognition of one word. Nothing is kept or sent.
+            wake -> "Локальная проверка слова «джарвис»: микрофон и офлайн-распознавание одного слова, до 30 с. " +
+                "Звук и текст не сохраняются, сеть не используется. «Стоп» завершает."
             else -> "Пробный запуск. Микрофон закрыт. «Стоп» завершает."
         }
         val builder = Notification.Builder(context, CHANNEL)

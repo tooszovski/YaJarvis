@@ -10,8 +10,9 @@ import org.w3c.dom.Element
 /**
  * The source manifest policy of the background probe: an exact permission allowlist, exactly one
  * unexported microphone foreground service with exactly three attributes and no child element, exactly one
- * activity, no receiver, provider or activity-alias. verify-apk checks the same on the built APK; it also
- * allows the unexported AndroidX startup provider that library manifests merge in.
+ * activity, no receiver, provider or activity-alias, and exactly one package visibility query: one intent with
+ * one action TTS_SERVICE for the TTS diagnostic, nothing else. verify-apk checks the same on the built APK; it
+ * also allows the unexported AndroidX startup provider that library manifests merge in.
  * android/domain/build.gradle.kts passes the source manifests in the system property [MANIFESTS] and
  * declares them as test inputs.
  */
@@ -62,12 +63,45 @@ class ManifestPolicyTest {
             val children = (0 until service.childNodes.length).count { service.childNodes.item(it) is Element }
             if (children != 0) problems += "service children $children"
         }
+        problems += queryViolations(elements("queries"))
         return problems
     }
 
-    private fun manifest(permissions: List<String> = allowed.toList(), application: String = SERVICE) = """
+    private fun children(element: Element) =
+        (0 until element.childNodes.length).mapNotNull { element.childNodes.item(it) as? Element }
+
+    /** Exactly one queries element under manifest, with exactly one intent that holds exactly one action TTS_SERVICE. */
+    private fun queryViolations(queries: List<Element>): List<String> {
+        if (queries.size != 1) return listOf("queries ${queries.size}")
+        val query = queries.single()
+        val problems = mutableListOf<String>()
+        if ((query.parentNode as? Element)?.localName != "manifest") problems += "queries parent"
+        if (query.attributes.length != 0) problems += "queries attributes"
+        val intents = children(query)
+        if (intents.map { it.localName } != listOf("intent")) return problems + "query children ${intents.map { it.localName }}"
+        val intent = intents.single()
+        if (intent.attributes.length != 0) problems += "query intent attributes"
+        val actions = children(intent)
+        if (actions.map { it.localName } != listOf("action")) return problems + "query intent children ${actions.map { it.localName }}"
+        val action = actions.single()
+        val attributes = (0 until action.attributes.length).map {
+            val attribute = action.attributes.item(it)
+            "${attribute.namespaceURI}:${attribute.localName}"
+        }
+        if (attributes != listOf("$androidNs:name") || action.getAttributeNS(androidNs, "name") != TTS_SERVICE) {
+            problems += "query action $attributes"
+        }
+        return problems
+    }
+
+    private fun manifest(
+        permissions: List<String> = allowed.toList(),
+        application: String = SERVICE,
+        queries: String = QUERIES
+    ) = """
         <manifest xmlns:android="$androidNs" xmlns:tools="$toolsNs">
         ${permissions.joinToString("\n") { "<uses-permission android:name=\"$it\"/>" }}
+        $queries
         <application>
         <activity android:name=".MainActivity" android:exported="true"/>
         $application
@@ -111,6 +145,29 @@ class ManifestPolicyTest {
         for ((name, xml) in red) assertTrue(name, violations(xml).isNotEmpty())
     }
 
+    /** The TTS query has no extra element or attribute, and nothing else asks for package visibility. */
+    @Test fun ttsQueryHasNoExtraElements() {
+        val action = "<action android:name=\"$TTS_SERVICE\"/>"
+        val red = mapOf(
+            "missing query" to manifest(queries = ""),
+            "second queries" to manifest(queries = QUERIES + QUERIES),
+            "query package" to manifest(queries = QUERIES.replace("</queries>", "<package android:name=\"com.example\"/></queries>")),
+            "query provider" to manifest(queries = QUERIES.replace("</queries>", "<provider android:authorities=\"x\"/></queries>")),
+            "second intent" to manifest(queries = QUERIES.replace("</queries>", "<intent>$action</intent></queries>")),
+            "second action" to manifest(queries = QUERIES.replace(action, action + action)),
+            "category" to manifest(queries = QUERIES.replace(action, "$action<category android:name=\"x\"/>")),
+            "data" to manifest(queries = QUERIES.replace(action, "$action<data android:scheme=\"https\"/>")),
+            "other action" to manifest(queries = QUERIES.replace(TTS_SERVICE, "android.intent.action.VIEW")),
+            "action attribute" to manifest(queries = QUERIES.replace("/>", " android:priority=\"1\"/>")),
+            "queries attribute" to manifest(queries = QUERIES.replace("<queries>", "<queries android:x=\"y\">")),
+            "query in application" to manifest(queries = "", application = SERVICE + QUERIES),
+            "query permission" to manifest(allowed.toList() + "android.permission.QUERY_ALL_PACKAGES"),
+            "internet" to manifest(allowed.toList() + "android.permission.INTERNET")
+        )
+        for ((name, xml) in red) assertTrue(name, violations(xml).isNotEmpty())
+        assertEquals(emptyList<String>(), violations(manifest()))
+    }
+
     private companion object {
         const val MANIFESTS = "yajarvis.sourceManifests"
         val SERVICE_ATTRIBUTES = setOf("name", "exported", "foregroundServiceType")
@@ -121,5 +178,8 @@ class ManifestPolicyTest {
         )
         const val SERVICE = "<service android:name=\".BackgroundMicService\" android:exported=\"false\" " +
             "android:foregroundServiceType=\"microphone\"/>"
+        const val TTS_SERVICE = "android.intent.action.TTS_SERVICE"
+        const val QUERIES =
+            "<queries><intent><action android:name=\"android.intent.action.TTS_SERVICE\"/></intent></queries>"
     }
 }

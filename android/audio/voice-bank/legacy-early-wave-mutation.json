@@ -1,0 +1,287 @@
+[
+  {
+    "path": "phsource/h/h-lv.wav",
+    "old_sha256": "429ae826e229846f32c5b29c7f4b02a7b57378176174ce0fc1d17f61bc20126c",
+    "zero_sha256": "3a82cb69cae28de7501e3731b6f651292f62749da39d725750c1abef97951ec3"
+  },
+  {
+    "path": "phsource/myanmar/by.wav",
+    "old_sha256": "54cbe57a1b4a8dde916569a2ed7ca07a120ca833661620937212dbcca5aa7b4c",
+    "zero_sha256": "1af70d9f082b1e990582fe6cf2e18d5ddc926854ba22819965082827c39b5540"
+  },
+  {
+    "path": "phsource/myanmar/ch.wav",
+    "old_sha256": "7ca1b265459f168201376f1cd999b88f091137db9d37398635f6f1a484ec82d0",
+    "zero_sha256": "d3b1f1798ff70b39209822fbeb3f55b01b1a4410c3a8c82ae60c6e1e44665ced"
+  },
+  {
+    "path": "phsource/myanmar/d.wav",
+    "old_sha256": "1754bf2b9407e64a5c04406866dacebc2baadf1bba67536ac12c7bea95cd6e58",
+    "zero_sha256": "35634ea75a11b58795651f21ee3ec72e8ff1cbcbf71c2cea9a0b11ab1a0a4599"
+  },
+  {
+    "path": "phsource/myanmar/dya.wav",
+    "old_sha256": "170b898dc24c5ed2d715a579853b0394d9ae85768badabe06597aa8a39231754",
+    "zero_sha256": "0ae9c5b4ba9afafab96b3b6b09a293bc6235ffe16dc78e2415f9c09bebbeca07"
+  },
+  {
+    "path": "phsource/myanmar/g.wav",
+    "old_sha256": "635e2c488a360886e4ba7679766312c97abd71615d250187ab89d65d75d52c80",
+    "zero_sha256": "4cdc7d4f95a8dca9ae9bf279e052a19596d61dbb3491ae5dd1555c7c056105f1"
+  },
+  {
+    "path": "phsource/myanmar/gya.wav",
+    "old_sha256": "d94e029e2ecec17da976bd8d0a545188630168a4a83af2afd6ac8bcf1254a172",
+    "zero_sha256": "d0a65f37e124697983b7475f4e051d9ebdcaaed5ed486f1de86be74e6f6a972b"
+  },
+  {
+    "path": "phsource/myanmar/h.wav",
+    "old_sha256": "171e5032010ae1f2145744c0c8448f129c588698ff2e7e139aaf966721809b07",
+    "zero_sha256": "3918091bea01c28bd8b81b6cbe9527b62b6704a90b08fb8edb123c9fc2fa85a3"
+  },
+  {
+    "path": "phsource/myanmar/hs.wav",
+    "old_sha256": "10bfc4abb0e772af6c07eb94078ad8040797a3e639320b6c6e9daea9cf140da7",
+    "zero_sha256": "09686ffafc0e0d3c182d8b7f468c7f18ff0b72026c78f0368fbea8acfaea0c24"
+  },
+  {
+    "path": "phsource/myanmar/ht.wav",
+    "old_sha256": "a3898febc0d837155453a6e1a63d38de72f6c0fc9277073b8425e2b1caf35a86",
+    "zero_sha256": "5a088cca7b6bf85cee1bf75768cf5faa708bb5207da4abec06ca19187dfce77d"
+  },
+  {
+    "path": "phsource/myanmar/htya.wav",
+    "old_sha256": "2751df83c3e65e457d344c09896f018f096fd125d0c3d866805be35673f786c0",
+    "zero_sha256": "92f197fa0d78e3e434a26bb120af1d415b62d9e5a9540537b54f09455f06e5a9"
+  },
+  {
+    "path": "phsource/myanmar/k.wav",
+    "old_sha256": "b8a7c2abc74014cf219f84cc5c60aa103ee9c58e9ac6faa7904313f742b72e5d",
+    "zero_sha256": "19295845c917f5e8870d40101fef984373f2980bd05f26ad2f276a39bf2b1c74"
+  },
+  {
+    "path": "phsource/myanmar/kh.wav",
+    "old_sha256": "c921e6ad5641db530aa8b2bce3e977871d7dc65c7ecc18b71a483ba6b8ba0a67",
+    "zero_sha256": "39b42cc9b41c38fd55646cce16b671983325509ac837f6aca66dec2342203d51"
+  },
+  {
+    "path": "phsource/myanmar/p.wav",
+    "old_sha256": "b362ceed6bd8918c553f0db5ef0d15bd55d4553c7fc57928ece2775bb10b9f1f",
+    "zero_sha256": "32c0105cc208cb247e80cddb10933d975c64d164e95a80377989c39626e2a676"
+  },
+  {
+    "path": "phsource/myanmar/phya.wav",
+    "old_sha256": "e2ffe35679661dfc3c1f6159d14f6be5c2b79041451a0c3a5692f1da9a5e30b1",
+    "zero_sha256": "937c3fcca0902853926e52089868c7dea20eb24ef869cc688f4796c84b6c42e3"
+  },
+  {
+    "path": "phsource/myanmar/pya.wav",
+    "old_sha256": "4ddde3c703397bce6d815e72c9b6c7fdf21c457bdffabdedf4e13630d4971748",
+    "zero_sha256": "a7514b73f34986fe7978a074ce7de771936256d54b925a60160e72e4483b407c"
+  },
+  {
+    "path": "phsource/myanmar/r.wav",
+    "old_sha256": "c652cc503e96e1f500a86c1fe3d73fe6ef32d38d974c4ab05059be3dc165e89f",
+    "zero_sha256": "d854647476ffc16fb745a2bcb4adcf11e92e85fbb529fa796b86c40c6c60f58e"
+  },
+  {
+    "path": "phsource/myanmar/s.wav",
+    "old_sha256": "026417bf4227ed6493129799d7944ad423a5e6c7423d4f2b8792b7986c5a6ec5",
+    "zero_sha256": "6f9e44e5b0b260cfec62f114539e6976ce6b5f502bb889714e36804dc01dc424"
+  },
+  {
+    "path": "phsource/myanmar/sh.wav",
+    "old_sha256": "a9745c8d1803b4a4ce65492d9fd39e4b5510e99b56da116a738d501722284edc",
+    "zero_sha256": "630ba5b0783747fe45c5bcac4175e630886f05575dd1824dbc18a9a73c325e9c"
+  },
+  {
+    "path": "phsource/myanmar/t_hi.wav",
+    "old_sha256": "d04c4adae7f3aea8c597694d0ab3de03009e18cf93b8f6afcd27666b3a421de9",
+    "zero_sha256": "83762596020820c72f1a75b5864985ad44e91b9956b8b0b3b11615c14fe97885"
+  },
+  {
+    "path": "phsource/myanmar/t_short.wav",
+    "old_sha256": "133d2e937a52a9c8abb5898bf071826d511052afcd14dfaa4f9683345602e79e",
+    "zero_sha256": "e46c0e2c1e42fe55b2d5a69a02618379d0a191cf7a6b09a4e5d549a66d330ce1"
+  },
+  {
+    "path": "phsource/myanmar/ty.wav",
+    "old_sha256": "8811e5defbe56a77fa31163c99c9f097ee9bf81f389d4fc002320e94c2df24e5",
+    "zero_sha256": "ab13a819879152eec6b9a319b7225b4f9654984273c03f1e277352973e231d30"
+  },
+  {
+    "path": "phsource/myanmar/z.wav",
+    "old_sha256": "75c7f6102b9e2713cf07f41dcc52cda37b3fb0f7a89c84847b52d664b3118533",
+    "zero_sha256": "3c59d7e184b9d627aa63c4b1d3a35cda16c1bdbaca23f56cad7a257846e52962"
+  },
+  {
+    "path": "phsource/ufric/f_ru_soft.wav",
+    "old_sha256": "9c210cfb9bf8cfec454e9bbda1f8e09db0860dec910deea18d8307df80ff5777",
+    "zero_sha256": "458338f8644881fab808904591d4bbed745c7c369c2e78345e01793207e21ea1"
+  },
+  {
+    "path": "phsource/ufric/ts_eu.wav",
+    "old_sha256": "444d298f3420eb7705542ba2d15b441490ad86fad7b6b662c7a75de3952ec4e0",
+    "zero_sha256": "f502aee1302e1fa5061dce532e2f5b5a9055ba3a42a822384de298b6dd256d11"
+  },
+  {
+    "path": "phsource/ufric/tz_eu.wav",
+    "old_sha256": "51203097137aa73c5c20245df94f4e322ab1778f888157b69dba92a6103e895d",
+    "zero_sha256": "3dec286209bb36bb115a05576605447f4c2c0e6aa69b61e9b481fa80c48244a8"
+  },
+  {
+    "path": "phsource/ufric/x_.wav",
+    "old_sha256": "a74150ebd1ebbc1268331ca356ea723244322ccc63c7a8f23536179ad497f924",
+    "zero_sha256": "9fb2518f4f229f05c2b64e66d5f74169eafe531045ac4461ed80427c86eaea35"
+  },
+  {
+    "path": "phsource/ufric/z_eu.wav",
+    "old_sha256": "2d310a2f1dc0407511c6113b1fb911f1d79f9fe98eb63b67196d5caba8b3da5e",
+    "zero_sha256": "4f9bcd5d96048ee88b0fb67a37a0555aead0767c9e3fdbf80f5442a5f755a616"
+  },
+  {
+    "path": "phsource/ustop/k_unasp2.wav",
+    "old_sha256": "e359ffc94cd37c5b09ea11b51e24c6370342529f92ea0be9b98bb37b6f045fe5",
+    "zero_sha256": "faff85006c4f3359cd7e252ce61db99a42d8adfcf11b2411062c2d640c8493a8"
+  },
+  {
+    "path": "phsource/ustop/ki_unasp2.wav",
+    "old_sha256": "57eea1f1e0ea3ba5ab63109e6821c15667ab81cf2ff060e50b7477ca2d58791d",
+    "zero_sha256": "e00c00dc2f9027dbcb9b97ba2b25d19e14d43fdf939e8fe41d685cbae367ecbd"
+  },
+  {
+    "path": "phsource/ustop/p_ru_soft.wav",
+    "old_sha256": "b24b354f408a1c318c38edd1dfff34729e60e8fcd08a822efe6b11a5625c4638",
+    "zero_sha256": "4ab861faa6c9290bee2cd8d25aa818d2bc77e603613ba01e9b44472ee6684fed"
+  },
+  {
+    "path": "phsource/ustop/t_hi.wav",
+    "old_sha256": "d04c4adae7f3aea8c597694d0ab3de03009e18cf93b8f6afcd27666b3a421de9",
+    "zero_sha256": "83762596020820c72f1a75b5864985ad44e91b9956b8b0b3b11615c14fe97885"
+  },
+  {
+    "path": "phsource/ustop/t_unasp3.wav",
+    "old_sha256": "ef4b1bbee0a3fefae2a8c149a4bafd0a0923d43f1aba6a087e41e8c4bff16b06",
+    "zero_sha256": "a937036b2dcb588c1c39ad65a2d3ae818faaa66852fa196d2e348b7c249082ae"
+  },
+  {
+    "path": "phsource/ustop/th_rfx.wav",
+    "old_sha256": "04e692bee82bdb3d92159812de23f8a5dd0da7e936c87199aedea95fb4ed8dfb",
+    "zero_sha256": "df4e1a6e588b5b8a508ead444fa64e1c81ca0d67e83daee1697225632ec49fa5"
+  },
+  {
+    "path": "phsource/ustop/th_rfx2.wav",
+    "old_sha256": "e18b9a96e8d7817127c0704ef3f9ddebe6dffd8269be356872a4166482a3d701",
+    "zero_sha256": "b3493eb4f9bd6e0b68efcb43dd74cb6792abc003acbdbb9ccdfc125f64fa190d"
+  },
+  {
+    "path": "phsource/ustop/tsh_asp.wav",
+    "old_sha256": "80f1481b5d818854b5e6850cba38b110d4d753b985c173d13874a34219dc4838",
+    "zero_sha256": "ff853025a54882264553f162d8e0e7d4f295f5b09e6e211c9cd4a4aa89b12c06"
+  },
+  {
+    "path": "phsource/ustop/tsh_unasp2.wav",
+    "old_sha256": "f663e682564ba612d05f7bc6c0df51e92e54b6c06f8700dbabfece5accf4577d",
+    "zero_sha256": "1566811bd9dc3953e194dd0acdefae572baaffb360d92874ae5c67185591cbb6"
+  },
+  {
+    "path": "phsource/vietnam/c.wav",
+    "old_sha256": "5e0f7e4d33145d1d5ccdd4eefc6935f6875c51ae14c812832fe76b2ec3059fcf",
+    "zero_sha256": "105f8fdaa2668f50fcea38a24d23736d7186e1fa4e92a7d3ccc4d7cea2acaabc"
+  },
+  {
+    "path": "phsource/vietnam/c_2.wav",
+    "old_sha256": "8daeb3b0b5943c2ede1522034edda699aa326e8fb4d47697721847e5a5a5d40a",
+    "zero_sha256": "cf6ef11947fdb6f26be66ce25d9a01afeb3f4ee3fa7a764723cfb2547f1e3f11"
+  },
+  {
+    "path": "phsource/vietnam/dd_2.wav",
+    "old_sha256": "c1736eee762fa12832385a1b77fe458149958de8ef8b79e15f120b73aeff7adb",
+    "zero_sha256": "c0fd5907771d0dc9b5b0622ab2c6820c03b027d1798293067a86e468b6e8e5af"
+  },
+  {
+    "path": "phsource/vietnam/dda.wav",
+    "old_sha256": "9894efb0cc9fb3a28772984011621256b3abefeb552f1d2e0899dde036b9e398",
+    "zero_sha256": "37a82f78bf9d689eaf500eb05ef797a16f022c70a524d1b802cbba988dc8ced5"
+  },
+  {
+    "path": "phsource/vietnam/dda_2.wav",
+    "old_sha256": "c7fd85de394ef834ad245c3b45cccf89ce836a7214a6d2d26fbf7634ae70b156",
+    "zero_sha256": "82d1e0e27a8faeb66180b6f715c6d84682fb64ddd66f0289d61b1165b331f4c8"
+  },
+  {
+    "path": "phsource/vietnam/hi.wav",
+    "old_sha256": "1854888a949e28be5cf7bb1c219367f398bb0c5cbb400d50ec10907985ce78df",
+    "zero_sha256": "7879c323ed1106eda31efb396f783c662ec160fbb43da3d5212f0f3258c357ea"
+  },
+  {
+    "path": "phsource/vietnam/hu.wav",
+    "old_sha256": "2aa5c97e0fd85684b593acb58c09674aa0dc80c8b8d1cb298c015ff361efb605",
+    "zero_sha256": "2a7cecf73fd51b34149d77ce3edde31dd4f87196b787ab8a6cab283c7bca90ee"
+  },
+  {
+    "path": "phsource/vietnam/w.wav",
+    "old_sha256": "9adaafa990c1133dbfdf558da34c376e2e07e33802b87e0ca18f438f2dff0be7",
+    "zero_sha256": "5f4d3451ae1c7c25cfdcee3f17acc4f4f9a9cdff5a3d8b08e0cd9cbe40dd9e77"
+  },
+  {
+    "path": "phsource/vwl_ar/H2.wav",
+    "old_sha256": "23676bbc891a2fb80fc736493f6284b1e8b2c934f71188dec810d462a6450a9f",
+    "zero_sha256": "8dc39dfcfaa2d396c3d69d510b371b75a32287c8d2ef6c780b239ffd50bf9e9b"
+  },
+  {
+    "path": "phsource/vwl_ar/SA1.wav",
+    "old_sha256": "d66d6eb84b41c2c6a2318072723d8044637ac8c8944a6412abfef3a244bbcf0a",
+    "zero_sha256": "8272105e9f0d69327b217df718ab0785354a5e83ac8e9d3c2cbaa729bdc4e55b"
+  },
+  {
+    "path": "phsource/vwl_ar/ZH4.wav",
+    "old_sha256": "eeb73b291534b68273cb96e73f426399c34fe1cf375ec015c399986166a7ea4b",
+    "zero_sha256": "7dff53ab930eeff6238d092292371ecf2a7fb0b969e256527964a28dc59ab292"
+  },
+  {
+    "path": "phsource/vwl_ar/ain.wav",
+    "old_sha256": "0576821c2ceee6b7aaf9590248f58018bd7cf81b830dba34bdd0a861e06b9e28",
+    "zero_sha256": "2e1beaddfa87d3c6cfe6ee2303072b2f0051bc55d982bd3f13780c4b28b12ee3"
+  },
+  {
+    "path": "phsource/vwl_ar/ain2.wav",
+    "old_sha256": "a559f3031038d49191b0394113e2c2a669e5bc017fc34b4086a59589320b5147",
+    "zero_sha256": "bd2bad2a5e66d0a67e83755d01a2479ef5dd20367504a807d1432e8ca7282114"
+  },
+  {
+    "path": "phsource/vwl_ar/da7.wav",
+    "old_sha256": "a21b78f51e64a40cbc771da365b98dd158920a72d80b27db1b8c74a889bc644f",
+    "zero_sha256": "234733ac4cb1085047d4351be53fe2928b9f92061d62003ccfdbb3c2ebb8473b"
+  },
+  {
+    "path": "phsource/vwl_ar/dhad.wav",
+    "old_sha256": "2407af25940e4355cf4d303aa2f26fb5d44cc2172ae205a49c70be8e3ca83964",
+    "zero_sha256": "5487b3656f8ef6ea7c62944328b86b5318b9841a8bc55195a98b2a1527acfa80"
+  },
+  {
+    "path": "phsource/vwl_ar/ghain6.wav",
+    "old_sha256": "df592c6d32a5ef9c243b2a9f2e728634ce469a79d1bc3d4f3884de5292361306",
+    "zero_sha256": "3cc7654f18054dea2512d8f5f0bcab1b5b54b74bbe6f8d8b4d9d92c07430780b"
+  },
+  {
+    "path": "phsource/vwl_ar/hah.wav",
+    "old_sha256": "832893c7062e7090bfc1fec1aad661f0761a29896b6155aa68efe458edd10778",
+    "zero_sha256": "544c3b1593d17d17bd1e1c9a6d4c7a6a9fe84737e773c3f0a966e07cb403f9ce"
+  },
+  {
+    "path": "phsource/vwl_ar/kha.wav",
+    "old_sha256": "00d553fc76f3d25139f336d163ee2d6e4282c4bc102ae609465ebe44c055c148",
+    "zero_sha256": "6431166aaf72a1b5447ffcfcca4141808b084a070425f28b7d75820f0459764d"
+  },
+  {
+    "path": "phsource/vwl_ar/shin.wav",
+    "old_sha256": "e1c3b57bde8555480cf70f2b39d62a0b6f0f3fe3cae3db0497380ccbbff5c1f4",
+    "zero_sha256": "ed7984b519c722f891d782ecdaa544d079bec2520f1c09f377b7f2d7c279f022"
+  },
+  {
+    "path": "phsource/vwl_ar/zah.wav",
+    "old_sha256": "2d9afa534ef97410c0baf2958dfc5f3f32bd9e16415f14e068a458c3cb2cfc13",
+    "zero_sha256": "ed910772d071daf6c5735bc9add0bc7c02dceb23549f114b203cc20756faabaf"
+  }
+]

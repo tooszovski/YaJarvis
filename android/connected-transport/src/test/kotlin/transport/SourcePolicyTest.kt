@@ -23,7 +23,7 @@ class SourcePolicyTest {
         assertEquals(
             setOf(
                 "BoundedTlsTransport.kt", "HttpResponseReader.kt", "PlatformTls.kt", "PollingWatchdog.kt",
-                "RouteTable.kt", "TransportPorts.kt"
+                "RouteTable.kt", "TransportPorts.kt", "HandshakeDiagnostic.kt"
             ),
             files.keys
         )
@@ -92,8 +92,8 @@ class SourcePolicyTest {
         assertFalse(close, close.contains("tls"))
         val release = platform.substringAfter("override fun release() {").substringBefore("\n    }")
         assertTrue(release, release.trimStart().startsWith("close()"))
-        val plain = release.indexOf("plain?.let { closeQuietly(it) }")
-        assertTrue(release, plain >= 0 && plain < release.indexOf("tls?.let { closeQuietly(it) }"))
+        val plain = release.indexOf("plain?.let { closeAndConfirm(it) }")
+        assertTrue(release, plain >= 0 && plain < release.indexOf("tls?.let { closeAndConfirm(it) }"))
         // The engine releases the channel once, on its own thread; the watchdog guard only closes it.
         val engine = files.getValue("BoundedTlsTransport.kt")
         assertEquals(1, Regex("""channel\?\.release\(\)""").findAll(engine).count())
@@ -112,6 +112,26 @@ class SourcePolicyTest {
         // Only the reader builds an answer.
         val answers = files.mapValues { (_, text) -> text.contains("TransportResult.Response(") }.filterValues { it }
         assertEquals(setOf("HttpResponseReader.kt"), answers.keys)
+    }
+
+    /**
+     * YJ-234: the diagnostic sends and reads no application byte, opens one channel (no retry), and uses one process
+     * lock. The platform channel counts each lookup thread until the platform call returned, not until the task cancel.
+     */
+    @Test
+    fun theDiagnosticIsHandshakeOnlyAndTheDrainIsReal() {
+        val diagnostic = files.getValue("HandshakeDiagnostic.kt")
+        for (token in listOf(".write(", ".read(", "setReadTimeout", "CredentialLease", "consume", "permit")) {
+            assertFalse("HandshakeDiagnostic.kt contains $token", diagnostic.contains(token, ignoreCase = true))
+        }
+        assertEquals(1, Regex("""channels\.open\(""").findAll(diagnostic).count())
+        assertEquals(1, Regex("""DiagnosticLock\(\)""").findAll(diagnostic).count())
+        val platform = files.getValue(PLATFORM)
+        val resolve = platform.substringAfter("override fun resolve(timeoutMillis: Long) {").substringBefore("\n    }")
+        val counted = resolve.indexOf("resolvers.incrementAndGet()")
+        assertTrue(resolve, counted >= 0 && counted < resolve.indexOf("if (closed.get())"))
+        assertTrue(resolve, Regex("""task\.run\(\)\s*}\s*finally\s*\{\s*resolvers\.decrementAndGet\(\)""").containsMatchIn(resolve))
+        assertTrue(platform.contains("override fun resolverDrained(): Boolean = closed.get() && resolvers.get() == 0"))
     }
 
     private companion object {

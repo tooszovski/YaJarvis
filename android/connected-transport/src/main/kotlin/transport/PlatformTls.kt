@@ -13,6 +13,7 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SNIServerName
 import javax.net.ssl.SSLContext
@@ -48,8 +49,13 @@ class PlatformTlsChannels(private val hostnameCheck: HostnameCheck) : SecureChan
 private class PlatformTlsChannel(
     private val host: RemoteHost,
     private val hostnameCheck: HostnameCheck
-) : SecureChannel {
+) : SecureChannel, ResolverDrain, CleanupConfirmation {
     private val closed = AtomicBoolean(false)
+    @Volatile private var cleanupConfirmed = false
+    private val closeFailed = AtomicBoolean(false)
+
+    /** Lookup threads that did not return yet. A cancelled task is no proof: the platform call can still run. */
+    private val resolvers = AtomicInteger(0)
     @Volatile private var lookup: FutureTask<InetAddress>? = null
     @Volatile private var address: InetAddress? = null
     @Volatile private var plain: Socket? = null
@@ -62,17 +68,32 @@ private class PlatformTlsChannel(
     /**
      * The JDK lookup cannot be interrupted, so it runs on its own daemon thread and this step waits up to the timeout.
      * A lookup that outlives the attempt ends on the resolver timeout of the system; its result is dropped.
+     * The thread counts itself in [resolvers] from before the closed check until the platform call returned, so
+     * [resolverDrained] never reports a lookup that still runs.
      */
     override fun resolve(timeoutMillis: Long) {
         ensureOpen()
         val authority = host.authority
         val task = FutureTask(Callable { InetAddress.getAllByName(authority).first() })
         lookup = task
-        if (closed.get()) {
-            task.cancel(true)
-            throw IOException()
+        resolvers.incrementAndGet()
+        var running = false
+        try {
+            if (closed.get()) {
+                task.cancel(true)
+                throw IOException()
+            }
+            Thread({
+                try {
+                    task.run()
+                } finally {
+                    resolvers.decrementAndGet()
+                }
+            }, DNS_THREAD).apply { isDaemon = true }.start()
+            running = true
+        } finally {
+            if (!running) resolvers.decrementAndGet()
         }
-        Thread(task, DNS_THREAD).apply { isDaemon = true }.start()
         address = try {
             task.get(timeoutMillis, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
@@ -181,8 +202,18 @@ private class PlatformTlsChannel(
      */
     override fun release() {
         close()
-        plain?.let { closeQuietly(it) }
-        tls?.let { closeQuietly(it) }
+        val plainClosed = plain?.let { closeAndConfirm(it) } ?: true
+        val tlsClosed = tls?.let { closeAndConfirm(it) } ?: true
+        cleanupConfirmed = plainClosed && tlsClosed && !closeFailed.get()
+    }
+
+    override fun cleanupConfirmed(): Boolean = cleanupConfirmed && !closeFailed.get()
+
+    /** Diagnostic only: closed (no new lookup can start) and no lookup thread still runs. */
+    override fun resolverDrained(): Boolean = closed.get() && resolvers.get() == 0
+
+    private fun closeQuietly(socket: Socket) {
+        if (!closeAndConfirm(socket)) closeFailed.set(true)
     }
 
     private fun ensureOpen() {
@@ -197,12 +228,12 @@ private class PlatformTlsChannel(
         /** 0 means "no timeout" on the JDK, so the smallest value is 1 ms. */
         fun timeout(millis: Long): Int = millis.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
 
-        fun closeQuietly(socket: Socket) {
-            try {
-                socket.close()
-            } catch (_: IOException) {
-                // Nothing to do: the attempt ends anyway.
-            }
-        }
     }
+}
+
+internal fun closeAndConfirm(socket: Socket): Boolean = try {
+    socket.close()
+    socket.isClosed
+} catch (_: IOException) {
+    false
 }

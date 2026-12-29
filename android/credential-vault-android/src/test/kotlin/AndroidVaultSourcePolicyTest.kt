@@ -41,7 +41,10 @@ class AndroidVaultSourcePolicyTest {
             "setUserAuthenticationRequired(false)", "setEntry", "setKeyEntry", "getEntry", ".encoded", "getEncoded"
         )
         for ((name, text) in sources()) {
-            for (word in forbidden) assertFalse("$name contains '$word'", text.contains(word))
+            for (word in forbidden) {
+                if (name == "LocalReadiness.kt" && word == ".encoded") continue
+                assertFalse("$name contains '$word'", text.contains(word))
+            }
             assertFalse("$name builds a String from bytes", Regex("""\bString\(""").containsMatchIn(text))
         }
     }
@@ -55,8 +58,9 @@ class AndroidVaultSourcePolicyTest {
     fun keyDeletionHappensOnlyInOneControlledPlace() {
         val src = sources()
         for ((name, text) in src) {
-            if (name != "AndroidKeystoreSlotCipher.kt") assertFalse("$name deletes keys", text.contains("deleteEntry"))
+            if (name != "AndroidKeystoreSlotCipher.kt" && name != "LocalReadiness.kt") assertFalse("$name deletes keys", text.contains("deleteEntry"))
         }
+        assertEquals(emptyList<String>(), diagnosticViolations(src.getValue("LocalReadiness.kt")))
         val cipher = src.getValue("AndroidKeystoreSlotCipher.kt")
         assertEquals(1, Regex("""\.deleteEntry\(""").findAll(cipher).count())
         assertEquals(1, Regex("""\.aliases\(\)""").findAll(cipher).count())
@@ -73,6 +77,122 @@ class AndroidVaultSourcePolicyTest {
         val rest = cipher.replace(destroy, "")
         assertFalse(rest.contains("deleteEntry("))
         assertFalse(rest.contains(".aliases()"))
+    }
+
+    /** YJ-236: the diagnostic obeys its rules, and no other source names its alias or directory. */
+    @Test
+    fun theDiagnosticStaysExactAndIsolated() {
+        val src = sources()
+        assertEquals(emptyList<String>(), diagnosticViolations(src.getValue("LocalReadiness.kt")))
+        for ((name, text) in src) {
+            if (name == "LocalReadiness.kt") continue
+            for (word in listOf("yajarvis.preflight", "yajarvis-preflight", "ReadinessGate", "LocalReadiness")) {
+                assertFalse("$name contains '$word'", text.contains(word))
+            }
+        }
+    }
+
+    /** YJ-236: negative fixtures. Each changed copy of the real source breaks at least one rule. */
+    @Test
+    fun theDiagnosticRulesRejectChangedSources() {
+        val real = sources().getValue("LocalReadiness.kt")
+        val changes = listOf(
+            "gate.admit { stored.encoded }" to "gate.admit { stored.getEncoded() }",
+            "if (exported != null) { exported.fill(0); return false }" to "exported?.fill(0)",
+            "gate.admit { encrypt.doFinal(plain) }" to "encrypt.doFinal(plain)",
+            "gate.admit { files.replace(RECORD, fixture) }" to "files.replace(RECORD, fixture)",
+            "gate.admit { store.load(null) }" to "store.load(null)",
+            "\"yajarvis.preflight.v1.\$id\"" to "AndroidKeystoreSlotCipher.alias(CredentialSlot.OPENAI_OWNER_KEY, 1L)",
+            "\"yajarvis.preflight.v1.\$id\"" to "\"yajarvis.credential-vault.v2.slot2.g1\"",
+            "if (store.containsAlias(alias)) store.deleteEntry(alias)" to "store.deleteEntry(alias)",
+            "store.deleteEntry(alias)" to "store.deleteEntry(other)",
+            "if (keyOwned) {" to "if (true) {",
+            "keyOwned = true; generator.generateKey()" to "generator.generateKey()",
+            "File(parent, \"yajarvis-preflight-\$id\")" to "File(parent, \"yajarvis-credential-vault\")",
+            "File(directory, name)" to "File(parent, name)",
+            "return lifecycle.run(" to "Thread { }.start(); return lifecycle.run(",
+            "return try { gate.admit { tampered.doFinal(sealed) }.fill(0); false } catch (_: AEADBadTagException) { true }" to "return true",
+            "fixture.contentEquals(read.bytes)" to "true",
+            "directoryOwned = true" to "Unit",
+            "if (gate.admit { store.containsAlias(alias) }) return false" to "Unit",
+        )
+        for ((from, to) in changes) {
+            assertTrue("fixture '$from' is not in the source", real.contains(from))
+            assertFalse("no rule rejects '$to'", diagnosticViolations(real.replace(from, to)).isEmpty())
+        }
+        val changedAlias = real.replace("store.deleteEntry(alias)", "store.deleteEntry(other)")
+        assertTrue(diagnosticViolations(changedAlias).contains("deleteEntry argument or count"))
+        val unguardedWrite = real.replace("gate.admit { files.replace(RECORD, fixture) }", "files.replace(RECORD, fixture)")
+        assertTrue(diagnosticViolations(unguardedWrite).contains("not admitted: replace("))
+        assertFalse(diagnosticViolations(real + "\nval raw = secret.encoded\n").isEmpty())
+        assertFalse(diagnosticViolations(real + "\nfun sweep() = store.deleteEntry(alias)\n").isEmpty())
+        assertFalse(diagnosticViolations(real.replace("override fun cleanup(): Boolean {", "override fun cleanup(): Boolean { gate.enter()")).isEmpty())
+    }
+
+    /**
+     * YJ-236: the rules of `LocalReadiness.kt`. An empty list means that [text] obeys them. The rules work on the text
+     * only; the behaviour is in `LocalReadinessTest`.
+     */
+    private fun diagnosticViolations(text: String): List<String> {
+        val out = mutableListOf<String>()
+        fun need(ok: Boolean, rule: String) { if (!ok) out += rule }
+        val lines = text.lines().map { it.trim() }
+        val norm = lines.joinToString("\n")
+
+        // Key export probes: exactly two, each admitted, each checked for null and wiped on the next line.
+        need(lines.filter { it.contains("encoded", ignoreCase = true) } == listOf(
+            "val exported = gate.admit { key.encoded }",
+            "val storedExport = gate.admit { stored.encoded }",
+        ), "export probe expressions")
+        need(norm.contains("val exported = gate.admit { key.encoded }\nif (exported != null) { exported.fill(0); return false }"), "export probe check")
+        need(norm.contains("val storedExport = gate.admit { stored.encoded }\nif (storedExport != null) { storedExport.fill(0); return false }"), "stored export probe check")
+
+        // One random diagnostic alias, assigned once; no production alias, record directory or vault symbol.
+        need("private val id = UUID.randomUUID().toString()" in lines, "alias id")
+        need("private val alias = \"yajarvis.preflight.v1.\$id\"" in lines, "alias expression")
+        need(Regex("""\balias\s*=[^=]""").findAll(text).count() == 1, "alias assignment count")
+        for (word in listOf("AndroidKeystoreSlotCipher", "ALIAS_PREFIX", "CredentialSlot", "CredentialVault", "credential-vault", "slot", "Slot", ".aliases()")) {
+            need(!text.contains(word), "references '$word'")
+        }
+        fun args(call: String) = Regex(Regex.escape(call) + """\(([^)]*)\)""").findAll(text).map { it.groupValues[1] }.toList()
+        need(args("containsAlias").let { it.isNotEmpty() && it.all { arg -> arg == "alias" } }, "containsAlias argument")
+        need(args("getKey") == listOf("alias, null"), "getKey argument")
+        need(args("deleteEntry") == listOf("alias"), "deleteEntry argument or count")
+        need(Regex("""KeyGenParameterSpec\.Builder\((\w+),""").findAll(text).map { it.groupValues[1] }.toList() == listOf("alias"), "key spec alias")
+        need(norm.contains("val key = gate.admit { keyOwned = true; generator.generateKey() }"), "key ownership before generation")
+
+        // Deletion: only in the cleanup, only of an owned entry that is present, confirmed after.
+        val cleanup = norm.substringAfter("override fun cleanup(): Boolean {", "")
+        val owned = cleanup.indexOf("if (keyOwned) {")
+        val delete = cleanup.indexOf("if (store.containsAlias(alias)) store.deleteEntry(alias)")
+        val confirm = cleanup.indexOf("!store.containsAlias(alias)")
+        need(owned in 0 until delete && delete < confirm, "deletion ownership and confirmation")
+        need(!cleanup.contains("gate"), "cleanup uses the gate")
+        need(norm.contains("if (directoryOwned) {\nval removed = try {\nExactReadinessCleanup.remove(directory, RECORD, PlatformReadinessCleanup)"), "owned file cleanup")
+        need(norm.contains("Os.lstat(directory.path)") && norm.contains("Os.remove(file.path)") && norm.contains("Os.remove(directory.path)"), "exact cleanup calls")
+        need(norm.contains("if (gate.admit { store.containsAlias(alias) }) return false"), "alias precheck")
+        need(norm.contains("return try { gate.admit { tampered.doFinal(sealed) }.fill(0); false } catch (_: AEADBadTagException) { true }"), "wrong aad")
+        need(norm.contains("fixture.contentEquals(read.bytes)"), "fixture equality")
+        need(norm.contains("if (!gate.admit { directory.mkdir() }) return false\ndirectoryOwned = true"), "directory ownership")
+
+        // Files: one random directory under the given parent, and the two record names inside it.
+        need(Regex("""\bFile\(([^)]*)\)""").findAll(text).map { it.groupValues[1] }.toList().sorted() ==
+            listOf("directory, name", "parent, \"yajarvis-preflight-\$id\"").sorted(), "file expressions")
+        need("const val RECORD = \"vault.ready\"" in lines, "record name")
+
+        // Each platform call of the business steps is on a line that the gate admits.
+        val steps = norm.substringAfter("override fun checkKey(gate: ReadinessGate): Boolean {", "").substringBefore("override fun cleanup(")
+        need(steps.isNotEmpty(), "business steps")
+        val tokens = listOf("getInstance(", "load(", "containsAlias(", ".init(", "generateKey(", "getKey(", "encoded", "updateAAD(", "doFinal(", ".iv", "mkdir(", "prepare(", "replace(", "read(")
+        for (line in steps.lines()) for (token in tokens) {
+            if (line.contains(token) && !line.contains("gate.admit {")) out += "not admitted: $token"
+        }
+
+        // The caller owns the worker: no own worker, no wait primitive.
+        for (word in listOf("Thread", "Executor", "CountDownLatch", "Future", ".start()", "AtomicReference", "synchronized")) {
+            need(!text.contains(word), "uses '$word'")
+        }
+        return out
     }
 
     /** YJ-185: a key is made only by seal, only for an alias that does not exist yet; open never makes a key. */
@@ -114,8 +234,8 @@ class AndroidVaultSourcePolicyTest {
         val crypto = listOf("javax.crypto", "AndroidKeyStore", "KeyGenParameterSpec", "java.security.KeyStore")
         val system = listOf("android.system", "Os.")
         for ((name, text) in src) {
-            if (name != "AndroidKeystoreSlotCipher.kt") for (word in crypto) assertFalse("$name contains '$word'", text.contains(word))
-            if (name != "AndroidDurableFiles.kt") for (word in system) assertFalse("$name contains '$word'", text.contains(word))
+            if (name != "AndroidKeystoreSlotCipher.kt" && name != "LocalReadiness.kt") for (word in crypto) assertFalse("$name contains '$word'", text.contains(word))
+            if (name != "AndroidDurableFiles.kt" && name != "LocalReadiness.kt") for (word in system) assertFalse("$name contains '$word'", text.contains(word))
         }
         val cipher = src.getValue("AndroidKeystoreSlotCipher.kt")
         for (word in listOf("BLOCK_MODE_GCM", "ENCRYPTION_PADDING_NONE", "setRandomizedEncryptionRequired(true)", "KEY_BITS = 256", "TAG_BITS = 128")) {

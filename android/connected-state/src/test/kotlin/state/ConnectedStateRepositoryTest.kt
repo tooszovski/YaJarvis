@@ -206,6 +206,23 @@ class ConnectedStateRepositoryTest {
         assertSame(before, h.repo.snapshot())
         assertTrue(h.announced.isEmpty())
         assertTrue(h.store.commits.isEmpty())
+        // YJ-172: an exhausted generation never reaches the durable floor either.
+        assertTrue(h.store.fences.isEmpty())
+        assertFalse(h.store.holdsStage(staged))
+    }
+
+    @Test
+    fun terminalCredentialGenerationIsRefusedBeforeReservation() {
+        val h = Harness(mapOf(YANDEX to CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, Long.MAX_VALUE - 1)))
+        h.announced.clear()
+        val before = h.repo.snapshot()
+        val staged = h.store.stage(YANDEX, "boundary-canary")
+        assertRefused(MutationRefusal.GENERATION_EXHAUSTED, h.repo.replaceCredential(staged))
+        assertRefused(MutationRefusal.GENERATION_EXHAUSTED, h.repo.removeCredential(YANDEX))
+        assertSame(before, h.repo.snapshot())
+        assertTrue(h.store.fences.isEmpty())
+        assertTrue(h.store.commits.isEmpty())
+        assertTrue(h.announced.isEmpty())
         assertFalse(h.store.holdsStage(staged))
     }
 

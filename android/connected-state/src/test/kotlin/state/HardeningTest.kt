@@ -206,6 +206,8 @@ class HardeningTest {
         assertSame(opened, h.repo.snapshot())
         assertTrue(h.announced.isEmpty())
         assertTrue(h.store.commits.isEmpty())
+        // YJ-172: no floor reservation either, so the hidden durable floor never moves.
+        assertTrue(h.store.fences.isEmpty())
         // The other slots keep their policy.
         assertReceipt<MutationReceipt.Applied>(h.replace(OPENAI_KEY, "canary-openai-1"))
     }
@@ -446,12 +448,16 @@ class HardeningTest {
         assertEquals("canary-yandex-1", next.transport.sent.last().canary)
     }
 
+    /**
+     * YJ-172 inverts the YJ-157 test of the same point. Before YJ-172 the fence was in RAM only and the old key came
+     * back after this death (YJ-168 F6). Now the durable floor is written before the fence is published.
+     */
     @Test
-    fun aProcessDeathBetweenTheFenceAndTheCommitKeepsTheOldDurableStateAndNoStage() {
+    fun aProcessDeathBetweenTheFenceAndTheCommitNeverRestoresTheOldValue() {
         val h = Harness()
         assertReceipt<MutationReceipt.Applied>(h.replace(OPENAI_KEY, "canary-openai-1"))
         var afterDeath: FakeCredentialStore? = null
-        // The fence is published and announced; the process dies before the store commit starts.
+        // The durable floor is written, the fence is published and announced; the process dies before the commit.
         h.store.onCommit = { _, _ -> if (afterDeath == null) afterDeath = h.store.restart() }
         val doomed = h.store.stage(OPENAI_KEY, "canary-openai-2")
         h.repo.replaceCredential(doomed)
@@ -459,16 +465,18 @@ class HardeningTest {
 
         val next = Harness(store = durable)
         assertReceipt<MutationReceipt.Applied>(next.openReceipt)
-        // The store never held the new generation, so the new process starts from the old durable one.
-        assertEquals(CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 1), next.repo.snapshot().credential(OPENAI_KEY))
+        // The durable floor is 2 and the value record is 1: the old key is a tombstone, the floor is known.
+        assertEquals(CredentialState(CredentialStatus.STORAGE_UNAVAILABLE, 2), next.repo.snapshot().credential(OPENAI_KEY))
         assertFalse(next.repo.snapshot().floorUnknown(OPENAI_KEY))
         assertNull(durable.stagedId(OPENAI_KEY))
         assertRefused(MutationRefusal.STAGE_UNKNOWN, next.repo.replaceCredential(doomed))
-        assertEquals("canary-openai-1", durable.leased(OPENAI_KEY, 1))
+        assertNull(durable.leased(OPENAI_KEY, 1))
+        assertNull(durable.leased(OPENAI_KEY, 2))
         // The next replacement continues above the durable floor.
         assertReceipt<MutationReceipt.Applied>(next.replace(OPENAI_KEY, "canary-openai-3"))
-        assertEquals(listOf(OPENAI_KEY to CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 2)), durable.commits)
-        assertEquals("canary-openai-3", durable.leased(OPENAI_KEY, 2))
+        assertEquals(listOf(OPENAI_KEY to CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 3)), durable.commits)
+        assertEquals("canary-openai-3", durable.leased(OPENAI_KEY, 3))
+        assertNull(durable.leased(OPENAI_KEY, 1))
     }
 
     @Test

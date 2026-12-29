@@ -5,7 +5,7 @@ Pure JVM state writer for the connected build: Yandex scenarios (YJ-052) and the
 - No Android code, no network, no HTTP client, no credential value, no platform key storage, no persistence, no new dependency.
 - Registered in `android/settings.gradle.kts` (YJ-127). Its only dependency is `:remote-contract`. No app module depends on it, so the offline APK does not link it. `app/panel_gate.py` scans a fixed module list that does not include it.
 
-Module graph: `:connected-state → :remote-contract`; `:app → :remote-contract`; nothing depends on `:connected-state`.
+Module graph: `:connected-state → :remote-contract`; `:app → :remote-contract`; since YJ-172 `:credential-vault → :connected-state` and `:credential-vault-android → :credential-vault`. No app module depends on any of them.
 
 ## What it does
 
@@ -31,11 +31,11 @@ This is the writer side of "The exact bound" in `android/remote-contract/README.
 
 ### Rules in the code
 
-- **Credential change in two publications.** (1) Publish the slot as `STORAGE_UNAVAILABLE` under the new generation, then announce. (2) `CredentialStore.commit`. (3) Only after a successful commit, publish the new status and announce again. A failed or throwing commit leaves the slot unavailable. There is no fallback to the old value.
+- **Credential change in two publications.** (0) Since YJ-172: `CredentialStore.reserveFloor` makes the new generation durable as the floor, before any publication (see "YJ-172 fixes"). (1) Publish the slot as `STORAGE_UNAVAILABLE` under the new generation, then announce. (2) `CredentialStore.commit`. (3) Only after a successful commit, publish the new status and announce again. A failed or throwing commit leaves the slot unavailable. There is no fallback to the old value.
 - **Yandex token change clears the scenario bindings** (`ScenarioAllowlist.forCredential`). This applies to replace, remove and reject.
 - **AI key or AI selection change** raises `AiConfiguration.generation`. The AI invalidation (`ExternalAiCoordinator.invalidate()`) drops the one-shot approval.
 - **Rejection only for the sent generation.** `rejectCredential(slot, sentGeneration)` refuses a generation that is no longer current (`STALE_GENERATION`). A late 401/403 never overwrites a newer credential.
-- **Overflow.** A version, generation or revision at `Long.MAX_VALUE` gives `GENERATION_EXHAUSTED`. Nothing is published.
+- **Overflow.** A version, generation or revision at `Long.MAX_VALUE` gives `GENERATION_EXHAUSTED`. A credential change also refuses the transition from `Long.MAX_VALUE - 1` to `Long.MAX_VALUE`. Nothing is published.
 - **Fail closed.** Before `open()`, every slot is `STORAGE_UNAVAILABLE` and every write is `NOT_OPEN`. A failing invalidation publishes a closed snapshot (all slots unavailable, AI disabled) and refuses every later write (`CLOSED`). A write from inside an invalidation callback is `BUSY`.
 - **No network under the lock.** The lock covers the publication, the invalidation calls and the local `commit`. A request in flight holds no lock of this class, so a write does not wait for it. Readers never take the lock.
 - **Model profiles stay empty.** `selectAiModel` accepts only null or an ID of `ModelRegistry.REVIEWED`, which is empty in this build.
@@ -55,6 +55,20 @@ This is the writer side of "The exact bound" in `android/remote-contract/README.
 - **M3, exact stage.** Provisioning stages a value in the store and gets a `StageId(slot, serial)`. `replaceCredential(stage)` commits exactly that stage through `CredentialStore.commitStaged(stage, generation)`. The repository checks `holdsStage(stage)` before the fence: an unknown, replaced, already applied or pre-restart stage is `Refused(STAGE_UNKNOWN)` and never fences a good credential (closes L3). A stage lost between the check and the commit fails the commit and leaves the slot fenced. Every result other than `Applied` (each refusal, a failed commit, a failed announcement, `BUSY`, `CLOSED`, `NOT_OPEN`) calls `discardStaged(stage)` before the lock is released. The port states that staged values are RAM-only, one per slot, and never survive a restart.
 - **Source gate (L7).** `SourcePolicyTest` also refuses `System.`, `Runtime.getRuntime`, `ProcessBuilder`, `kotlin.io`, `File`, `reflect`, `Class.forName`, `Preferences`, `DataStore`, `Serializable`, `toCharArray` and `toByteArray` in the main sources.
 
+### YJ-172 fixes (F6 durable fence, C2 review L1, L3, L6)
+
+- **F6, durable floor before publication.** `CredentialStore.reserveFloor(slot, generation)` is the first step of each replacement, removal and rejection. The repository publishes and announces nothing before the store answers:
+  - `DURABLE`: the old flow (fence published and announced, commit, new status published and announced).
+  - `NOT_WRITTEN` (the store is sure that nothing changed): `Refused(FENCE_NOT_WRITTEN)`, no publication, the old value stays usable, a later attempt may try again.
+  - `UNCERTAIN` or an exception: `Failed(FENCE_UNCERTAIN)`. The slot is published `STORAGE_UNAVAILABLE` at the new generation with `floorUnknown` true and is announced. Every later replacement, removal and `recoverCredentialFloor` of that slot is refused in this process, without a store call. After a restart the durable state decides: the old value (no change was acknowledged) or a tombstone.
+- **Crash rule in the port.** A commit writes only at the reserved floor. After a restart a value is reported and leased only when its record has exactly the generation of the durable floor; a record below the floor, a missing record under a floor above 0, or a damaged record is `STORAGE_UNAVAILABLE` at the floor. So a process death between the fence and the commit no longer brings the old value back. `HardeningTest.aProcessDeathBetweenTheFenceAndTheCommitNeverRestoresTheOldValue` inverts the YJ-157 test that recorded the gap.
+- **L1.** The stage discard of `write()` is in a `finally` block, so a JVM `Error` from the store or a target still discards the stage.
+- **L3.** `StageId.serial` must not repeat across a restart (a new serial base for each process), and a caller must never keep a stage ID across a process death.
+- **L6.** The `loadStatus` KDoc says that a lost record is reported with a negative generation, never left out.
+- **Fake.** `FakeCredentialStore` now models two separate durable records for each slot (floor and value), writes no tombstone on a failed commit, reports a restart as the real vault does, and has `fences`, `fenceResult`, `fenceThrows`, `uncertainFenceLands`, `onFence` and `proofRequests`.
+
+The real vault is `:credential-vault` ([README](../credential-vault/README.md)).
+
 #### Consumer changes (no consumer exists yet; nothing outside this module calls it)
 
 | Before | After |
@@ -66,6 +80,7 @@ This is the writer side of "The exact bound" in `android/remote-contract/README.
 | — | `CredentialStore.holdsStage`, `discardStaged`, `provenFloor` (default `null`: no proof) |
 | — | `ConnectedSnapshot.floorUnknown(slot)`, `recoverCredentialFloor(slot)` |
 | — | `MutationRefusal.STALE_CONSENT`, `FLOOR_UNKNOWN`, `STAGE_UNKNOWN` (an exhaustive `when` needs three new branches) |
+| — | YJ-172: `CredentialStore.reserveFloor` (no default), `FloorReservation`, `MutationRefusal.FENCE_NOT_WRITTEN`, `MutationFailure.FENCE_UNCERTAIN` |
 
 ## Wiring (future connected composition, not done here)
 
@@ -108,9 +123,12 @@ ai.rejectedGeneration(ask.provider)?.let { repo.rejectCredential(ask.provider.cr
 | YJ-157 M1: consent bound to the shown provider, stale or mismatched consent fails | `HardeningTest.aConsentPromptGrantsConsentOnlyForTheProviderItShows`, `aProviderChangeQueuedBeforeTheTapMakesTheShownConsentStaleForEveryPair`, `aProviderRoundTripMakesTheOldPromptStaleAlthoughTheProviderMatches`, `anAiKeyChangeAfterThePromptMakesTheConsentStale`, `aPromptOfAnotherRepositoryIsStale`, `aSecondTapWithTheSamePromptChangesNothing`, `revokingConsentNeedsNoPromptAndIsNeverRefusedForAMismatch`, `aTapQueuedWithAProviderChangeOnTheWriterNeverEnablesTheOtherProvider` |
 | YJ-157 M2: unknown floor refuses unsafe writes, recovery only with a proof | `HardeningTest.anUnknownFloorRefusesEveryCredentialWriteAndNeverReachesTheStore`, `aFloorRecoveryWithoutProofChangesNothing`, `aProvenFloorReopensTheSlotAboveIt`, `aProvenYandexFloorMovesTheAllowlistToTheNewGeneration`, `WriterIntegrationTest.oneCorruptSlot…`, `aFailedLoadRefusesEveryWriteUntilRestart` |
 | YJ-157 M3: exact stage ID, discard on every non-applied path | `HardeningTest.aReplacementCommitsExactlyItsStage`, `aSecondStageBeforeTheCommitNeverChangesTheCommittedValue`, `aStageReplacedDuringTheCommitFailsClosedAndCommitsNeitherValue`, `aReplacementWithoutAHeldStageNeverFencesAGoodCredential`, `aFailedCommitLeavesNoStage`, `aFailedFenceAnnouncementDiscardsTheStageBeforeAnyCommit`, `aReplacementFromInsideAnInvalidationIsBusyAndDiscardsItsStage`, `WriterIntegrationTest.aFailedLoadRefusesEveryWriteUntilRestart`, `ConnectedStateRepositoryTest.beforeOpenEverySlotIsUnavailableAndNoWriteIsAccepted`, `generationOverflowIsRefusedBeforeAnyPublication` |
-| YJ-157 process death model | `HardeningTest.aProcessDeathAfterTheStageDropsTheStagedValue`, `aProcessDeathBetweenTheFenceAndTheCommitKeepsTheOldDurableStateAndNoStage`, `aProcessDeathAfterTheCommitRestoresTheNewValueAndNoStage`, `aProcessDeathAfterAFailedCommitKeepsTheTombstoneAndNeverTheOldValue`, `aRemovalSurvivesARestartAsATombstoneAndGenerationsStayMonotonic`, `WriterIntegrationTest.aRestartAfterAFailedLoadContinuesAboveTheStoredGeneration` |
+| YJ-157 process death model | `HardeningTest.aProcessDeathAfterTheStageDropsTheStagedValue`, `aProcessDeathBetweenTheFenceAndTheCommitNeverRestoresTheOldValue` (inverted by YJ-172), `aProcessDeathAfterTheCommitRestoresTheNewValueAndNoStage`, `aProcessDeathAfterAFailedCommitKeepsTheTombstoneAndNeverTheOldValue`, `aRemovalSurvivesARestartAsATombstoneAndGenerationsStayMonotonic`, `WriterIntegrationTest.aRestartAfterAFailedLoadContinuesAboveTheStoredGeneration` |
+| YJ-172 F6: durable floor before publication, death at each point of replace, remove and reject | `DurableFenceTest.theDurableFloorIsWrittenBeforeTheFirstPublicationOfEachChange`, `aProcessDeathBeforeTheFloorIsDurableKeepsTheOldValueBecauseNothingWasAcknowledged`, `aProcessDeathAfterTheDurableFloorNeverRestoresTheOldValueForEachChange`, `aProcessDeathAfterTheCommitKeepsTheNewStateForEachChange`, `aRemovalWhoseCommitFailsStaysATombstoneAfterARestart`, `aRejectionWhoseCommitFailsNeverSendsTheRejectedTokenAgainAfterARestart` |
+| YJ-172 F6: fence not written, uncertain, thrown | `DurableFenceTest.aFloorThatIsNotWrittenChangesNothingAndTheOldValueStaysUsable`, `anUncertainFloorFailsClosedAndThisProcessNeverWritesTheSlotAgain`, `afterAnUncertainFloorTheRestartDecidesBetweenTheOldValueAndATombstone`, `aThrownReservationCountsAsUncertainAndRevokesAnApprovedLaunch` |
+| YJ-172 L1 and privacy | `DurableFenceTest.aJvmErrorInsideTheCommitStillDiscardsTheStage`, `noCanaryReachesAReceiptOrASnapshotOfTheFencePaths` |
 
-`FakeCredentialStore` models the port rules: one RAM-only stage per slot under its `StageId`, a durable floor per slot that each commit must exceed, a durable tombstone before a failed commit, `provenFloors` for recovery, and `restart()`, which gives a new store over the durable part only (no stage).
+`FakeCredentialStore` models the port rules: one RAM-only stage per slot under its `StageId`; two separate durable records per slot, the floor (`reserveFloor`) and the value (commit at exactly the reserved floor); no tombstone on a failed commit; `provenFloors` for recovery; uncertain reservations that block the slot in the process; and `restart()`, which gives a new store over the durable part only (no stage) and reports each slot as the real vault does. The real vault and its crash matrix over a simulated disk are in `:credential-vault`.
 
 The parent runs `:connected-state:test` on the pinned host. This task ran no build or test.
 
@@ -118,15 +136,11 @@ The parent runs `:connected-state:test` on the pinned host. This task ran no bui
 
 ### Durable vault (C3)
 
-- **No real credential store.** `CredentialStore` is a port. There is no platform key storage, envelope, no-backup file, atomic file replace or crash recovery. The store must also offer the atomic `valueIfGeneration` lease to the transport; only the fake does that.
-- **Durable fence (F6).** The fence is in RAM. A process death before `commit` completes restores the old value at restart unless the vault writes a durable tombstone with the new generation first.
-- **Durable removal fence.** A process death after the fence of a removal but before its commit brings the removed value back at restart; the owner never got `Applied`. The vault closes this with a durable tombstone before the commit.
-- **Generation floor.** `commit` and `commitStaged` must refuse a generation that is not above the highest durable one for the slot. This module cannot check it; since YJ-157 it never proposes a generation for a slot with an unknown floor.
-- **Corrupt-slot report.** `loadStatus` must report a corrupt slot as `STORAGE_UNAVAILABLE` with its floor from the envelope header, a negative generation when the floor is unknown, and throw only when the whole store is unreadable.
-- **Proven floor.** `provenFloor` must return a value only from a durable record that is independent of the corrupt slot (for example a separate monotonic counter). The default returns `null`, so a slot with an unknown floor stays refused until a restart reports a floor.
-- **Stage rules.** The vault must keep staged values in RAM only, one per slot, return a unique `StageId` serial (also across restarts if it can), destroy the stage on each `commitStaged` and `discardStaged`, and never report a stage from `loadStatus`.
-- **Erase of a corrupt slot with an unknown floor.** Refused in this module. A vault-level erase that also resets the floor record is a C3 decision.
-- **Writer thread (F7).** `commit` runs under the writer lock. The composition must call the writer from one dedicated `state-writer` thread, never from the main thread or the network worker.
+YJ-172 adds the vault in `:credential-vault` (engine, host tests) and `:credential-vault-android` (platform adapters, compile only). The port rules above (F6 floor, crash rule, corrupt-slot report, proven floor, stage rules) are implemented there; see its README for the crash matrix and the open platform gates. Still open here:
+
+- **Erase of a corrupt slot with an unknown floor.** Refused in this module and not offered by the vault. Such a slot stays refused until a manual reset of the app data. An erase that also sets a new floor is an owner decision.
+- **Writer thread (F7).** The floor write, the commit and the platform key store work run under the writer lock. The composition must call the writer from one dedicated `state-writer` thread, never from the main thread or the network worker. There is no time limit for a store call under the lock.
+- **Fence before revocation.** The durable floor is written before the RAM fence is announced, so revocation of an in-flight approval waits for one durable write. The store refuses new leases of the slot from the start of `reserveFloor`; a lease taken before it is stopped at its permit, as before.
 
 ### Runtime callers (C5, C8)
 

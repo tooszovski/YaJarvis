@@ -33,9 +33,9 @@ class PanelAssetsTest {
      * file. The pins identify the exact reviewed bytes.
      */
     private val pinnedSha256 = mapOf(
-        "/index.html" to "100d85b220988f9b889bc097b43481ab408401d8fa4ff32728b5e631472ac7f9",
-        "/panel.css" to "27f60e24856b8b33e99706bc38cf368a5086ef51427ec11963351089083950cf",
-        "/panel.js" to "65e66475ba3394bf9fc4fa383cc8707a78647f036cc7427e8bd7716dc6826c90"
+        "/index.html" to "3ae68374eec1222c945e47588680f36098788b11bc12f86698d4b81195767165",
+        "/panel.css" to "e9b582a028df7db5393e494222d73ecaf7e8be227d16459f8e7d4001882f3cdb",
+        "/panel.js" to "c92def53480751aa3e3cabfa785d01f3f68a1220a81fd1c47e5dac39cdb78e23"
     )
 
     @Test

@@ -1,6 +1,7 @@
 package local.yajarvis.settings
 
-import java.io.IOException
+/** Refusal of a known invalid settings path or oversized read. */
+class SettingsReadException(message: String) : Exception(message)
 
 /** The type of one exact path, from a status call that does not follow a symbolic link. */
 enum class StorePathKind { ABSENT, REGULAR, OTHER }
@@ -116,14 +117,14 @@ class StagedSettingsStore(private val ops: SettingsFileOps, private val fileName
     @Synchronized
     override fun read(): String? {
         for (side in sideNames) {
-            if (ops.kind(side) != StorePathKind.ABSENT) throw IOException("settings side file")
+            if (ops.kind(side) != StorePathKind.ABSENT) throw SettingsReadException("settings side file")
         }
         return when (ops.kind(fileName)) {
             StorePathKind.ABSENT -> null
-            StorePathKind.OTHER -> throw IOException("settings path is not a regular file")
+            StorePathKind.OTHER -> throw SettingsReadException("settings path is not a regular file")
             StorePathKind.REGULAR -> {
                 val bytes = ops.readAtMost(fileName, READ_LIMIT)
-                if (bytes.size > READ_LIMIT) throw IOException("settings read over the limit")
+                if (bytes.size > READ_LIMIT) throw SettingsReadException("settings read over the limit")
                 String(bytes, Charsets.ISO_8859_1)
             }
         }

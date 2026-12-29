@@ -22,7 +22,7 @@ class SettingsSourcePolicyTest {
     fun settingsSourcesHaveNoForbiddenReference() {
         assertTrue("Missing ${dir.absolutePath}", dir.isDirectory)
         val files = dir.walkTopDown().filter { it.isFile && it.name.endsWith(".kt") }.toList()
-        assertEquals(setOf("Settings.kt", "SettingsRepository.kt", "DisplayPreferences.kt"), files.map { it.name }.toSet())
+        assertEquals(setOf("Settings.kt", "SettingsRepository.kt", "DisplayPreferences.kt", "StagedSettingsStore.kt"), files.map { it.name }.toSet())
         for (file in files) {
             val text = file.readText()
             for (word in forbidden) assertFalse("${file.name} names $word", text.contains(word, ignoreCase = true))

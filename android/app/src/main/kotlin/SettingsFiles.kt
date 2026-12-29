@@ -9,7 +9,7 @@ import java.io.FileDescriptor
 import java.io.IOException
 import local.yajarvis.settings.SettingsAvailability
 import local.yajarvis.settings.SettingsFileOps
-import local.yajarvis.settings.SettingsRegistry
+import local.yajarvis.settings.DisplayPreferences
 import local.yajarvis.settings.SettingsRepository
 import local.yajarvis.settings.StagedFile
 import local.yajarvis.settings.StagedSettingsStore
@@ -29,7 +29,7 @@ import local.yajarvis.settings.StorePathKind
 
 /** The registry keys that the app wires (gate A1). The native screen and the panel use exactly this value. */
 internal val WIRED_SETTINGS: SettingsAvailability =
-    SettingsAvailability.of(listOf(SettingsRegistry.TEXT_SCALE, SettingsRegistry.DIGITS_ROW))
+    SettingsAvailability.of(DisplayPreferences.KEYS)
 
 /** The process-wide settings owner. Built once from the application context, on the first call. */
 internal object AppSettings {

@@ -5,8 +5,9 @@ package local.yajarvis.settings
  * - [read] returns the stored text, or null when nothing is stored. It reads at most
  *   [SettingsCodec.MAX_CHARS] + 1 characters; a longer file is returned as that bounded prefix (decode rejects it).
  *   An I/O failure is an exception (for example `IOException`), never null: null means "no file".
- * - [write] replaces the stored text atomically (temporary file, then rename) and returns true only after the
- *   new text is durable. On false or on an exception the old text must stay.
+ * - [write] replaces the stored text atomically (temporary file, then rename) and returns true only after a checked
+ *   commit makes the new text visible. Durability across power loss also requires directory sync; the
+ *   store may report a committed but unsynced directory separately. On false or on an exception the old text must stay.
  * The repository catches each [Exception] of both calls and keeps neither the exception nor its message.
  *
  * Bounded work (YJ-080 N6). The repository calls [write] while it holds its update lock, and the panel calls

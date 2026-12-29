@@ -129,7 +129,7 @@ class StagedSettingsStoreTest {
                 val ops = if (target) withOld() else FakeOps()
                 ops.files[side] = byteArrayOf(1, 2, 3)
                 val store = StagedSettingsStore(ops, NAME)
-                assertThrows(side, IOException::class.java) { store.read() }
+                assertThrows(side, SettingsReadException::class.java) { store.read() }
                 assertEquals(side, StoreWrite.REFUSED_PATH, store.commit(NEW))
                 assertFalse(side, store.write(NEW))
                 assertArrayEquals(side, byteArrayOf(1, 2, 3), ops.files[side])
@@ -142,7 +142,7 @@ class StagedSettingsStoreTest {
     @Test fun aTargetThatIsNotARegularFileIsNeverReplaced() {
         val ops = FakeOps().apply { others += NAME }
         val store = StagedSettingsStore(ops, NAME)
-        assertThrows(IOException::class.java) { store.read() }
+        assertThrows(SettingsReadException::class.java) { store.read() }
         assertEquals(StoreWrite.REFUSED_PATH, store.commit(NEW))
         assertEquals(emptyList<String>(), ops.effects)
     }
@@ -245,7 +245,7 @@ class StagedSettingsStoreTest {
         assertEquals(StoreWrite.REFUSED_PATH, store.commit(NEW))
         assertEquals(emptyList<String>(), ops.effects)
         assertTrue(STAGING in ops.files)
-        assertThrows(IOException::class.java) { StagedSettingsStore(ops, NAME).read() }
+        assertThrows(SettingsReadException::class.java) { StagedSettingsStore(ops, NAME).read() }
         assertOld(ops)
     }
 

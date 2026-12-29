@@ -39,6 +39,11 @@ import local.yajarvis.session.BackgroundMicProbe
 import local.yajarvis.session.Clarifier
 import local.yajarvis.session.CommandResult
 import local.yajarvis.session.Event
+import local.yajarvis.session.ForegroundWake
+import local.yajarvis.session.ForegroundWakeResult
+import local.yajarvis.session.ForegroundWakeStage
+import local.yajarvis.session.ForegroundWakeState
+import local.yajarvis.session.ForegroundWakeStop
 import local.yajarvis.session.LeaveEvidence
 import local.yajarvis.session.Operation
 import local.yajarvis.session.OwnerAttestation
@@ -118,6 +123,14 @@ class MainActivity : ComponentActivity() {
     private lateinit var probe: BackgroundMicProbe
     private var probeState by mutableStateOf(ProbeState())
     private var probeWatch: AutoCloseable? = null
+
+    /**
+     * The process-wide foreground wake check (YJ-150). This Activity forwards one explicit tap and every lifecycle
+     * stop; nothing here starts it by itself. It uses no service and no notification.
+     */
+    private lateinit var screenWake: ForegroundWake
+    private var screenWakeState by mutableStateOf(ForegroundWakeState())
+    private var screenWakeWatch: AutoCloseable? = null
     private var now by mutableStateOf(0L)
     private val ticker = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
@@ -230,6 +243,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // The same wake port as the probe. Recreation only reads the state; nothing starts here.
+        screenWake = AudioRuntime.foregroundWake(this) { wakeRecognition(this) }
+        screenWakeWatch = screenWake.watch {
+            // The watchdog alarms change the state on their own thread.
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                screenWakeState = it
+                enforceSettings()
+            } else {
+                ticker.post {
+                    if (destroyed) return@post
+                    screenWakeState = screenWake.state
+                    enforceSettings()
+                }
+            }
+        }
         setContent {
             BackHandler(enabled = audioScreen || state.operation != null || state.releasing) {
                 // Back on the command screen ends the local timer and the proposal, also when it only stops a run.
@@ -240,6 +268,10 @@ class MainActivity : ComponentActivity() {
             // Composed later, so it wins: Back stops an active background probe first. During its release it does
             // nothing. After an unconfirmed release it ends the process, as the watchdog would.
             BackHandler(enabled = probeState.active) { probe.stopActive(ProbeResult.BACK) }
+            // YJ-150: Back stops an active foreground wake check and keeps its status on the screen. During its
+            // release it waits; after an unconfirmed release it ends the process. The probe and this check never
+            // run together (one gate), so the two handlers are never enabled at the same time.
+            BackHandler(enabled = screenWakeState.active) { screenWake.stop(ForegroundWakeStop.BACK) }
             // Composed last, so it wins while the settings are shown: Back closes the panel, then the settings.
             BackHandler(enabled = settingsScreen) {
                 if (panel != null) closePanel(PanelEnd.BACK) else closeSettings()
@@ -267,7 +299,8 @@ class MainActivity : ComponentActivity() {
                 return@setContent
             }
             val actions = ProbeActions(::startDry, ::confirmProbe, ::startCapture, ::stopProbe, ::attestProbe, ::startWake)
-            AudioScreen(state, granted, BuildConfig.VERSION_NAME, probeState, now, actions, ::dispatch, ::closeProcess,
+            val wake = ScreenWakeView(screenWakeState, screenWake.available, ::startScreenWake, ::stopScreenWake)
+            AudioScreen(state, granted, BuildConfig.VERSION_NAME, probeState, wake, now, actions, ::dispatch, ::closeProcess,
                 ::leaveAudio, display) {
                 getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("YaJarvis", state.summary(BuildConfig.VERSION_NAME)))
@@ -287,6 +320,8 @@ class MainActivity : ComponentActivity() {
 
     /** Leaving the audio screen revokes the idle owner checks and the wake admission: a return needs a new chain. */
     private fun leaveAudio() {
+        // An active foreground wake check stops first and keeps its release status on this screen.
+        if (screenWake.state.active) return screenWake.stop(ForegroundWakeStop.LEFT_SCREEN)
         probe.revokeIdleGate()
         audioScreen = false
         syncCommands()
@@ -294,7 +329,8 @@ class MainActivity : ComponentActivity() {
 
     /** The command screen is selected, resumed and focused, and no background probe is active. */
     private fun commandScreenShown() =
-        !destroyed && !audioScreen && !settingsScreen && resumed && focused && !probeState.active
+        !destroyed && !audioScreen && !settingsScreen && resumed && focused && !probeState.active &&
+            !screenWakeState.active
 
     /**
      * The settings admission, checked on each open, each native write, each panel open and each panel reply:
@@ -302,7 +338,7 @@ class MainActivity : ComponentActivity() {
      * release) and no background probe, active or unreleased.
      */
     private fun settingsAdmitted() = !destroyed && visible() && focused && !audioScreen && state.idle &&
-        !probeState.active && !probeState.blocked
+        !probeState.active && !probeState.blocked && !screenWakeState.active && !screenWakeState.blocked
 
     /**
      * An explicit tap on "Настройки". The command screen leaves the coordinator first, so a local timer and a
@@ -465,6 +501,20 @@ class MainActivity : ComponentActivity() {
         launchProbe(generation, BackgroundMicService.wakeIntent(this, generation))
     }
 
+    /**
+     * YJ-150: one foreground wake check from an explicit tap on the visible, focused audio screen. Not after a
+     * permission result, a navigation, a launch, a recreation or a notification: only this handler calls
+     * [ForegroundWake.start]. A missing RECORD_AUDIO is requested and a new tap is needed. No notification
+     * permission and no service: the check runs only while this screen is shown.
+     */
+    private fun startScreenWake() {
+        if (destroyed || !audioScreen || settingsScreen || !state.idle || probeState.active) return
+        if (!allowed()) return request.launch(Manifest.permission.RECORD_AUDIO)
+        screenWake.start(visible() && focused, allowed())
+    }
+
+    private fun stopScreenWake() = screenWake.stop(ForegroundWakeStop.USER)
+
     private fun launchProbe(generation: Long, intent: Intent) {
         val started = try {
             startService(intent) != null
@@ -486,6 +536,7 @@ class MainActivity : ComponentActivity() {
         // A TTS or other run of this session gets its cancel before the process ends.
         session.close()
         probe.lockWake()
+        screenWake.stop(ForegroundWakeStop.LEFT_SCREEN)
         finishAndRemoveTask()
         Process.killProcess(Process.myPid())
     }
@@ -550,6 +601,8 @@ class MainActivity : ComponentActivity() {
             syncCommands()
             return
         }
+        // YJ-150: any other window (shade, dialog, volume UI) ends the foreground wake check and drops a detection.
+        screenWake.stop(ForegroundWakeStop.LEFT_SCREEN)
         // Any other window ends the settings and the panel; nothing of them is restored on return.
         closeSettings()
         // Any other window (shade, permission dialog, system UI) leaves the command screen first.
@@ -561,6 +614,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         resumed = false
+        // YJ-150: first, so no chunk after the pause reaches the recognizer.
+        screenWake.stop(ForegroundWakeStop.LEFT_SCREEN)
         ticker.removeCallbacks(tick)
         closeSettings()
         leaveCommands()
@@ -577,6 +632,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        screenWake.stop(ForegroundWakeStop.LEFT_SCREEN)
         closeSettings()
         leaveCommands()
         probe.leaving()
@@ -606,6 +662,10 @@ class MainActivity : ComponentActivity() {
         destroyed = true
         probeWatch?.close()
         probeWatch = null
+        // A recreation or a finish ends the foreground wake check; the new instance starts nothing.
+        screenWake.stop(ForegroundWakeStop.LEFT_SCREEN)
+        screenWakeWatch?.close()
+        screenWakeWatch = null
         // A finishing owner locks the wake gate; a recreation keeps it, but the owner checks on the screen start empty.
         if (isFinishing) probe.lockWake()
         session.close()
@@ -620,6 +680,14 @@ private class ProbeActions(
     val stop: () -> Unit,
     val attest: (OwnerAttestation) -> Unit,
     val wake: () -> Unit
+)
+
+/** YJ-150: what the audio screen shows of the foreground wake check, and its two taps. */
+private class ScreenWakeView(
+    val state: ForegroundWakeState,
+    val available: Boolean,
+    val start: () -> Unit,
+    val stop: () -> Unit
 )
 
 /** The saved-state key of the screen choice. The only saved value. */
@@ -785,6 +853,89 @@ private fun WakeGatePanel(probe: ProbeState, now: Long, idle: Boolean, actions: 
     }
 }
 
+private const val SCREEN_WAKE_INFO = "Проверка слова «джарвис» только на этом экране, по одному нажатию, до 30 с " +
+    "вместе с проверкой модели. Распознаётся офлайн только одно слово: без записи, без распечатки, без команд, без " +
+    "звука в ответ, без сети, без уведомления и без фоновой работы. Это не постоянное прослушивание: после " +
+    "обнаружения или срока проверка заканчивается и сама не повторяется. Точность не измерена."
+
+private const val SCREEN_WAKE_STOPS = "Остановят проверку: «Стоп», Back, уход с экрана (Home, шторка, диалог, " +
+    "выключение экрана), mute, отзыв доступа к микрофону, смена устройства ввода и неизвестное состояние записи."
+
+private const val SCREEN_WAKE_UNRELEASED = "Микрофон или распознаватель не освобождены. Результат не засчитан, " +
+    "новые запуски заблокированы. Приложение закроется само через несколько секунд; «Стоп» закрывает его сразу."
+
+/** The caption of the audio screen while a foreground wake check runs. */
+private fun screenWakeCaption(stage: ForegroundWakeStage): String = when (stage) {
+    ForegroundWakeStage.IDLE -> "Готов"
+    ForegroundWakeStage.PREPARING -> "Слово «джарвис» · Подготовка проверки…"
+    ForegroundWakeStage.LISTENING -> "Слово «джарвис» · слушаю…"
+    ForegroundWakeStage.RELEASING -> "Освобождаю микрофон и распознаватель…"
+    ForegroundWakeStage.UNRELEASED -> "Микрофон не освобождён"
+}
+
+/** The result line. Only [ForegroundWakeResult.DETECTED] says that the word was heard. */
+private fun screenWakeOutcome(result: ForegroundWakeResult): String = when (result) {
+    ForegroundWakeResult.READY -> "Готов"
+    ForegroundWakeResult.DETECTED -> "Обнаружено «джарвис» · проверка завершена, микрофон и распознаватель освобождены"
+    ForegroundWakeResult.NOT_DETECTED -> "«Джарвис» не обнаружен за 30 с · проверка завершена"
+    ForegroundWakeResult.STOPPED -> "Остановлено"
+    ForegroundWakeResult.BACK -> "Остановлено кнопкой Back"
+    ForegroundWakeResult.LEFT_SCREEN -> "Экран покинут · проверка остановлена, результат не засчитан"
+    ForegroundWakeResult.MIC_PERMISSION -> "Нет доступа к микрофону"
+    ForegroundWakeResult.MUTED -> "Система сообщает mute микрофона"
+    ForegroundWakeResult.SILENCED -> "Система заглушила запись приложения"
+    ForegroundWakeResult.ROUTE_CHANGED -> "Сменилось устройство ввода"
+    ForegroundWakeResult.SCREEN_OFF -> "Экран выключен"
+    ForegroundWakeResult.UNKNOWN_STATE -> "Состояние записи неизвестно · проверка остановлена"
+    ForegroundWakeResult.ZERO_PCM -> "Только нули · причина неизвестна"
+    ForegroundWakeResult.NO_FRAMES -> "Нет кадров"
+    ForegroundWakeResult.OVERRUN -> "Проверка не завершилась сама к сроку · это не успех"
+    ForegroundWakeResult.BUSY -> "Идёт другая операция. Повтори позже."
+    ForegroundWakeResult.UNAVAILABLE -> "Проверка слова недоступна · модель, распознаватель или его ответ не прошли проверку"
+    ForegroundWakeResult.ERROR -> "Ошибка аудио"
+    ForegroundWakeResult.RELEASE_FAILED -> "Микрофон не освобождён"
+}
+
+/** The idle part: the explanation, the last result and the one start button. */
+@Composable
+private fun ScreenWakeIdle(wake: ScreenWakeView, granted: Boolean, enabled: Boolean) {
+    Text("Слово «джарвис» · только на экране", color = MaterialTheme.colorScheme.primary)
+    Text(SCREEN_WAKE_INFO, Modifier.widthIn(max = 740.dp))
+    if (wake.state.result != ForegroundWakeResult.READY) Text(screenWakeOutcome(wake.state.result))
+    if (!wake.available) {
+        Text(screenWakeOutcome(ForegroundWakeResult.UNAVAILABLE))
+        return
+    }
+    // A hint only: the Activity checks the visible screen, the focus, the idle state and the permission on the tap.
+    Button(wake.start, Modifier.heightIn(min = 56.dp), enabled = enabled && !wake.state.blocked) {
+        Text(if (granted) "Проверить «джарвис» на экране · до 30 с" else "Разрешить микрофон")
+    }
+}
+
+/** The whole screen body while a check runs: the active status and Stop, nothing else to tap. */
+@Composable
+private fun ScreenWakeActive(wake: ScreenWakeView, now: Long) {
+    val state = wake.state
+    val seconds = ((state.deadline - now).coerceAtLeast(0) + 999) / 1000
+    when (state.stage) {
+        ForegroundWakeStage.PREPARING ->
+            Text("Подготовка проверки · осталось $seconds с. Скажи слово после надписи «слушаю».")
+        ForegroundWakeStage.LISTENING -> Text("Слушаю · скажи «джарвис» один раз · осталось $seconds с")
+        ForegroundWakeStage.RELEASING -> Text("Останавливаю · результат не засчитан")
+        ForegroundWakeStage.UNRELEASED -> Text(SCREEN_WAKE_UNRELEASED)
+        ForegroundWakeStage.IDLE -> Unit
+    }
+    when (state.stage) {
+        ForegroundWakeStage.UNRELEASED ->
+            Button(wake.stop, Modifier.heightIn(min = 56.dp)) { Text("Стоп · закрыть приложение") }
+        // The stop is already in progress; the button stays visible, so the owner sees that it was taken.
+        ForegroundWakeStage.RELEASING ->
+            Button({}, Modifier.heightIn(min = 56.dp), enabled = false) { Text("Стоп · останавливаю") }
+        else -> Button(wake.stop, Modifier.heightIn(min = 56.dp)) { Text("Стоп") }
+    }
+    Text(SCREEN_WAKE_STOPS, Modifier.widthIn(max = 740.dp))
+}
+
 @Composable
 private fun Check(checked: Boolean, change: (Boolean) -> Unit, label: String) {
     Row(Modifier.widthIn(max = 740.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -843,6 +994,7 @@ private fun AudioScreen(
     granted: Boolean,
     version: String,
     probe: ProbeState,
+    wake: ScreenWakeView,
     now: Long,
     actions: ProbeActions,
     send: (Event) -> Unit,
@@ -852,7 +1004,8 @@ private fun AudioScreen(
     copy: () -> Unit
 ) {
     val idle = state.idle
-    val caption = when (state.operation) {
+    val waking = wake.state.active
+    val caption = if (waking) screenWakeCaption(wake.state.stage) else when (state.operation) {
         Operation.MIC -> "Проверяю микрофон…"
         Operation.TONE -> "Воспроизвожу тон…"
         Operation.SPEECH, Operation.TEXT -> phase(state.phase)
@@ -873,35 +1026,42 @@ private fun AudioScreen(
             ) {
                 Text("Джарвис   /   Аудио $version", color = MaterialTheme.colorScheme.primary)
                 Text(caption, style = MaterialTheme.typography.headlineMedium)
-                // The background probe owns the shared gate while it is active; MIC and TONE would only get BUSY.
-                if (idle && !probe.active) {
-                    Button({ send(Event.Mic(granted)) }, Modifier.heightIn(min = 56.dp)) {
-                        Text(if (granted) "Проверить микрофон · 3 с" else "Разрешить микрофон")
+                // YJ-150: while the foreground wake check runs, the screen shows only its status and Stop.
+                if (waking) {
+                    ScreenWakeActive(wake, now)
+                } else {
+                    // The background probe owns the shared gate while it is active; MIC and TONE would only get BUSY.
+                    if (idle && !probe.active) {
+                        Button({ send(Event.Mic(granted)) }, Modifier.heightIn(min = 56.dp)) {
+                            Text(if (granted) "Проверить микрофон · 3 с" else "Разрешить микрофон")
+                        }
+                        OutlinedButton({ send(Event.Tone) }) { Text("Проиграть тон") }
+                        // Two explicit taps: the silent capability check, then the fixed phrase only after an eligible check.
+                        // No microphone permission is requested for TTS; nothing plays by itself.
+                        OutlinedButton({ send(Event.TtsCheck) }) { Text("Проверить TTS · без звука") }
+                        OutlinedButton({ send(Event.TtsPlay) }, enabled = state.ttsEligible) {
+                            Text("Произнести тестовую фразу")
+                        }
+                        // A separate action of this screen; it does not use or open the background wake gate below.
+                        ScreenWakeIdle(wake, granted, enabled = idle && !probe.active)
+                    } else if (state.operation != null) {
+                        Button({ send(Event.Interrupt(Stop.USER)) }, Modifier.heightIn(min = 56.dp)) {
+                            Text("Стоп")
+                        }
+                    } else if (state.blocked) {
+                        // Also during an inherited release that never ends: closing the process is the only recovery.
+                        Text(BLOCKED)
+                        Button(exit, Modifier.heightIn(min = 56.dp)) { Text("Закрыть приложение") }
                     }
-                    OutlinedButton({ send(Event.Tone) }) { Text("Проиграть тон") }
-                    // Two explicit taps: the silent capability check, then the fixed phrase only after an eligible check.
-                    // No microphone permission is requested for TTS; nothing plays by itself.
-                    OutlinedButton({ send(Event.TtsCheck) }) { Text("Проверить TTS · без звука") }
-                    OutlinedButton({ send(Event.TtsPlay) }, enabled = state.ttsEligible) {
-                        Text("Произнести тестовую фразу")
+                    val report = state.tts
+                    if (report != null && state.operation == null && !state.releasing) Text("TTS · ${report.summary()}")
+                    TextButton(copy, enabled = state.operation == null && !state.releasing) { Text("Скопировать статус · ${state.summary(version)}") }
+                    Text("Без сохранения звука. Проверка микрофона без распознавания.")
+                    if (state.operation == null && (!state.releasing || probe.active)) {
+                        ProbePanel(probe, now, idle = idle, actions = actions)
                     }
-                } else if (state.operation != null) {
-                    Button({ send(Event.Interrupt(Stop.USER)) }, Modifier.heightIn(min = 56.dp)) {
-                        Text("Стоп")
-                    }
-                } else if (state.blocked) {
-                    // Also during an inherited release that never ends: closing the process is the only recovery.
-                    Text(BLOCKED)
-                    Button(exit, Modifier.heightIn(min = 56.dp)) { Text("Закрыть приложение") }
+                    if (state.operation == null && !state.releasing && !probe.active) TextButton(commands) { Text("К командам") }
                 }
-                val report = state.tts
-                if (report != null && state.operation == null && !state.releasing) Text("TTS · ${report.summary()}")
-                TextButton(copy, enabled = state.operation == null && !state.releasing) { Text("Скопировать статус · ${state.summary(version)}") }
-                Text("Без сохранения звука. Проверка микрофона без распознавания.")
-                if (state.operation == null && (!state.releasing || probe.active)) {
-                    ProbePanel(probe, now, idle = idle, actions = actions)
-                }
-                if (state.operation == null && !state.releasing && !probe.active) TextButton(commands) { Text("К командам") }
             }
         }
     }

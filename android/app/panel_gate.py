@@ -51,7 +51,7 @@ TRANSPORT_FREE = {APP + n for n in ('SettingsFiles.kt', 'SettingsScreen.kt', 'Lo
 VOICE_MODULES = ('audio', 'speech')
 VOICE_FILES = ['domain/src/main/kotlin/' + n for n in (
     'SpeechRecognition.kt', 'WakeRecognition.kt', 'WakeRunner.kt', 'Runner.kt', 'Session.kt',
-    'BackgroundMicRunner.kt', 'BackgroundMicSession.kt', 'TtsProbe.kt')] + \
+    'BackgroundMicRunner.kt', 'BackgroundMicSession.kt', 'TtsProbe.kt', 'ForegroundWake.kt')] + \
     [APP + n for n in ('BackgroundMicService.kt', 'BackgroundMicNotification.kt')]
 
 # Names of the panel and the settings owner. Allowed in SETTINGS_FILES only (in :app).

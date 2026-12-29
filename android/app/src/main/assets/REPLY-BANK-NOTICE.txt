@@ -1,0 +1,9 @@
+# Fixed Russian speech output (not a TTS runtime)
+
+The 164 PCM speech fragments were generated from project-authored, fixed Russian text using the native Russian voice of source-built eSpeak NG. Original eSpeak by Jonathan Duddington; eSpeak NG by its contributors. The generator is GPL-3.0-or-later, but this package contains only generated speech output, not the generator, library, voice/dictionary/phoneme database or original waveform files. No MBROLA or other voice was used.
+
+The original eSpeak creator expressly clarified use of independently generated WAV dialogue, including commercial distribution, in [July 2009 / April 2013](https://sourceforge.net/p/espeak/discussion/538920/thread/c6944a60/) and [October 2010](https://sourceforge.net/p/espeak/discussion/538920/thread/58c2e481/). The source-built generator is available from [the eSpeak NG source](https://github.com/espeak-ng/espeak-ng/tree/dd0b123d39750baf8935893ee0b63220ddaa4abb) ([generator license](https://github.com/espeak-ng/espeak-ng/blob/dd0b123d39750baf8935893ee0b63220ddaa4abb/COPYING)). The original source and generator license are not claimed to be MIT.
+
+Exact output manifest SHA256: `8ced5b7bd68b6fe2491f1d1f4a4e9f4887339485a98da8b2b8b17a60eb15ebca`. All 164 fragments passed bit-for-bit comparison with a separate phoneme data build in which newer WAV payloads were muted. The independent review verified the source/build inputs, compiled sample data, output hashes and resampling. The comparison establishes output invariance under that mutation, not that newer resources were never consulted.
+
+The finite bank supports fixed semantic clock, timer, confirmation and status phrases; it does not synthesize arbitrary text or external AI replies. All assets are signed PCM16 little-endian, mono, 24 kHz. Spoken quality and playback require physical device acceptance.

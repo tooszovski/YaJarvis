@@ -16,8 +16,8 @@ android {
         minSdk = 30
         applicationId = "local.yajarvis.kotlin"
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5"
+        versionCode = 6
+        versionName = "0.6"
     }
     buildFeatures {
         compose = true
@@ -94,3 +94,12 @@ val testPanelGate = tasks.register<Exec>("testPanelGate") {
     outputs.upToDateWhen { false }
 }
 tasks.named("check") { dependsOn(verifyPanelIsolation, testPanelGate) }
+
+// Final package verification is also run by verify-apk against the real catalog artifact.
+val testReplyBankApkGate = tasks.register<Exec>("testReplyBankApkGate") {
+    inputs.files("reply_bank_apk.py", "test_reply_bank_apk.py")
+    environment("PYTHONDONTWRITEBYTECODE", "1")
+    commandLine("python3", "-I", file("test_reply_bank_apk.py").path)
+    outputs.upToDateWhen { false }
+}
+tasks.named("check") { dependsOn(testReplyBankApkGate) }

@@ -244,10 +244,13 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = settingsScreen) {
                 if (panel != null) closePanel(PanelEnd.BACK) else closeSettings()
             }
+            // YJ-140: one read of the display settings for every screen, from the current snapshot. A native write,
+            // a panel reply and a panel close assign settingsView, so the visible screen takes the new size at once.
+            val display = CommandDisplay.of(settingsView)
             if (settingsScreen) {
                 val open = panel
                 if (open != null) {
-                    PanelScreen(open, now) { closePanel(PanelEnd.USER) }
+                    PanelScreen(open, now, display) { closePanel(PanelEnd.USER) }
                 } else {
                     SettingsScreen(settingsView, WIRED_SETTINGS, settingsRepository.loadStatus,
                         PanelGate.refusal(settingsRepository, WIRED_SETTINGS), settingsNotice, BuildConfig.VERSION_NAME,
@@ -260,12 +263,12 @@ class MainActivity : ComponentActivity() {
                     CommandActions(::confirmCommand, ::dismissCommand, ::cancelCommandTimer), edit = ::edit,
                     submit = ::submit, speak = ::speak, stop = { interrupt(Stop.USER) },
                     exit = ::closeProcess, probe = ::showAudio, settings = ::openSettings,
-                    display = CommandDisplay.of(settingsView))
+                    display = display)
                 return@setContent
             }
             val actions = ProbeActions(::startDry, ::confirmProbe, ::startCapture, ::stopProbe, ::attestProbe, ::startWake)
             AudioScreen(state, granted, BuildConfig.VERSION_NAME, probeState, now, actions, ::dispatch, ::closeProcess,
-                ::leaveAudio) {
+                ::leaveAudio, display) {
                 getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("YaJarvis", state.summary(BuildConfig.VERSION_NAME)))
                 Toast.makeText(this, "Статус скопирован", Toast.LENGTH_SHORT).show()
@@ -845,6 +848,7 @@ private fun AudioScreen(
     send: (Event) -> Unit,
     exit: () -> Unit,
     commands: () -> Unit,
+    display: CommandDisplay,
     copy: () -> Unit
 ) {
     val idle = state.idle
@@ -860,7 +864,7 @@ private fun AudioScreen(
             else if (state.result == Result.READY && granted) "Готов к проверке"
             else outcome(state.result, granted)
     }
-    YaJarvisTheme {
+    YaJarvisTheme(display) {
         run {
             Column(
                 Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -906,6 +910,7 @@ private fun AudioScreen(
 private const val BLOCKED = "Микрофон, тон, аудиофокус или распознавание могли остаться занятыми. " +
     "Новые операции, в том числе ввод текста, заблокированы до закрытия приложения."
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CommandScreen(
     state: State,
@@ -927,11 +932,10 @@ private fun CommandScreen(
     val running = state.operation != null
     val shown = state.answer
     val notice = local?.notice
-    // "Обычный" is factor 1: the same style objects as 0.4.
-    val scale = display.textScale
     // A hint for the buttons only; each tap is checked again by the Activity and the coordinator.
     val admitted = local != null && local.active && idle
-    YaJarvisTheme {
+    // YJ-140: the theme scales all text of this screen once; no style here is scaled again.
+    YaJarvisTheme(display) {
         run {
             Column(
                 Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp),
@@ -939,7 +943,7 @@ private fun CommandScreen(
             ) {
                 Text("Джарвис  /  $version   ·   Офлайн: уточнения и локальный таймер", color = MaterialTheme.colorScheme.primary)
                 if (shown != null && !running) {
-                    Text("«${shown.text}»", Modifier.padding(top = 10.dp), style = LocalTextStyle.current.scaled(scale))
+                    Text("«${shown.text}»", Modifier.padding(top = 10.dp))
                 }
                 Text(
                     when {
@@ -960,7 +964,7 @@ private fun CommandScreen(
                         }
                     },
                     Modifier.padding(vertical = 10.dp),
-                    style = MaterialTheme.typography.titleLarge.scaled(scale)
+                    style = MaterialTheme.typography.titleLarge
                 )
                 if (state.blocked) {
                     Text(BLOCKED)
@@ -975,7 +979,7 @@ private fun CommandScreen(
                     }
                 }
                 if (idle && input.isNotEmpty()) {
-                    Text(input, Modifier.padding(vertical = 6.dp), style = LocalTextStyle.current.scaled(scale))
+                    Text(input, Modifier.padding(vertical = 6.dp))
                 }
                 val rows = listOf("йцукенгшщзхъ", "фывапролджэ", "ячсмитьбюё") +
                     if (display.digitsRow) listOf("1234567890") else emptyList()
@@ -990,7 +994,12 @@ private fun CommandScreen(
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Wraps to a second line when large text makes the four buttons wider than the screen (YJ-140).
+                FlowRow(
+                    Modifier.widthIn(max = 740.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     TextButton({ edit("") }, enabled = idle) { Text("Сброс") }
                     OutlinedButton({ edit(input + " ") }, enabled = idle && input.isNotEmpty() &&
                         !input.endsWith(' ') && input.length < Clarifier.LIMIT) { Text("Пробел") }

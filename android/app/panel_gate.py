@@ -25,8 +25,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 # Exact SHA-256 of the reviewed page bytes, keyed by the APK entry name (the classpath name in :panel).
 PINS = {
     'panel/index.html': '3ae68374eec1222c945e47588680f36098788b11bc12f86698d4b81195767165',
-    'panel/panel.css': 'e9b582a028df7db5393e494222d73ecaf7e8be227d16459f8e7d4001882f3cdb',
-    'panel/panel.js': 'c92def53480751aa3e3cabfa785d01f3f68a1220a81fd1c47e5dac39cdb78e23',
+    'panel/panel.css': 'dbd6a48b355b1d150fb7b364431dd47e2739d3982c527cc07385fbbbe9052dca',
+    'panel/panel.js': '5012121fc036658cca7c28a5aaed345fd2b6eba5d2e6aabe923b96dac5572d79',
 }
 # PanelAssets.MAX_ASSET_BYTES. A page file is 1..MAX_BYTES bytes.
 MAX_BYTES = 64 * 1024

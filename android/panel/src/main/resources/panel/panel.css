@@ -1,11 +1,19 @@
 :root {
   color-scheme: dark;
   --bg: #101418;
-  --fg: #eef2f5;
-  --muted: #a7b1ba;
+  --fg: #ffffff;
   --line: #2a323a;
   --accent: #7cc4ff;
+  font-size: 100%;
 }
+
+/*
+ * YJ-140: one text scale. panel.js sets one data attribute on the root only from the accepted settings state.
+ * "normal" and a missing attribute keep the browser default size. Every text size below is rem, so it follows
+ * the root size once. Touch targets and control sizes stay px.
+ */
+:root[data-text-scale="large"] { font-size: 125%; }
+:root[data-text-scale="huge"] { font-size: 150%; }
 
 * { box-sizing: border-box; }
 
@@ -15,14 +23,15 @@ body {
   background: var(--bg);
   color: var(--fg);
   font-family: system-ui, sans-serif;
-  font-size: 20px;
+  font-size: 1.25rem;
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
-h1 { font-size: 28px; margin: 0 0 8px; }
-h2 { font-size: 22px; margin: 24px 0 8px; color: var(--accent); }
+h1 { font-size: 1.75rem; margin: 0 0 8px; }
+h2 { font-size: 1.375rem; margin: 24px 0 8px; color: var(--accent); }
 
-.note { color: var(--muted); font-size: 16px; margin: 4px 0; }
+.note { color: var(--fg); font-size: 1rem; margin: 4px 0; }
 .status { font-weight: 600; margin: 12px 0 4px; }
 
 .group { border-top: 1px solid var(--line); }
@@ -36,9 +45,9 @@ h2 { font-size: 22px; margin: 24px 0 8px; color: var(--accent); }
   border-bottom: 1px solid var(--line);
 }
 
-.name { flex: 1 1 60%; }
+.name { flex: 1 1 60%; min-width: 0; }
 
-.hint { flex: 1 1 100%; margin: 0; color: var(--muted); font-size: 15px; }
+.hint { flex: 1 1 100%; margin: 0; color: var(--fg); font-size: 0.9375rem; }
 
 input[type="checkbox"] { width: 32px; height: 32px; margin: 8px; accent-color: var(--accent); }
 
@@ -60,7 +69,7 @@ input[type="radio"] { flex: 0 0 auto; width: 28px; height: 28px; margin: 0; acce
 button {
   min-height: 48px;
   margin-top: 20px;
-  font-size: 18px;
+  font-size: 1.125rem;
   color: var(--fg);
   background: #1b2229;
   border: 1px solid var(--line);

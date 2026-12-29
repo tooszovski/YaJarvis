@@ -28,6 +28,7 @@ import local.yajarvis.remote.ai.ModelRegistry
 import local.yajarvis.remote.scenario.ScenarioSlot
 import local.yajarvis.remote.scenario.ScenarioStatus
 import local.yajarvis.remote.scenario.ScenarioText
+import local.yajarvis.settings.DisplayPreferences
 
 /*
  * YJ-094: read-only capability card of the remote features (Yandex scenarios YJ-052, external AI YJ-057).
@@ -51,12 +52,14 @@ private const val CONNECTED_PLAN = "Подключение появится то
 @Composable
 internal fun RemoteCapabilitiesScreen(
     onBack: () -> Unit,
+    display: DisplayPreferences,
     scenario: ScenarioStatus = ScenarioStatus.UnavailableInBuild,
     aiBinding: RemoteBinding = RemoteBinding.UnavailableInBuild,
     registry: ModelRegistry = ModelRegistry.REVIEWED
 ) {
     BackHandler(onBack = onBack)
-    YaJarvisTheme {
+    // The same text scale as every other screen (YJ-140); the parent passes the display of its settings snapshot.
+    YaJarvisTheme(display) {
         Column(
             Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,

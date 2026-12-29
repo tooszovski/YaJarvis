@@ -2,7 +2,8 @@ package local.yajarvis.kotlin.app
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -96,6 +97,7 @@ internal fun unsupportedStatus(view: CommandView?): String {
  * The proposal card and the timer card. [admitted] only enables the buttons; each tap is checked again by the
  * Activity and by the coordinator.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CommandCards(view: CommandView, admitted: Boolean, actions: CommandActions) {
     val proposal = view.proposal
@@ -108,7 +110,8 @@ internal fun CommandCards(view: CommandView, admitted: Boolean, actions: Command
                 Text(CommandText.title(proposal.action), style = MaterialTheme.typography.titleLarge)
                 Text("Пока ничего не выполнено. Подтверждение действует $seconds с.")
                 if (proposal.action is AssistantIntent.StartTimer) Text(CommandText.SCOPE)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Wraps when large text makes the two buttons wider than the card (YJ-140).
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button({ actions.confirm(token) }, Modifier.heightIn(min = 56.dp), enabled = admitted) {
                         Text(CommandText.button(proposal.action))
                     }

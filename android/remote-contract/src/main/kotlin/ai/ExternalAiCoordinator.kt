@@ -19,8 +19,8 @@ import local.yajarvis.remote.exchange
  * The one-shot external AI text ask of YJ-057: typed draft, exact preview, separate approval, one send.
  *
  * Wiring: the default build creates it with [RemoteBinding.UnavailableInBuild] and [ModelRegistry.REVIEWED]
- * (empty). Then a preview shows the exact text with [AiBlock.UNAVAILABLE_IN_BUILD], an approval is refused and
- * nothing is sent. The app calls [enterForeground] when the AI screen is resumed and focused, [invalidate] at each
+ * (three fixed profiles since YJ-191). Then a preview shows the exact text with [AiBlock.UNAVAILABLE_IN_BUILD], an
+ * approval is refused and nothing is sent. The app calls [enterForeground] when the AI screen is resumed and focused, [invalidate] at each
  * edit of the draft or change of provider, model or key, and [leave] at pause, focus loss, closing and
  * recreation. [send] blocks: call it on a worker, never on the main thread.
  *

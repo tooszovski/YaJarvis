@@ -13,6 +13,7 @@ import local.yajarvis.remote.WireRequest;
 import local.yajarvis.remote.ai.AiCodecs;
 import local.yajarvis.remote.ai.AiProvider;
 import local.yajarvis.remote.ai.ModelProfile;
+import local.yajarvis.remote.ai.ReasoningControl;
 
 /**
  * TEST ONLY. Kotlin "internal" is public in the bytecode, and Java does not check it. This class gives the transport
@@ -32,7 +33,14 @@ public final class ContractAccess {
     /** The request of the real AI codec of [provider], with a synthetic reviewed model. */
     public static WireRequest aiRequest(AiProvider provider, String text, long generation) {
         String id = "synthetic-" + provider.name().toLowerCase(Locale.ROOT);
-        ModelProfile model = new ModelProfile(provider, id, "synthetic-model", "Синтетическая");
+        ReasoningControl reasoning;
+        switch (provider) {
+            case OPENAI: reasoning = ReasoningControl.OPENAI_EFFORT_NONE; break;
+            case GEMINI: reasoning = ReasoningControl.GEMINI_THINKING_LOW; break;
+            case GROK: reasoning = ReasoningControl.NOT_SENT; break;
+            default: throw new IllegalArgumentException("Unknown provider");
+        }
+        ModelProfile model = new ModelProfile(provider, id, "synthetic-model", "Синтетическая", reasoning);
         return AiCodecs.INSTANCE.of(provider).request(model, text, generation);
     }
 

@@ -19,7 +19,9 @@ import local.yajarvis.remote.wellFormedUtf16
 
 /**
  * One non-streaming POST per provider, from the YJ-057 contract. One user text, no history, no system prompt,
- * no tools, no stream, one candidate, at most [AiCodecs.MAX_OUTPUT_TOKENS] visible output tokens.
+ * no tools, no stream, no background mode, one candidate, at most [AiCodecs.MAX_OUTPUT_TOKENS] output tokens,
+ * and the fixed [ReasoningControl] of the reviewed profile (YJ-191). Field names and values come from the
+ * official documentation in android/remote-contract/PROVIDER-EVIDENCE.md.
  * The decoder accepts only plain assistant text. Tool calls, executable parts and other modalities are a
  * protocol failure; nothing is executed and nothing is sent back to the provider.
  */
@@ -61,13 +63,19 @@ internal object AiCodecs {
     }
 }
 
-/** OpenAI Responses API: POST https://api.openai.com/v1/responses, "Authorization: Bearer". */
+/**
+ * OpenAI Responses API: POST https://api.openai.com/v1/responses, "Authorization: Bearer".
+ * `store:false` only stops the storage of the response for a later API read; it is not a promise of no retention.
+ * `max_output_tokens` counts visible and reasoning tokens, so the reviewed profile fixes `reasoning.effort` to `none`.
+ */
 internal object OpenAiCodec : AiCodec {
     const val PATH = "/v1/responses"
 
     override fun request(model: ModelProfile, text: String, credentialGeneration: Long): WireRequest {
         require(model.provider == AiProvider.OPENAI)
-        val body = "{\"model\":${StrictJson.quote(model.wireModel)},\"input\":${StrictJson.quote(text)}," +
+        val reasoning =
+            if (model.reasoning == ReasoningControl.OPENAI_EFFORT_NONE) "\"reasoning\":{\"effort\":\"none\"}," else ""
+        val body = "{\"model\":${StrictJson.quote(model.wireModel)},\"input\":${StrictJson.quote(text)},$reasoning" +
             "\"store\":false,\"stream\":false,\"max_output_tokens\":${AiCodecs.MAX_OUTPUT_TOKENS}}"
         return WireRequest(
             RemoteHost.OPENAI, HttpMethod.POST, PATH, AuthScheme.BEARER,
@@ -80,7 +88,11 @@ internal object OpenAiCodec : AiCodec {
         if (!root["error"].isNullOrAbsent) return AiOutcome.ProtocolFailure
         when (root["status"].str()) {
             "completed" -> Unit
-            "incomplete" -> return AiOutcome.Incomplete
+            // The documented incomplete reason "content_filter" is a provider refusal; every other reason is a stop.
+            "incomplete" -> return if (root["incomplete_details"].obj()?.get("reason").str() == "content_filter") {
+                AiOutcome.Refused
+            } else AiOutcome.Incomplete
+            // failed, in_progress, queued, cancelled and any new value.
             else -> return AiOutcome.ProtocolFailure
         }
         val output = root["output"].arr() ?: return AiOutcome.ProtocolFailure
@@ -93,11 +105,21 @@ internal object OpenAiCodec : AiCodec {
                 "reasoning" -> Unit
                 "message" -> {
                     if (fields["role"].str() != "assistant") return AiOutcome.ProtocolFailure
+                    // Documented phases: absent, "final_answer" (shown) and "commentary" (intermediate, never shown).
+                    val phase = fields["phase"]
+                    val shown = when {
+                        phase.isNullOrAbsent || phase.str() == "final_answer" -> true
+                        phase.str() == "commentary" -> false
+                        else -> return AiOutcome.ProtocolFailure
+                    }
                     val content = fields["content"].arr() ?: return AiOutcome.ProtocolFailure
                     for (part in content) {
                         val partFields = part.obj() ?: return AiOutcome.ProtocolFailure
                         when (partFields["type"].str()) {
-                            "output_text" -> text.append(partFields["text"].str() ?: return AiOutcome.ProtocolFailure)
+                            "output_text" -> {
+                                val value = partFields["text"].str() ?: return AiOutcome.ProtocolFailure
+                                if (shown) text.append(value)
+                            }
                             "refusal" -> refused = true
                             else -> return AiOutcome.ProtocolFailure
                         }
@@ -115,17 +137,29 @@ internal object OpenAiCodec : AiCodec {
 /**
  * Gemini API: POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent,
  * header "x-goog-api-key". Never the key in the query string, never a fallback to it.
+ * The reviewed profile adds `thinkingConfig.thinkingLevel` `LOW`. No `includeThoughts`, no `thinkingBudget`.
  */
 internal object GeminiCodec : AiCodec {
     private val PART_KEYS = setOf("text", "thought", "thoughtSignature")
-    private val REFUSALS = setOf("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY")
+
+    /** Documented finish reasons that mean "the provider refused or filtered the content". */
+    private val REFUSALS = setOf(
+        "SAFETY", "RECITATION", "LANGUAGE", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY",
+        "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION", "ESCALATION", "PUP_LIMITED_DISABLED"
+    )
+
+    /** Documented stops at a token limit. CONTINUATION is never continued: one request, no continuation token. */
+    private val LENGTH_STOPS = setOf("MAX_TOKENS", "CONTINUATION")
 
     fun path(model: ModelProfile): String = "/v1beta/models/${model.wireModel}:generateContent"
 
     override fun request(model: ModelProfile, text: String, credentialGeneration: Long): WireRequest {
         require(model.provider == AiProvider.GEMINI)
+        val thinking = if (model.reasoning == ReasoningControl.GEMINI_THINKING_LOW) {
+            ",\"thinkingConfig\":{\"thinkingLevel\":\"LOW\"}"
+        } else ""
         val body = "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":${StrictJson.quote(text)}}]}]," +
-            "\"generationConfig\":{\"candidateCount\":1,\"maxOutputTokens\":${AiCodecs.MAX_OUTPUT_TOKENS}}}"
+            "\"generationConfig\":{\"candidateCount\":1,\"maxOutputTokens\":${AiCodecs.MAX_OUTPUT_TOKENS}$thinking}}"
         return WireRequest(
             RemoteHost.GEMINI, HttpMethod.POST, path(model), AuthScheme.GOOGLE_API_KEY,
             CredentialSlot.GEMINI_OWNER_KEY, credentialGeneration, AiCodecs.json(body), RemoteBudget.EXTERNAL_AI
@@ -145,9 +179,10 @@ internal object GeminiCodec : AiCodec {
         val reason = candidate["finishReason"].str() ?: return AiOutcome.ProtocolFailure
         when (reason) {
             "STOP" -> Unit
-            "MAX_TOKENS" -> return AiOutcome.Incomplete
+            in LENGTH_STOPS -> return AiOutcome.Incomplete
             in REFUSALS -> return AiOutcome.Refused
-            // MALFORMED_FUNCTION_CALL, OTHER and any new value.
+            // MALFORMED_FUNCTION_CALL, UNEXPECTED_TOOL_CALL, TOO_MANY_TOOL_CALLS, MISSING_THOUGHT_SIGNATURE,
+            // MALFORMED_RESPONSE, OTHER, FINISH_REASON_UNSPECIFIED and any new value.
             else -> return AiOutcome.ProtocolFailure
         }
         val content = candidate["content"].obj() ?: return AiOutcome.ProtocolFailure
@@ -172,6 +207,9 @@ internal object GeminiCodec : AiCodec {
 /**
  * Grok Chat Completions: POST https://api.grok.com/v1/chat/completions, "Authorization: Bearer".
  * The documented host is api.grok.com; there is no automatic switch to another domain.
+ * `max_completion_tokens` caps the visible tokens only, so the reviewed profile is a non-reasoning model and sends no
+ * `reasoning_effort`. `message.reasoning_content` and `citations` are never read and never shown.
+ * The documented final finish reasons are "stop" and "length"; "end_turn" and any other value are refused.
  */
 internal object GrokCodec : AiCodec {
     const val PATH = "/v1/chat/completions"

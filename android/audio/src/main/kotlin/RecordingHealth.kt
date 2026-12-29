@@ -10,9 +10,20 @@ import android.media.MediaRecorder
 import android.os.PowerManager
 import android.os.SystemClock
 import local.yajarvis.session.BackgroundMicRunner
+import local.yajarvis.session.Microphone
 import local.yajarvis.session.ProbeDevice
 import local.yajarvis.session.ProbeMicrophone
 import local.yajarvis.session.RecordingIssue
+
+/**
+ * The platform conditions that forbid a capture before a recorder opens: screen off, then system microphone mute.
+ * Shared by the background probe, the wake test and the foreground command capture.
+ */
+internal fun recordingPreflight(audio: AudioManager, power: PowerManager): RecordingIssue? = when {
+    !power.isInteractive -> RecordingIssue.SCREEN_OFF
+    audio.isMicrophoneMute -> RecordingIssue.MUTED
+    else -> null
+}
 
 /** The Android device of the background probe and of the wake test. Every call runs on the shared audio worker. */
 internal class ProbeRecorder(private val context: Context) : ProbeDevice {
@@ -24,11 +35,7 @@ internal class ProbeRecorder(private val context: Context) : ProbeDevice {
 
     override fun now() = SystemClock.elapsedRealtime()
 
-    override fun preflight(): RecordingIssue? = when {
-        !power.isInteractive -> RecordingIssue.SCREEN_OFF
-        audio.isMicrophoneMute -> RecordingIssue.MUTED
-        else -> null
-    }
+    override fun preflight(): RecordingIssue? = recordingPreflight(audio, power)
 
     override fun microphone(): ProbeMicrophone? = open(strict = false)
 
@@ -62,16 +69,21 @@ internal class ProbeRecorder(private val context: Context) : ProbeDevice {
  * first mute, silenced client, route change or screen off, the capture never resumes. The route check runs only
  * after the platform reports a routed device; a routed device that disappears later counts as a route change.
  *
- * [strict] (wake test): a missing routed device or a missing active recording configuration is
- * [RecordingIssue.UNKNOWN]. Before the first healthy check it is not sticky, so the runner can wait a bounded
- * settle time; after one healthy check it is sticky. There are no health callbacks; polling only.
+ * [strict] (wake test and foreground command capture): a missing routed device or a missing active recording
+ * configuration is [RecordingIssue.UNKNOWN]. Before the first healthy check it is not sticky, so the wake runner can
+ * wait a bounded settle time; after one healthy check it is sticky. The command runner never waits: it ends the
+ * capture at the first UNKNOWN, because nothing here marks which buffered samples came before a known health.
+ * There are no health callbacks; polling only. Zero PCM never names a mute here: only the platform reports do.
+ *
+ * It is both a [ProbeMicrophone] and a foreground [Microphone]: the two interfaces have the same members. The
+ * foreground MIC probe gets the same recorder and never calls [issue].
  */
 internal class RecordingHealth(
     private val record: AudioRecord,
     private val audio: AudioManager,
     private val power: PowerManager,
     private val strict: Boolean = false
-) : ProbeMicrophone {
+) : ProbeMicrophone, Microphone {
     private var route: Int? = null
     private var issue: RecordingIssue? = null
     private var healthy = false

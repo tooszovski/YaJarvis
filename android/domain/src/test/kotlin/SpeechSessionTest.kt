@@ -215,6 +215,30 @@ class SpeechSessionTest {
         assertEquals("YJ 0.3 · RELEASING", state.summary("0.3"))
     }
 
+    /**
+     * YJ-125: a capture that the recording health or the permission refused shows no answer and starts nothing again:
+     * no permission result, settle, focus change or Clear resumes it. Only a fresh tap starts one new capture.
+     */
+    @Test fun refusedCaptureResumesNothing() {
+        for (result in listOf(Result.ERROR, Result.DENIED)) {
+            started.clear()
+            session.dispatch(Event.Speech(true))
+            started.single().report(Completion(result, true))
+            assertEquals(result, state.result)
+            assertNull(state.answer)
+            assertTrue(state.idle)
+            for (event in listOf(Event.Permission(true), Event.Settled, Event.Interrupt(Stop.FOCUS), Event.Clear)) {
+                session.dispatch(event)
+            }
+            assertEquals(1, started.size)
+            session.dispatch(Event.Speech(true))
+            assertEquals(2, started.size)
+            assertEquals(Operation.SPEECH, started.last().request.operation)
+            started.last().report(Completion(Result.STOPPED, true))
+        }
+        assertEquals(0, requests)
+    }
+
     @Test fun eventsHideTypedText() {
         assertFalse(Event.Text("секрет").toString().contains("секрет"))
         assertFalse(Event.Done(1, Result.ANSWER, true, Answer("секрет", CommandResult.Unsupported)).toString().contains("секрет"))

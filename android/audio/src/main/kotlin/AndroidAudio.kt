@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.*
+import android.os.PowerManager
 import android.os.SystemClock
 import local.yajarvis.session.AudioDevice
 import local.yajarvis.session.AudioRunner
@@ -11,6 +12,7 @@ import local.yajarvis.session.Beeper
 import local.yajarvis.session.Clarifier
 import local.yajarvis.session.ForegroundAudio
 import local.yajarvis.session.Microphone
+import local.yajarvis.session.RecordingIssue
 import local.yajarvis.session.Release
 import local.yajarvis.speech.SpeechFormat
 import local.yajarvis.speech.SpeechRecognizer
@@ -18,9 +20,13 @@ import local.yajarvis.speech.SpeechRecognizer
 /** Android adapter. All calls below run on the shared audio worker, never on the main thread. */
 private class AndroidDevice(private val context: Context) : AudioDevice {
     private val manager = context.getSystemService(AudioManager::class.java)
+    private val power = context.getSystemService(PowerManager::class.java)
 
     override fun permitted() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED
+
+    /** The same screen and system mute checks as the background probe and the wake test. */
+    override fun preflight(): RecordingIssue? = recordingPreflight(manager, power)
 
     override fun focus(lost: () -> Unit): Release? {
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -43,21 +49,13 @@ private class AndroidDevice(private val context: Context) : AudioDevice {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("RECORD_AUDIO")
         }
-        // One second of platform buffer, so a late poll of the worker does not drop samples.
+        // One second of platform buffer, so a late poll of the worker does not drop samples. The same ordinary MIC
+        // source and format as before. AudioRecord gives no proven frame boundary between audio before and after a
+        // health answer, so the runner never reads after an unknown health: the first poll must be known and good.
         val input = AudioRecord(MediaRecorder.AudioSource.MIC, rate, mono, pcm, maxOf(rate * 2, minimum))
-        return object : Microphone {
-            override val ready get() = input.state == AudioRecord.STATE_INITIALIZED
-            override fun start(): Boolean {
-                input.startRecording()
-                return input.recordingState == AudioRecord.RECORDSTATE_RECORDING
-            }
-            override fun read(buffer: ShortArray) =
-                input.read(buffer, 0, buffer.size, AudioRecord.READ_NON_BLOCKING)
-            override fun stop() {
-                if (input.state == AudioRecord.STATE_INITIALIZED) input.stop()
-            }
-            override fun release() = input.release()
-        }
+        // Strict health: a missing route or recording configuration is UNKNOWN, which the runner refuses at once.
+        // Start, read, stop and release are the same platform calls as before.
+        return RecordingHealth(input, manager, power, strict = true)
     }
 
     override fun beeper(): Beeper {

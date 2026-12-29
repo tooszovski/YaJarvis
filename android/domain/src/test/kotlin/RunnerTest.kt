@@ -33,6 +33,8 @@ class RunnerTest {
         var onPermitted: (Int) -> Unit = {}
         var permittedCalls = 0
         @Volatile var clock = 0L
+        /** Calls of the command health checks. The probes must make none. */
+        @Volatile var healthCalls = 0
 
         private fun step(name: String) {
             log += name
@@ -42,6 +44,10 @@ class RunnerTest {
         override fun permitted(): Boolean {
             onPermitted(++permittedCalls)
             return true
+        }
+        override fun preflight(): RecordingIssue? {
+            healthCalls++
+            return RecordingIssue.UNKNOWN
         }
         override fun now() = clock
         override fun focus(lost: () -> Unit): Release? {
@@ -65,6 +71,10 @@ class RunnerTest {
                     buffer[0] = samples
                     clock += 1000
                     return 1
+                }
+                override fun issue(): RecordingIssue? {
+                    healthCalls++
+                    return RecordingIssue.UNKNOWN
                 }
                 override fun stop() = step("stop")
                 override fun release() = step("release")
@@ -117,6 +127,19 @@ class RunnerTest {
     private fun settle() {
         worker.submit {}.get(5, TimeUnit.SECONDS)
         assertTrue(main.isEmpty())
+    }
+
+    /** YJ-125: the strict command health is for SPEECH only. The MIC and TONE probes poll no health and stay as they were. */
+    @Test fun probesIgnoreTheCommandHealthChecks() {
+        device.samples = 3
+        start()
+        deliver()
+        runner.cancel()
+        start(Operation.TONE)
+        deliver()
+        assertEquals(listOf(Result.SIGNAL to true, Result.TONE_END to true), reports)
+        assertEquals(0, device.healthCalls)
+        assertFalse(runner.unreleased)
     }
 
     @Test fun completedCaptureReleasesInReverseOrderBeforeReport() {

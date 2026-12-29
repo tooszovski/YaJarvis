@@ -87,9 +87,15 @@ class ExternalAiCoordinatorTest {
     }
 
     @Test
-    fun defaultConfigurationIsDisabledAndTheProductionRegistryIsEmpty() {
+    fun defaultConfigurationIsDisabledAndTheProductionRegistryHoldsOnlyReviewedProfiles() {
         assertFalse(AiConfiguration().enabled)
-        assertTrue(ModelRegistry.REVIEWED.profiles.isEmpty())
+        assertNull(AiConfiguration().modelProfileId)
+        // YJ-191: exactly the three reviewed IDs. The test profiles of this rig are not among them.
+        assertEquals(
+            listOf("gpt-6.1-terra", "gemini-4-hydrogen", "grok-4.20-0309-non-reasoning"),
+            ModelRegistry.REVIEWED.profiles.map { it.id }
+        )
+        for (provider in AiProvider.entries) assertNull(ModelRegistry.REVIEWED.find(provider, AiFixtures.model(provider).id))
         val rig = Rig(registry = ModelRegistry.REVIEWED)
         assertEquals(AiBlock.MODEL_UNREVIEWED, rig.preview().blocked)
         assertEquals(AiBlock.MODEL_UNREVIEWED, (rig.coordinator.approve(rig.preview()) as ApprovalResult.Refused).reason)

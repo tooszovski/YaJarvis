@@ -12,8 +12,30 @@ object AiText {
     fun warning(preview: RequestPreview): String {
         val model = preview.model?.let { " (${it.label})" } ?: ""
         return "Точный текст уйдёт в ${preview.provider.label}$model. " +
-            "Провайдер может сохранить его и начислить оплату по вашему ключу."
+            "Провайдер может сохранить его и начислить оплату по вашему ключу. " +
+            consent(preview.provider) + " " + COST
     }
+
+    /**
+     * YJ-191: what the provider does with the text, from its official documentation (PROVIDER-EVIDENCE.md). Each
+     * text says that a third party processes the text under its own rules. None promises that the provider keeps
+     * nothing: OpenAI `store:false`, the Gemini paid tier and Grok team settings each change only a part of it.
+     */
+    fun consent(provider: AiProvider): String = when (provider) {
+        AiProvider.OPENAI -> "OpenAI обрабатывает текст на своих серверах по своим правилам. " +
+            "Запрос идёт с store=false: это отключает только сохранение ответа для повторного получения через API, " +
+            "OpenAI может хранить данные по своим правилам."
+        AiProvider.GEMINI -> "Google обрабатывает текст на своих серверах по своим правилам. " +
+            "На бесплатном уровне Gemini API Google может использовать текст для улучшения своих продуктов; " +
+            "на платном уровне условия другие. В оплату входят и скрытые токены размышления."
+        AiProvider.GROK -> "Провайдер Grok обрабатывает текст на своих серверах по своим правилам. " +
+            "По умолчанию он хранит запросы и ответы 30 дней для проверки злоупотреблений; " +
+            "настройки вашей команды в консоли Grok могут это изменить."
+    }
+
+    /** The cost part of the consent. A refusal, a cut or an unrecognized answer can be billed too. */
+    const val COST = "Оплата идёт по тарифу провайдера и настройкам вашего аккаунта, " +
+        "также за отказ, неполный или нераспознанный ответ."
 
     fun block(reason: AiBlock): String = when (reason) {
         AiBlock.UNAVAILABLE_IN_BUILD -> "В этой сборке отправка недоступна: нет разрешения на сеть"

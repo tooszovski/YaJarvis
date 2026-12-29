@@ -12,6 +12,27 @@ enum class AiProvider(val label: String, val host: RemoteHost, val credential: C
 }
 
 /**
+ * The fixed reasoning setting of a profile (YJ-191). Closed: no free effort value, no token budget, no change per
+ * request. [provider] null: the codec sends no reasoning field. Otherwise only a profile of [provider] may hold it.
+ */
+internal enum class ReasoningControl(val provider: AiProvider?) {
+    /** No reasoning field. The reviewed Grok profile uses it: its model page states "Reasoning: No". */
+    NOT_SENT(null),
+
+    /**
+     * OpenAI Responses `"reasoning":{"effort":"none"}`. `max_output_tokens` counts visible and reasoning tokens, and
+     * the model default is `medium`, so without it reasoning could use the small output budget.
+     */
+    OPENAI_EFFORT_NONE(AiProvider.OPENAI),
+
+    /**
+     * Gemini `generationConfig.thinkingConfig.thinkingLevel = "LOW"`: the lowest level on the model page
+     * (low, medium, high, xhigh; `MINIMAL` is not listed for it). Thought tokens are billed as output tokens.
+     */
+    GEMINI_THINKING_LOW(AiProvider.GEMINI)
+}
+
+/**
  * A reviewed model profile. The internal constructor keeps model selection closed: the app chooses only among
  * [ModelRegistry.REVIEWED]. A profile states no model availability; only a later owner live test can do that.
  */
@@ -19,10 +40,12 @@ class ModelProfile internal constructor(
     val provider: AiProvider,
     val id: String,
     internal val wireModel: String,
-    val label: String
+    val label: String,
+    internal val reasoning: ReasoningControl = ReasoningControl.NOT_SENT
 ) {
     init {
         require(SAFE.matches(id) && SAFE.matches(wireModel) && PlainText.problem(label, 64) == null)
+        require(reasoning.provider == null || reasoning.provider == provider)
     }
 
     override fun toString() = "ModelProfile($provider, $id)"
@@ -45,11 +68,36 @@ class ModelRegistry internal constructor(profiles: List<ModelProfile>) {
     fun forProvider(provider: AiProvider): List<ModelProfile> = profiles.filter { it.provider == provider }
 
     companion object {
-        /**
-         * The reviewed profiles of this build: none. YJ-057 gate 2 requires one exact model ID per provider with
-         * the documentation date and parameters. Adding a profile is a separate reviewed patch.
+        /*
+         * YJ-191 / G5: one exact model ID per provider (YJ-057 gate 2). Source: the official public documentation
+         * saved on 2026-12-29; URLs, SHA-256 and the facts are in android/remote-contract/PROVIDER-EVIDENCE.md.
+         * A profile is a fixed request shape only. It sends nothing and opens no gate: the default build stays
+         * RemoteBinding.UnavailableInBuild, and AiConfiguration() stays disabled with no model. Each change of a
+         * profile, of its parameters or of this list is a separate reviewed patch with a new evidence receipt.
          */
-        val REVIEWED = ModelRegistry(emptyList())
+
+        /** `gpt-6.1-terra`, Responses API `v1/responses`, text in and out, `reasoning.effort` fixed to `none`. */
+        internal val OPENAI_GPT_6_1_TERRA = ModelProfile(
+            AiProvider.OPENAI, "gpt-6.1-terra", "gpt-6.1-terra", "GPT-6.1 Terra", ReasoningControl.OPENAI_EFFORT_NONE
+        )
+
+        /** `gemini-4-hydrogen` (stable), `v1beta/models/{model}:generateContent`, thinking level fixed to `LOW`. */
+        internal val GEMINI_4_HYDROGEN = ModelProfile(
+            AiProvider.GEMINI, "gemini-4-hydrogen", "gemini-4-hydrogen", "Gemini Hydrogen",
+            ReasoningControl.GEMINI_THINKING_LOW
+        )
+
+        /**
+         * `grok-4.20-0309-non-reasoning`: the dated name, never an alias that moves. `v1/chat/completions`, no
+         * reasoning field. `max_completion_tokens` caps the visible tokens; the model page states no reasoning.
+         */
+        internal val GROK_4_20_NON_REASONING = ModelProfile(
+            AiProvider.GROK, "grok-4.20-0309-non-reasoning", "grok-4.20-0309-non-reasoning",
+            "Grok 4.20 без рассуждений", ReasoningControl.NOT_SENT
+        )
+
+        /** The reviewed profiles of this build. No other model ID, base address or parameter can be chosen. */
+        val REVIEWED = ModelRegistry(listOf(OPENAI_GPT_6_1_TERRA, GEMINI_4_HYDROGEN, GROK_4_20_NON_REASONING))
     }
 }
 

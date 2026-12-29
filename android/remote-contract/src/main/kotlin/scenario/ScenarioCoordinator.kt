@@ -126,11 +126,41 @@ class ScenarioCoordinator(
     private var epoch = 0L
     private var pending: ScenarioApproval? = null
     private var inFlight: CancelSignal? = null
-    private var rejectedGeneration: Long? = null
+    private var rejected: Long? = null
 
     fun enterForeground() {
         synchronized(lock) { foreground = true }
     }
+
+    /**
+     * The scenario token generation that Yandex refused with 401 or 403, or null (YJ-111 F3). A number only, never a
+     * token. It lives in RAM only, and it stays until a later rejection replaces it.
+     *
+     * It is set only by a 401 or 403 of the catalog GET, the check GET or the launch POST that [exchange] passes on as
+     * a usable answer, with the generation that the request carried. It is also set when that answer arrives after
+     * [leave] or after an announced replacement. It is not set when:
+     * - the transport answered without a successful permit consume (`ADMISSION_NOT_CONSUMED`);
+     * - the request stopped before its send boundary (`CREDENTIAL_CHANGED`, `ADMISSION_REVOKED`, a cancel);
+     * - the 401 or 403 arrived after the deadline, above the size limit or compressed: [exchange] turns it into
+     *   `TIMEOUT`, `BODY_TOO_LARGE` or `COMPRESSED_REFUSED` first.
+     *
+     * Rules for the caller (the session controller):
+     * 1. Read it after each return of [launch] or [loadCatalog], whatever the outcome, also
+     *    [ScenarioOutcome.Unknown], [ScenarioOutcome.Refused] and `VerificationFailed(CANCELLED)`. Read it on the same
+     *    worker.
+     * 2. Give the value to the credential writer, for example
+     *    `rejectCredential(CredentialSlot.YANDEX_SCENARIO_TOKEN, generation)`. The writer marks the slot REJECTED only
+     *    while the slot still holds this generation, then calls [allowlistOrCredentialChanged]. A newer token is never
+     *    marked.
+     * 3. Complete this report before the next operation is admitted.
+     * 4. Do not report from inside [launch], [loadCatalog] or the transport.
+     * 5. The writer never uses a generation value of the slot again in one process. This value stays, so a new token
+     *    with a used value is blocked as rejected.
+     *
+     * It holds the coordinator lock only for the read, and no lock is held across the transport call, so it never
+     * waits for a request in flight.
+     */
+    fun rejectedGeneration(): Long? = synchronized(lock) { rejected }
 
     /**
      * Pause, focus loss, leaving the screen, recreation. Drops the approval, revokes a send permit that the
@@ -348,7 +378,11 @@ class ScenarioCoordinator(
         generation: Long
     ): Check {
         val result = exchange(transport, gate, version, ScenarioCodec.catalogRequest(generation), signal, clock, deadline)
-        if (signal.cancelled) return Check.Failed(ScenarioFailure.CANCELLED)
+        if (signal.cancelled) {
+            // The answer is not used, but a 401/403 is evidence about the token: record it for the writer.
+            if (result is TransportResult.Response && accessRejected(result.status)) markRejected(generation)
+            return Check.Failed(ScenarioFailure.CANCELLED)
+        }
         val catalog = when (result) {
             is TransportResult.Failure ->
                 return stopped(result, approvalEpoch, signal)?.let { Check.Stopped(it) } ?: Check.Failed(transportFailure(result))
@@ -413,15 +447,25 @@ class ScenarioCoordinator(
         CredentialStatus.STORAGE_UNAVAILABLE -> ScenarioRefusal.STORAGE_UNAVAILABLE
         CredentialStatus.REJECTED -> ScenarioRefusal.ACCESS_REJECTED
         CredentialStatus.CONFIGURED_UNVERIFIED ->
-            if (synchronized(lock) { rejectedGeneration == state.generation }) ScenarioRefusal.ACCESS_REJECTED else null
+            if (synchronized(lock) { rejected == state.generation }) ScenarioRefusal.ACCESS_REJECTED else null
     }
 
-    private fun transportFailure(result: TransportResult.Failure): ScenarioFailure =
-        if (result.error == TransportError.CANCELLED) ScenarioFailure.CANCELLED else ScenarioFailure.TRANSPORT
+    /**
+     * A failure without a usable answer. An answer that started but is not valid HTTP (PROTOCOL after a possible send)
+     * is the same failure as an undecodable body. ROUTE_REFUSED and every other error are TRANSPORT.
+     */
+    private fun transportFailure(result: TransportResult.Failure): ScenarioFailure = when {
+        result.error == TransportError.CANCELLED -> ScenarioFailure.CANCELLED
+        result.error == TransportError.PROTOCOL && result.mayHaveBeenSent -> ScenarioFailure.MALFORMED_RESPONSE
+        else -> ScenarioFailure.TRANSPORT
+    }
+
+    /** The statuses that [ScenarioCodec] maps to [ScenarioFailure.ACCESS_REJECTED] for both routes. */
+    private fun accessRejected(status: Int): Boolean = status == 401 || status == 403
 
     /** 401/403 block new launches of this credential generation until the owner replaces the access. */
     private fun markRejected(generation: Long) {
-        synchronized(lock) { rejectedGeneration = generation }
+        synchronized(lock) { rejected = generation }
     }
 
     private fun release(signal: CancelSignal) {

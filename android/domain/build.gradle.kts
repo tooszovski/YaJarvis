@@ -13,6 +13,10 @@ tasks.test {
     )
     inputs.files(manifests).withPropertyName("sourceManifests").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("yajarvis.sourceManifests", manifests.joinToString(File.pathSeparator) { it.path })
+    // YJ-181 / C6: the overlay of the connected flavor, checked as a separate exact policy on top of the two above.
+    val connectedManifest = rootProject.file("app/src/connected/AndroidManifest.xml")
+    inputs.file(connectedManifest).withPropertyName("connectedManifest").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("yajarvis.connectedManifest", connectedManifest.path)
     val ttsAdapter = rootProject.file("audio/src/main/kotlin/AndroidTts.kt")
     inputs.file(ttsAdapter).withPropertyName("ttsAdapterSource").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("yajarvis.ttsAdapterSource", ttsAdapter.path)

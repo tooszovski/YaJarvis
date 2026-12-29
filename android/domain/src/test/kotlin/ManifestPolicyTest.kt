@@ -15,6 +15,11 @@ import org.w3c.dom.Element
  * also allows the unexported AndroidX startup provider that library manifests merge in.
  * android/domain/build.gradle.kts passes the source manifests in the system property [MANIFESTS] and
  * declares them as test inputs.
+ *
+ * YJ-181 / C6: the connected flavor merges one more overlay, passed in [CONNECTED_MANIFEST]. The offline policy above
+ * does not change. The overlay has an exact shape: the INTERNET permission, usesCleartextTraffic="false" and the own
+ * label on the application and on MainActivity, nothing else. So the connected app has exactly the four permissions
+ * plus INTERNET, the same components and the same query, and no networkSecurityConfig.
  */
 class ManifestPolicyTest {
     private val androidNs = "http://schemas.android.com/apk/res/android"
@@ -94,6 +99,39 @@ class ManifestPolicyTest {
         return problems
     }
 
+    /** Every attribute of [element] as "namespace:local=value", so an extra or changed attribute is visible. */
+    private fun attributes(element: Element): Set<String> = (0 until element.attributes.length).map {
+        val attribute = element.attributes.item(it)
+        "${attribute.namespaceURI}:${attribute.localName}=${attribute.nodeValue}"
+    }.filter { !it.startsWith("http://www.w3.org/2000/xmlns/:") }.toSet()
+
+    /** Returns every violation of the exact shape of the connected overlay. Empty means accepted. */
+    private fun connectedViolations(xml: String): List<String> {
+        val root = parse(xml).documentElement
+        val problems = mutableListOf<String>()
+        if (root.localName != "manifest" || attributes(root).isNotEmpty()) problems += "manifest ${attributes(root)}"
+        val top = children(root)
+        if (top.map { it.localName } != listOf("uses-permission", "application")) {
+            return problems + "manifest children ${top.map { it.localName }}"
+        }
+        val (permission, application) = top
+        if (attributes(permission) != setOf("$androidNs:name=$INTERNET") || children(permission).isNotEmpty()) {
+            problems += "permission ${attributes(permission)}"
+        }
+        val label = setOf("$androidNs:label=$CONNECTED_LABEL", "$toolsNs:replace=android:label")
+        if (attributes(application) != label + "$androidNs:usesCleartextTraffic=false") {
+            problems += "application ${attributes(application)}"
+        }
+        val activities = children(application)
+        if (activities.map { it.localName } != listOf("activity")) {
+            return problems + "application children ${activities.map { it.localName }}"
+        }
+        val activity = activities.single()
+        if (attributes(activity) != label + "$androidNs:name=.MainActivity") problems += "activity ${attributes(activity)}"
+        if (children(activity).isNotEmpty()) problems += "activity children"
+        return problems
+    }
+
     private fun manifest(
         permissions: List<String> = allowed.toList(),
         application: String = SERVICE,
@@ -168,8 +206,61 @@ class ManifestPolicyTest {
         assertEquals(emptyList<String>(), violations(manifest()))
     }
 
+    @Test fun connectedOverlayAddsExactlyInternet() {
+        val path = requireNotNull(System.getProperty(CONNECTED_MANIFEST)) { "Gradle must set $CONNECTED_MANIFEST" }
+        val file = File(path)
+        assertEquals(listOf("connected", "src", "app"),
+            listOf(file.parentFile.name, file.parentFile.parentFile.name, file.parentFile.parentFile.parentFile.name))
+        assertEquals(emptyList<String>(), connectedViolations(file.readText()))
+        assertEquals(emptyList<String>(), connectedViolations(CONNECTED))
+        assertNotEquals("the connected label differs from the offline label", "Джарвис · Аудио", CONNECTED_LABEL)
+    }
+
+    @Test fun connectedOverlayRejectsEachViolation() {
+        val internet = "<uses-permission android:name=\"$INTERNET\"/>"
+        val cleartext = "android:usesCleartextTraffic=\"false\""
+        val activity = "<activity android:name=\".MainActivity\" android:label=\"$CONNECTED_LABEL\" " +
+            "tools:replace=\"android:label\"/>"
+        fun inApplication(xml: String) = CONNECTED.replace("</application>", "$xml</application>")
+        val red = mapOf(
+            "second permission" to CONNECTED.replace(internet,
+                internet + "<uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\"/>"),
+            "sdk permission" to CONNECTED.replace("uses-permission ", "uses-permission-sdk-23 "),
+            "other permission" to CONNECTED.replace(INTERNET, "android.permission.CAMERA"),
+            "no permission" to CONNECTED.replace(internet, ""),
+            "query" to CONNECTED.replace(internet, "$internet<queries><package android:name=\"x\"/></queries>"),
+            "cleartext true" to CONNECTED.replace(cleartext, "android:usesCleartextTraffic=\"true\""),
+            "cleartext missing" to CONNECTED.replace(" $cleartext", ""),
+            "network security config" to CONNECTED.replace(cleartext, "$cleartext android:networkSecurityConfig=\"@xml/n\""),
+            "debuggable" to CONNECTED.replace(cleartext, "$cleartext android:debuggable=\"true\""),
+            "offline label" to CONNECTED.replace(CONNECTED_LABEL, "Джарвис · Аудио"),
+            "service" to inApplication("<service android:name=\".S\" android:exported=\"false\"/>"),
+            "receiver" to inApplication("<receiver android:name=\".R\" android:exported=\"false\"/>"),
+            "provider" to inApplication("<provider android:name=\".P\" android:authorities=\"x\"/>"),
+            "second activity" to inApplication("<activity android:name=\".Other\"/>"),
+            "activity-alias" to inApplication("<activity-alias android:name=\".A\" android:targetActivity=\".MainActivity\"/>"),
+            "activity intent filter" to CONNECTED.replace(activity, activity.replace("/>",
+                "><intent-filter><action android:name=\"android.intent.action.VIEW\"/></intent-filter></activity>")),
+            "activity exported" to CONNECTED.replace("android:name=\".MainActivity\"",
+                "android:name=\".MainActivity\" android:exported=\"true\""),
+            "manifest package" to CONNECTED.replace("<manifest ", "<manifest package=\"x\" ")
+        )
+        for ((name, xml) in red) {
+            assertNotEquals("fixture unchanged: $name", CONNECTED, xml)
+            assertTrue(name, connectedViolations(xml).isNotEmpty())
+        }
+    }
+
     private companion object {
         const val MANIFESTS = "yajarvis.sourceManifests"
+        const val CONNECTED_MANIFEST = "yajarvis.connectedManifest"
+        const val INTERNET = "android.permission.INTERNET"
+        const val CONNECTED_LABEL = "Джарвис · Сеть"
+        const val CONNECTED = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" " +
+            "xmlns:tools=\"http://schemas.android.com/tools\"><uses-permission android:name=\"$INTERNET\"/>" +
+            "<application android:label=\"$CONNECTED_LABEL\" android:usesCleartextTraffic=\"false\" " +
+            "tools:replace=\"android:label\"><activity android:name=\".MainActivity\" " +
+            "android:label=\"$CONNECTED_LABEL\" tools:replace=\"android:label\"/></application></manifest>"
         val SERVICE_ATTRIBUTES = setOf("name", "exported", "foregroundServiceType")
         /** Each one changes the process, the isolation, the boot behaviour or the callers of the service. */
         val EXTRA_SERVICE_ATTRIBUTES = listOf(

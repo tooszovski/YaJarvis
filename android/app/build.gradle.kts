@@ -3,6 +3,25 @@ plugins {
     kotlin("android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+/**
+ * YJ-181 / C6: the build selection, fixed for one Gradle invocation.
+ *
+ * - Absent: the offline build. Its variants, tasks, application ID, manifest and APK path
+ *   (`:app:assembleCatalog`, app/build/outputs/apk/catalog/app-catalog.apk) are the same as before; the offline
+ *   implementation of the remote seam comes from src/offline.
+ * - Exactly `true` (`-Pyajarvis.connected=true`): only the opt-in flavor `connected`, with src/connected (the closed
+ *   seam stub and the manifest overlay that adds exactly INTERNET and usesCleartextTraffic="false"). Its catalog APK
+ *   is app/build/outputs/apk/connected/catalog/app-connected-catalog.apk. only connectedCatalog exists.
+ * - Any other value stops the build, so a typing error never gives the other variant.
+ * The repository gradle.properties never sets it (app/panel_gate.py). No runtime code reads this value.
+ */
+val connectedBuild: Boolean = when (val value = providers.gradleProperty("yajarvis.connected").orNull) {
+    null -> false
+    "true" -> true
+    else -> throw GradleException("yajarvis.connected must be absent or exactly 'true', is '$value'")
+}
+
 android {
     namespace = "local.yajarvis.kotlin.app"
     compileSdk = 35
@@ -36,7 +55,44 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+    if (connectedBuild) {
+        // One dimension with one flavor: the connected invocation builds no offline variant, so the two APKs never
+        // share a variant name, a task or an output path. Version 6 / 0.6 comes from defaultConfig.
+        flavorDimensions += "network"
+        productFlavors {
+            create("connected") {
+                dimension = "network"
+                applicationIdSuffix = ".connected"
+            }
+        }
+    } else {
+        // The Kotlin plugin compiles the .kt files of each java source directory; javac ignores them.
+        sourceSets["main"].java.srcDir("src/offline/kotlin")
+    }
 }
+val enabledVariants = mutableSetOf<String>()
+fun variantProblems(found: Set<String>, connected: Boolean): Boolean =
+    found != if (connected) setOf("connectedCatalog") else setOf("debug", "release", "catalog")
+androidComponents {
+    beforeVariants { variant ->
+        if (connectedBuild && variant.buildType != "catalog") variant.enable = false
+    }
+    onVariants { variant -> enabledVariants.add(variant.name) }
+}
+val verifyAllowedVariants = tasks.register("verifyAllowedVariants") {
+    doLast {
+        check(!variantProblems(setOf("connectedCatalog"), true))
+        check(variantProblems(setOf("connectedCatalog", "connectedDebug"), true))
+        check(variantProblems(setOf("connectedCatalog", "connectedRelease"), true))
+        check(variantProblems(setOf("connectedCatalog", "hiddenCatalog"), true))
+        check(variantProblems(emptySet(), true))
+        check(!variantProblems(setOf("debug", "release", "catalog"), false))
+        check(!variantProblems(enabledVariants, connectedBuild)) { "Unexpected app variants: $enabledVariants" }
+    }
+}
+tasks.named("preBuild") { dependsOn(verifyAllowedVariants) }
+tasks.named("check") { dependsOn(verifyAllowedVariants) }
+
 dependencies {
     implementation(project(":domain"))
     implementation(project(":audio"))
@@ -50,8 +106,84 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.material3:material3:1.3.2")
     implementation("androidx.compose.ui:ui:1.7.8")
+    // YJ-181 / C6: no connected dependency yet. C7 adds the reviewed modules (credential-vault,
+    // credential-vault-android, connected-transport, connected-state) only inside `if (connectedBuild)` as
+    // "connectedImplementation"(project(...)), in the same change that adds them to connectedProjects below. A plain
+    // implementation line would reach the offline APK; verifyClasspathIsolation then fails.
 }
 tasks.named("preBuild") { dependsOn(":native-integration:buildNative") }
+
+/*
+ * YJ-181 / C6: the exact project modules on the APK classpaths of each build. The offline set is the set of the
+ * dependencies block above; the connected set adds nothing in C6. Each build checks the resolved runtime and compile
+ * classpaths of its variants before compilation; an unresolved dependency also fails.
+ */
+val offlineProjects = setOf(":audio", ":domain", ":native-integration", ":panel", ":remote-contract", ":speech")
+val connectedProjects = offlineProjects
+
+data class ClasspathInventory(
+    val projects: Set<String>, val modules: Set<String>, val other: Set<String>, val failures: Set<String>
+)
+
+fun classpathProblems(name: String, found: ClasspathInventory, projects: Set<String>, modules: Set<String>): List<String> =
+    (found.projects - projects).sorted().map { "$name has unapproved project $it" } +
+    (projects - found.projects).sorted().map { "$name lacks project $it" } +
+    (found.modules - modules).sorted().map { "$name has unapproved module $it" } +
+    found.other.sorted().map { "$name has unapproved artifact or component $it" } +
+    found.failures.sorted().map { "$name has resolution failure $it" }
+
+fun classpathInventory(configuration: org.gradle.api.artifacts.Configuration): ClasspathInventory {
+    val projects = mutableSetOf<String>()
+    val modules = mutableSetOf<String>()
+    val other = mutableSetOf<String>()
+    val failures = mutableSetOf<String>()
+    val seen = mutableSetOf<org.gradle.api.artifacts.component.ComponentIdentifier>()
+    fun record(id: org.gradle.api.artifacts.component.ComponentIdentifier) {
+        when (id) {
+            is org.gradle.api.artifacts.component.ProjectComponentIdentifier -> projects += id.projectPath
+            is org.gradle.api.artifacts.component.ModuleComponentIdentifier -> modules += "${id.group}:${id.module}:${id.version}"
+            else -> other += id.displayName
+        }
+    }
+    fun walk(component: org.gradle.api.artifacts.result.ResolvedComponentResult) {
+        for (dependency in component.dependencies) {
+            if (dependency !is org.gradle.api.artifacts.result.ResolvedDependencyResult) {
+                failures += dependency.requested.displayName
+                continue
+            }
+            val selected = dependency.selected
+            if (!seen.add(selected.id)) continue
+            record(selected.id)
+            walk(selected)
+        }
+    }
+    walk(configuration.incoming.resolutionResult.rootComponent.get())
+    val artifacts = configuration.incoming.artifactView {
+        attributes.attribute(org.gradle.api.attributes.Attribute.of("artifactType", String::class.java), "android-classes-jar")
+        isLenient = false
+    }.artifacts.artifacts
+    artifacts.forEach { record(it.id.componentIdentifier) }
+    return ClasspathInventory(projects, modules, other, failures)
+}
+
+val verifyClasspathIsolation = tasks.register("verifyClasspathIsolation") {
+    val expected = if (connectedBuild) setOf("connectedCatalogCompileClasspath", "connectedCatalogRuntimeClasspath")
+        else setOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath", "catalogCompileClasspath", "catalogRuntimeClasspath")
+    val allowed = if (connectedBuild) connectedProjects else offlineProjects
+    doLast {
+        val approvedModules = file("approved-classpath-modules.txt").readLines().filter { it.isNotBlank() }.toSet()
+        check(approvedModules.isNotEmpty())
+        val found = configurations.filter { it.name in expected }.associateBy { it.name }
+        check(found.keys == expected) { "Missing app classpaths: ${expected - found.keys}" }
+        val problems = found.flatMap { (name, configuration) ->
+            classpathProblems(name, classpathInventory(configuration), allowed, approvedModules)
+        }
+        if (problems.isNotEmpty()) throw GradleException("App classpath isolation:\n  " + problems.joinToString("\n  "))
+        logger.lifecycle("verifyClasspathIsolation ${if (connectedBuild) "connected" else "offline"}: ${found.size} classpaths")
+    }
+}
+tasks.named("preBuild") { dependsOn(verifyClasspathIsolation) }
+tasks.named("check") { dependsOn(verifyClasspathIsolation) }
 kotlin.compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
 
 // Supplemental third-party notices (libffi in JNA, OpenBLAS file headers, model Apache-2.0 text,

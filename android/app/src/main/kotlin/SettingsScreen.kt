@@ -85,6 +85,8 @@ import local.yajarvis.settings.UpdateResult
  *     the offline note, each scenario slot as "недоступен" and each AI provider as unavailable in this build. It
  *     has no input field, no button and no link, asks for no key or permission, and the app makes no traffic.
  *     TalkBack reads its titles as headings.
+ * 12. YJ-181, connected build only ("Джарвис · Сеть"): the settings show "Веб-панель недоступна в сборке с сетью…"
+ *     and no panel button; every native control works as in the offline build. The offline build is unchanged.
  */
 
 /**
@@ -143,8 +145,14 @@ private const val PANEL_INFO = "Та же страница настроек в �
     "кнопкой, по Back и при уходе с экрана."
 
 /**
+ * YJ-181 / C6: the fixed refusal of the web panel in the connected build (architecture F10). That build has the
+ * INTERNET permission, so the WebView network block has no second barrier; the native settings stay.
+ */
+internal const val WEB_PANEL_NOT_IN_BUILD = "Веб-панель недоступна в сборке с сетью. Настройки работают здесь."
+
+/**
  * The native settings. [write] and [openPanel] are checked again by the Activity; the enabled state of a control
- * is only a hint.
+ * is only a hint. [webPanel] is false in the connected build: no panel entry is shown, only its fixed refusal.
  */
 @Composable
 internal fun SettingsScreen(
@@ -152,6 +160,7 @@ internal fun SettingsScreen(
     available: SettingsAvailability,
     loadStatus: LoadStatus,
     panelRefusal: PanelRefusal?,
+    webPanel: Boolean,
     notice: String?,
     version: String,
     write: (SettingKey, SettingValue) -> Unit,
@@ -195,7 +204,9 @@ internal fun SettingsScreen(
                 style = MaterialTheme.typography.titleMedium
             )
             Text(SETTINGS_SCOPE, Modifier.widthIn(max = 740.dp).padding(vertical = 6.dp))
-            if (panelRefusal == null) {
+            if (!webPanel) {
+                Text(WEB_PANEL_NOT_IN_BUILD, Modifier.widthIn(max = 740.dp))
+            } else if (panelRefusal == null) {
                 Text(PANEL_INFO, Modifier.widthIn(max = 740.dp))
                 OutlinedButton(openPanel, Modifier.heightIn(min = 56.dp)) { Text("Открыть веб-панель на этом экране · 5 мин") }
             } else {

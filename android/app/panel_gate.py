@@ -6,6 +6,13 @@ check-source <android dir>
        list in PanelAssets.kt agree with them.
     2. Source isolation: a lightweight token scan of the main Kotlin sources and the source manifests. Comments
        are removed first; string literals stay. The scan is a gate against known mistakes, not a proof.
+    3. Build variants (YJ-181 / C6): app/src holds exactly the source sets main, offline and connected. Both variant
+       source sets get every rule of item 2, plus rules against background work, extra windows, system input and
+       saved state. The remote seam stays closed: no ENTERED in src/connected, a fixed offline stub, a fixed
+       MainActivity wiring (FLAG_SECURE, leave on each lifecycle exit, remote.busy in each admission, the panel
+       refused in the connected build). The connected manifest overlay has an exact shape: INTERNET,
+       usesCleartextTraffic="false" and the own label, nothing else. The repository gradle.properties does not
+       select the connected build.
 check-apk <apk> [android dir]
     Runs check-source on the android dir (default: the parent of this file), then checks that the APK holds
     exactly the three page entries, each once, bounded, with the literal pins.
@@ -19,6 +26,7 @@ import re
 import sys
 import zipfile
 from collections import Counter
+from xml.etree import ElementTree
 
 HERE = pathlib.Path(__file__).resolve().parent
 
@@ -113,6 +121,58 @@ MANIFESTS = {
 }
 MANIFEST_FORBIDDEN = re.compile(r'INTERNET|NETWORK_STATE|WIFI_STATE|usesCleartextTraffic|networkSecurityConfig|'
                                 r'<uses-permission-sdk|<provider\b')
+
+# --- Build variants (YJ-181 / C6) ---------------------------------------------------------------------------
+# app/build.gradle.kts: the default build adds src/offline/kotlin; -Pyajarvis.connected=true builds only the flavor
+# connected (src/connected). C7 adds androidTestConnected here together with its own rules.
+APP_SOURCE_SETS = ('connected', 'main', 'offline')
+OFFLINE_DIR = 'app/src/offline'
+CONNECTED_DIR = 'app/src/connected'
+VARIANT_SOURCES = (OFFLINE_DIR + '/kotlin', CONNECTED_DIR + '/kotlin')
+OFFLINE_STUB = OFFLINE_DIR + '/kotlin/OfflineRemoteFeatures.kt'
+CONNECTED_STUB = CONNECTED_DIR + '/kotlin/ConnectedRemoteFeatures.kt'
+CONNECTED_MANIFEST = CONNECTED_DIR + '/AndroidManifest.xml'
+CONNECTED_LABEL = 'Джарвис · Сеть'
+REMOTE_SEAM = APP + 'RemoteFeatures.kt'
+MAIN_ACTIVITY = APP + 'MainActivity.kt'
+GRADLE_PROPERTIES = 'gradle.properties'
+# The seam and the variant sources: no background work or autostart, no window outside the FLAG_SECURE Activity
+# window, no system input method, clipboard or saved state (credential entry stays in the app, C8).
+VARIANT_FORBIDDEN = [(re.compile(p), why) for p, why in (
+    (r'\bregisterReceiver\b|\bBroadcastReceiver\b|\bAlarmManager\b|\bJobScheduler\b|\bWorkManager\b|'
+     r'\bstart(?:Foreground)?Service\s*\(|\bbindService\s*\(', 'background work or autostart'),
+    (r'\b\w*Dialog\w*|\b\w*Popup\w*|\b\w*DropdownMenu\w*|\b\w*BottomSheet\w*|\bToast\b',
+     'window outside the secure Activity window'),
+    (r'\b\w*TextField\b|\bLocalClipboardManager\b|\brememberSaveable\b|\b\w*SharedPreferences\b|\bBundle\b|'
+     r'\bonSaveInstanceState\b', 'system input or saved state'),
+)]
+# Window flags: only MainActivity, and there only the one FLAG_SECURE line.
+WINDOW_FLAGS = re.compile(r'\bFLAG_SECURE\b|\bclearFlags\s*\(|\bsetFlags\s*\(|\bwindow\s*\.\s*addFlags\b|'
+                          r'\bWindowManager\b')
+SECURE_WINDOW = 'window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)'
+# The seam factory: exactly once in each variant source set, never in main.
+SEAM_FACTORY = re.compile(r'\binternal fun remoteFeatures\s*\(')
+# MainActivity: the exact seam wiring, each line exactly once.
+ACTIVITY_REMOTE = (
+    'private val remote: RemoteFeatures = remoteFeatures(remoteHost)',
+    'override fun remoteAdmitted(): Boolean = remoteEntryAdmitted()',
+    'override fun panelAdmitted(): Boolean = remote.webPanel && settingsAdmitted()',
+    'remote.leave(RemoteLeave.WINDOW)', 'remote.leave(RemoteLeave.PAUSE)', 'remote.leave(RemoteLeave.BACKGROUND)',
+    'if (!remote.webPanel) {', 'PanelGate.refusal(settingsRepository, WIRED_SETTINGS), remote.webPanel,',
+)
+# remote.close() at destroy and at the process close.
+ACTIVITY_CLOSE = ('remote.close()', 2)
+# Each local admission of MainActivity: its text (up to the next member line, see function_block) reads remote.busy.
+ADMISSIONS = ('commandScreenShown', 'settingsAdmitted', 'commandAdmitted', 'showAudio', 'startDry', 'startCapture',
+              'startWake', 'startScreenWake', 'audioEvent', 'edit', 'submit')
+# The offline stub never enters and keeps the panel; the connected stub keeps the panel closed. Neither is busy.
+OFFLINE_REQUIRED = ('override val busy: Boolean get() = false', 'override val webPanel: Boolean get() = true',
+                    'override fun enter(): RemoteEntry = RemoteEntry.UNAVAILABLE_IN_BUILD')
+CONNECTED_REQUIRED = ('override val busy: Boolean get() = false', 'override val webPanel: Boolean get() = false')
+# C6: the connected build is closed at compile time. C7/C8 change this rule together with RuntimeGates.
+CLOSED_SEAM = re.compile(r'\bRemoteEntry\.ENTERED\b')
+ANDROID_NS = '{http://schemas.android.com/apk/res/android}'
+TOOLS_NS = '{http://schemas.android.com/tools}'
 
 
 class GateError(Exception):
@@ -253,14 +313,14 @@ def code_only(text):
 
 
 def kotlin_sources(root):
-    """{relative path: code without comments} of the main Kotlin sources of MODULES."""
+    """{relative path: code without comments} of the main Kotlin sources of MODULES and of the app variants."""
     root = pathlib.Path(root)
     sources = {}
-    for module in MODULES:
-        base = root / module / 'src/main/kotlin'
+    for base_rel in [module + '/src/main/kotlin' for module in MODULES] + list(VARIANT_SOURCES):
+        base = root / base_rel
         files = sorted(p for p in base.rglob('*.kt')) if base.is_dir() else []
         if not files:
-            raise GateError(f'no Kotlin source in {module}/src/main/kotlin')
+            raise GateError(f'no Kotlin source in {base_rel}')
         for path in files:
             rel = path.relative_to(root).as_posix()
             sources[rel] = code_only(read_bounded(path, MAX_SOURCE_BYTES).decode('utf-8'))
@@ -286,10 +346,139 @@ def manifest_problems(root):
     return problems
 
 
+def source_set_problems(root):
+    """app/src holds exactly APP_SOURCE_SETS; the variant source sets hold only Kotlin files and one manifest."""
+    root = pathlib.Path(root)
+    src = root / 'app/src'
+    found = sorted(p.name for p in src.iterdir()) if src.is_dir() and not src.is_symlink() else []
+    problems = []
+    if found != sorted(APP_SOURCE_SETS):
+        problems.append(f'app/src must hold exactly the source sets {sorted(APP_SOURCE_SETS)}, found {found}')
+    for rel, allowed in ((OFFLINE_DIR, re.compile(r'kotlin/[\w/]+\.kt')),
+                         (CONNECTED_DIR, re.compile(r'AndroidManifest\.xml|kotlin/[\w/]+\.kt'))):
+        base = root / rel
+        if base.is_symlink() or not base.is_dir():
+            problems.append(f'missing directory {rel}')
+            continue
+        for path in sorted(base.rglob('*')):
+            name = path.relative_to(base).as_posix()
+            if path.is_symlink() or not (path.is_dir() or allowed.fullmatch(name)):
+                problems.append(f'{rel}: unexpected file {name}')
+    return problems
+
+
+def connected_manifest_problems(root):
+    """The connected overlay: exactly INTERNET, usesCleartextTraffic="false" and the own label on application and
+    MainActivity. No other element or attribute, so it adds no permission, component, query or network config."""
+    rel = CONNECTED_MANIFEST
+    try:
+        data = read_bounded(pathlib.Path(root) / rel, MAX_SOURCE_BYTES)
+    except GateError as error:
+        return [str(error)]
+    if re.search(rb'<!DOCTYPE|<!ENTITY', data, re.IGNORECASE):
+        return [f'{rel}: DOCTYPE or ENTITY declaration']
+    try:
+        manifest = ElementTree.fromstring(data)
+    except ElementTree.ParseError as error:
+        return [f'{rel}: not well-formed XML: {error}']
+    problems = []
+
+    def shape(element, tag, attributes):
+        if element.tag != tag:
+            problems.append(f'{rel}: expected <{tag}>, found <{element.tag}>')
+        elif dict(element.attrib) != attributes:
+            problems.append(f'{rel}: <{tag}> attributes {sorted(element.attrib.items())} are not '
+                            f'{sorted(attributes.items())}')
+
+    label = {ANDROID_NS + 'label': CONNECTED_LABEL, TOOLS_NS + 'replace': 'android:label'}
+    shape(manifest, 'manifest', {})
+    children = list(manifest)
+    if [child.tag for child in children] != ['uses-permission', 'application']:
+        return problems + [f'{rel}: manifest children {[child.tag for child in children]} are not '
+                           "['uses-permission', 'application']"]
+    permission, application = children
+    shape(permission, 'uses-permission', {ANDROID_NS + 'name': 'android.permission.INTERNET'})
+    shape(application, 'application', dict(label, **{ANDROID_NS + 'usesCleartextTraffic': 'false'}))
+    if list(permission):
+        problems.append(f'{rel}: <uses-permission> has child elements')
+    activities = list(application)
+    if [child.tag for child in activities] != ['activity']:
+        return problems + [f'{rel}: application children {[child.tag for child in activities]} are not [\'activity\']']
+    shape(activities[0], 'activity', dict(label, **{ANDROID_NS + 'name': '.MainActivity'}))
+    if list(activities[0]):
+        problems.append(f'{rel}: the activity overlay has child elements')
+    return problems
+
+
+def gradle_properties_problems(root):
+    """The repository never selects the connected build; only an explicit -Pyajarvis.connected=true does."""
+    path = pathlib.Path(root) / GRADLE_PROPERTIES
+    if not path.exists() and not path.is_symlink():
+        return []
+    for line in read_bounded(path, MAX_SOURCE_BYTES).decode('utf-8').splitlines():
+        text = line.strip()
+        if not text.startswith(('#', '!')) and re.match(r'yajarvis\.connected(?![\w.-])', text):
+            return [f'{GRADLE_PROPERTIES}: sets yajarvis.connected']
+    return []
+
+
+def function_block(code, name):
+    """The text of `private fun name(` up to the next line with an indent of at most 4, or None if not exactly one."""
+    found = list(re.finditer(r'\bprivate fun ' + re.escape(name) + r'\(', code))
+    if len(found) != 1:
+        return None
+    end = re.compile(r'\n {0,4}(?=\S)').search(code, found[0].end())
+    return code[found[0].start():end.start() if end else len(code)]
+
+
+def remote_problems(sources):
+    """The remote seam (YJ-181 / C6): closed stubs, one factory per variant, fixed MainActivity wiring, window flags."""
+    problems = []
+    for rel in (REMOTE_SEAM, MAIN_ACTIVITY, OFFLINE_STUB, CONNECTED_STUB):
+        if rel not in sources:
+            problems.append(f'missing known source {rel}')
+    for scope, prefix, expected in (('main', APP, 0), ('offline', OFFLINE_DIR + '/', 1),
+                                    ('connected', CONNECTED_DIR + '/', 1)):
+        count = sum(len(SEAM_FACTORY.findall(code)) for rel, code in sources.items() if rel.startswith(prefix))
+        if count != expected:
+            problems.append(f'{scope} source set: expected {expected} remoteFeatures factory, found {count}')
+    for rel, code in sorted(sources.items()):
+        if rel == MAIN_ACTIVITY:
+            if code.count(SECURE_WINDOW) != 1:
+                problems.append(f'{rel}: expected exactly one {SECURE_WINDOW!r}, found {code.count(SECURE_WINDOW)}')
+            code = code.replace(SECURE_WINDOW, ' ', 1)
+        found = WINDOW_FLAGS.search(code)
+        if found:
+            problems.append(f'{rel}: window flag outside the one FLAG_SECURE line: {found.group(0)}')
+        if rel.startswith((OFFLINE_DIR + '/', CONNECTED_DIR + '/')):
+            found = CLOSED_SEAM.search(code)
+            if found:
+                problems.append(f'{rel}: the remote seam must stay closed in this build: {found.group(0)}')
+    for rel, required in ((OFFLINE_STUB, OFFLINE_REQUIRED), (CONNECTED_STUB, CONNECTED_REQUIRED)):
+        code = sources.get(rel)
+        for line in required if code is not None else ():
+            if code.count(line) != 1:
+                problems.append(f'{rel}: expected exactly one {line!r}, found {code.count(line)}')
+    activity = sources.get(MAIN_ACTIVITY)
+    if activity is not None:
+        for line, expected in [(line, 1) for line in ACTIVITY_REMOTE] + [ACTIVITY_CLOSE]:
+            if activity.count(line) != expected:
+                problems.append(f'{MAIN_ACTIVITY}: expected {expected} of {line!r}, found {activity.count(line)}')
+        for name in ADMISSIONS:
+            body = function_block(activity, name)
+            if body is None:
+                problems.append(f'{MAIN_ACTIVITY}: expected exactly one admission {name}')
+            elif not re.search(r'\bremote\.busy\b', body):
+                problems.append(f'{MAIN_ACTIVITY}: admission {name} does not read remote.busy')
+    return problems
+
+
 def isolation_problems(root):
     root = pathlib.Path(root)
     sources = kotlin_sources(root)
-    problems = manifest_problems(root)
+    problems = manifest_problems(root) + source_set_problems(root) + connected_manifest_problems(root) + \
+        gradle_properties_problems(root) + remote_problems(sources)
+    variant = {rel for rel in sources if rel.startswith((OFFLINE_DIR + '/', CONNECTED_DIR + '/'))} | {REMOTE_SEAM}
     voice = {rel for rel in sources if rel.split('/')[0] in VOICE_MODULES}
     for rel in VOICE_FILES + sorted(SETTINGS_FILES):
         if rel not in sources:
@@ -304,7 +493,7 @@ def isolation_problems(root):
             found = WEBVIEW_ONLY.search(code)
             if found:
                 problems.append(f'{rel}: WebView call outside LocalPanel.kt: {found.group(0)}')
-        if rel.startswith(APP) and rel not in SETTINGS_FILES:
+        if rel.startswith('app/src/') and rel not in SETTINGS_FILES:
             found = SETTINGS_TOKENS.search(code)
             if found:
                 problems.append(f'{rel}: names the panel or the settings owner: {found.group(0)}')
@@ -312,10 +501,15 @@ def isolation_problems(root):
             found = VOICE_WORDS.search(code)
             if found:
                 problems.append(f'{rel}: audio or speech code names {found.group(0)}')
-        if rel in TRANSPORT_FREE:
+        if rel in TRANSPORT_FREE or rel in variant:
             found = TRANSPORT.search(code)
             if found:
                 problems.append(f'{rel}: transport out of the app: {found.group(0)}')
+        if rel in variant:
+            for pattern, why in VARIANT_FORBIDDEN:
+                found = pattern.search(code)
+                if found:
+                    problems.append(f'{rel}: {why}: {found.group(0)}')
     panel = sources.get(LOCAL_PANEL)
     if panel is not None:
         for line in PANEL_POLICY:

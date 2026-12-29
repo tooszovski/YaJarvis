@@ -30,10 +30,17 @@ package local.yajarvis.panel
  * origin of the writer.
  * [onMessage] never throws.
  *
- * Bounded work (YJ-080 N6): one message at a time is admitted. A message is at most [FlatJson.MAX_BYTES]
- * characters and does at most one short store write. [close] waits only for the message already admitted.
- * The adapter runs [onMessage] on a background handler, not on the main loop. It may call [close] on the main
- * loop: the wait is bounded by one short atomic local write.
+ * Bounded work (YJ-080 N6): one message at a time holds the bridge lock. A message is at most
+ * [FlatJson.MAX_BYTES] characters and does at most one short store write. The bridge lock is a monitor, not an
+ * admission control: it does not refuse excess callers, and each concurrent caller waits on it without a limit.
+ * The adapter runs [onMessage] on one background handler, not on the main loop, so it creates no concurrent
+ * callers.
+ *
+ * Close guarantee: after [close] returns, no request of this bridge runs or starts. [close] has no wait limit.
+ * It waits for the message that runs, and that message can wait for the lock of the [PanelApi] and, through the
+ * repository lock, for commits of other settings sessions of the same repository. So [close] on the main loop
+ * can hold the main loop for that time. The adapter calls [close] off the main loop, or accepts that wait.
+ * Admission and wait limits need separate controls (see `PanelGate.openSettings`).
  *
  * The adapter gets an instance only from `PanelGate.open`.
  */

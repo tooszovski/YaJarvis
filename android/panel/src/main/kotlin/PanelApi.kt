@@ -92,7 +92,8 @@ class PanelResponse internal constructor(
  * and no write of this session can start. [handle], the bridge read, the write path and [close] share one lock,
  * so a write of this session that runs when [close] is called ends first. [close] also closes the private
  * contract under that lock. It has no effect on another settings session of the same repository. This is the
- * only close guarantee. The time that [close] waits has no fixed limit when other sessions write (see below).
+ * only close guarantee. [close] has no wait limit: it waits for the session lock, and the call that holds that
+ * lock can itself wait for other callers of this session or for commits of other sessions (see below).
  *
  * Bounded work (YJ-080 N6). One request of this session at a time holds the session lock. A request does
  * bounded work: at most [MAX_HEADERS] headers, a body of at most [FlatJson.MAX_BYTES] bytes, at most one patch
@@ -100,13 +101,16 @@ class PanelResponse internal constructor(
  * bridge, then API, then contract, then repository, then store. No code path takes these locks in the reverse
  * order, and the store never calls back.
  *
- * Limit of that bound. The repository lock is shared by all settings sessions of one repository. A write of
- * this session can wait for the repository lock while it holds the session lock, and [close] and each GET then
- * wait for it. JVM monitors do not refuse excess waiters and are not fair. So "at most one admitted write, never
- * a queue" is true only while this WebView session is the only session that writes. Today no production code
- * opens a second session. Per-session locks are not an admission limit. A future LAN adapter must add one
- * shared admission control for all sessions of a repository before it opens a session: at most one admitted
- * mutation, and a fixed refusal (not a wait) for each other mutation. See `PanelGate.openSettings`.
+ * Limit of that bound. The session lock is a JVM monitor, not an admission control. It does not refuse excess
+ * callers and is not fair: each concurrent caller of this session waits on it without a limit, also when this
+ * is the only session of the repository. The repository lock is shared by all settings sessions of one
+ * repository, so a write of this session can also wait for commits of other sessions while it holds the session
+ * lock, and [close] and each GET then wait too. So this class does not promise "one admitted write, never a
+ * queue". That needs a separate control that refuses each excess mutation at once and limits the callers. The
+ * adapter calls this core from one handler only, so it creates no concurrent callers of this session.
+ * The LAN transport (module lan-panel, `LanSessionGate`, YJ-122) has such a shared admission control for its own
+ * sessions only. It does not cover this WebView session, so the app must not keep this session open while the
+ * LAN panel is enabled. See `PanelGate.openSettings`.
  *
  * The adapter serves this core only through request interception ([intercept]) and the message port. It never
  * binds the core to a network listener (gate A4). The generic [handle] and [PanelRequest] are internal; the

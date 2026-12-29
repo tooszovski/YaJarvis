@@ -34,6 +34,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import java.io.ByteArrayInputStream
+import local.yajarvis.limit.FixedWindowLimiter
 import local.yajarvis.panel.FlatJson
 import local.yajarvis.panel.PanelApi
 import local.yajarvis.panel.PanelBridge
@@ -67,8 +68,20 @@ import local.yajarvis.settings.SettingsRepository
  *
  * Threads:
  * - Main: open, start, close, page callbacks, the handshake, reply delivery.
- * - Platform request thread: [Client.shouldInterceptRequest]. It reads only volatile fields.
+ * - Platform request thread: [Client.shouldInterceptRequest]. It reads only volatile fields. It serves GET only
+ *   (no write), so its unlocked admission read is enough.
  * - [worker]: port callbacks and the bridge (the store write runs here, not on main).
+ *
+ * Admission (YJ-095): the worker checks the admission (live, deadline, bridge open) and calls the bridge inside one
+ * [admission] lock. [revoke] sets `live` false inside the same lock. So each bridge call is either admitted before
+ * the revoke and ends before [revoke] returns, or it is refused; a port callback that the worker runs after the
+ * revoke never writes. Each terminal callback (navigation, main frame failure, renderer gone, lost admission)
+ * revokes at once on main, then asks the host to close. Lock rules: the worker holds [admission] only around the
+ * limiter and the bridge call, never posts to or waits for main inside it; main takes [admission] only in [revoke]
+ * and holds no other lock of this class or of the bridge then. So main can wait for at most one bounded store
+ * write, and no thread waits for a thread that waits for it.
+ * Delivery: [deliver] checks the deadline again on main, just before postMessage. After the deadline it closes the
+ * session with [PanelEnd.EXPIRED]; the reply is not posted and [PanelHost.panelReplied] is not called.
  * Close order (main): admission off, pending replies dropped, port closed, bridge (and API) closed (a running
  * request ends first), WebView stopped, detached and destroyed, worker quit.
  */
@@ -80,29 +93,6 @@ internal object PanelLimits {
     /** The fixed rate window of port requests: at most [RATE_MAX] requests in [RATE_WINDOW_MILLIS]. */
     const val RATE_MAX = 10
     const val RATE_WINDOW_MILLIS = 5_000L
-}
-
-/**
- * A fixed window counter. Pure and not thread-safe: the panel uses it on its worker thread only.
- * [tryAcquire] returns false when the current window already counted [max] events.
- */
-internal class FixedWindowLimiter(private val max: Int, private val windowMillis: Long) {
-    private var windowStart = Long.MIN_VALUE
-    private var count = 0
-
-    init {
-        require(max > 0 && windowMillis > 0)
-    }
-
-    fun tryAcquire(nowMillis: Long): Boolean {
-        if (windowStart == Long.MIN_VALUE || nowMillis < windowStart || nowMillis - windowStart >= windowMillis) {
-            windowStart = nowMillis
-            count = 0
-        }
-        if (count >= max) return false
-        count++
-        return true
-    }
 }
 
 /** Why a panel session ended. The host shows a fixed text for it. */
@@ -299,10 +289,16 @@ internal class LocalPanel private constructor(
     private val worker = HandlerThread("yajarvis-panel").apply { start() }
     private val workerHandler = Handler(worker.looper)
 
-    /** Worker thread only. */
+    /** Worker thread only, inside [admission]. */
     private val limiter = FixedWindowLimiter(PanelLimits.RATE_MAX, PanelLimits.RATE_WINDOW_MILLIS)
 
-    /** The admission of this session for the request and worker threads. Set false first in [close]. */
+    /** The lock that orders each worker admission and bridge call against [revoke]. See the file comment. */
+    private val admission = Any()
+
+    /**
+     * The admission of this session for the request and worker threads. Written only in [revoke], inside
+     * [admission]. Volatile for the unlocked read of the request thread and of main.
+     */
     @Volatile
     private var live = true
 
@@ -324,6 +320,14 @@ internal class LocalPanel private constructor(
     /** Request and worker threads: open, not expired, bridge open. The main thread also checks the host. */
     private fun admits(): Boolean = live && SystemClock.elapsedRealtime() < deadline && !bridge.isClosed
 
+    /**
+     * Ends the admission. Any thread; main in practice. Idempotent. When it returns, no bridge call is running and
+     * none can start. It waits only for a bridge call that the worker admitted before it, never for a queued one.
+     */
+    private fun revoke() {
+        synchronized(admission) { live = false }
+    }
+
     /** Loads the exact entry URL once. Main thread. */
     fun start() {
         if (closed || started) return
@@ -335,7 +339,7 @@ internal class LocalPanel private constructor(
     fun close() {
         if (closed) return
         closed = true
-        live = false
+        revoke()
         main.removeCallbacksAndMessages(this)
         workerHandler.removeCallbacksAndMessages(null)
         val port = appPort
@@ -354,6 +358,12 @@ internal class LocalPanel private constructor(
     }
 
     private fun end(reason: PanelEnd) = onMain { host.panelEnded(this, reason) }
+
+    /** Main thread: a terminal callback. The admission ends now; the host closes the session on the next main turn. */
+    private fun terminate(reason: PanelEnd) {
+        revoke()
+        end(reason)
+    }
 
     /** Main thread, from onPageFinished of the exact entry. One handshake per session, never a retry. */
     private fun postHandshake() {
@@ -381,10 +391,20 @@ internal class LocalPanel private constructor(
         }
     }
 
-    /** Main thread: one reply to the current live port only. */
+    /**
+     * Main thread: one reply to the current live port only. The deadline is checked here again, just before
+     * postMessage: a reply that the worker queued before the deadline but that runs after it is not posted, and
+     * the session closes with [PanelEnd.EXPIRED] without [PanelHost.panelReplied].
+     */
     private fun deliver(reply: String) {
         if (closed || !live) return
+        if (expired(SystemClock.elapsedRealtime())) {
+            revoke()
+            host.panelEnded(this, PanelEnd.EXPIRED)
+            return
+        }
         if (!host.panelAdmitted()) {
+            revoke()
             host.panelEnded(this, PanelEnd.LIFECYCLE)
             return
         }
@@ -402,12 +422,16 @@ internal class LocalPanel private constructor(
         override fun onMessage(port: WebMessagePort?, message: WebMessage?) {
             // The page has no reason to transfer a port. Close each one.
             message?.ports?.forEach { closeQuietly(it) }
-            if (!admits()) return
             val data = message?.data
-            val reply = when {
-                !limiter.tryAcquire(SystemClock.elapsedRealtime()) -> RATE_LIMITED
-                data != null && data.length > FlatJson.MAX_BYTES -> TOO_LARGE
-                else -> bridge.onMessage(data)
+            // One admission point for the check and the bridge entry, ordered against revoke(). An admitted call
+            // ends inside the lock; nothing here posts to or waits for main while the lock is held.
+            val reply = synchronized(admission) {
+                if (!admits()) return
+                when {
+                    !limiter.tryAcquire(SystemClock.elapsedRealtime()) -> RATE_LIMITED
+                    data != null && data.length > FlatJson.MAX_BYTES -> TOO_LARGE
+                    else -> bridge.onMessage(data)
+                }
             }
             if (!admits()) return
             onMain { deliver(reply) }
@@ -443,13 +467,13 @@ internal class LocalPanel private constructor(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (closed) return
-            if (url == PanelApi.ENTRY_URL && !entryStarted) entryStarted = true else end(PanelEnd.NAVIGATION)
+            if (url == PanelApi.ENTRY_URL && !entryStarted) entryStarted = true else terminate(PanelEnd.NAVIGATION)
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
             if (closed || handshakePosted || !entryStarted || mainFrameFailed) return
             if (url != PanelApi.ENTRY_URL || view.url != PanelApi.ENTRY_URL) return
-            if (!admits() || !host.panelAdmitted()) return end(PanelEnd.LIFECYCLE)
+            if (!admits() || !host.panelAdmitted()) return terminate(PanelEnd.LIFECYCLE)
             postHandshake()
         }
 
@@ -464,7 +488,7 @@ internal class LocalPanel private constructor(
         private fun failMainFrame() {
             if (closed || mainFrameFailed) return
             mainFrameFailed = true
-            end(PanelEnd.LOAD_FAILED)
+            terminate(PanelEnd.LOAD_FAILED)
         }
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError?) = handler.cancel()
@@ -483,8 +507,7 @@ internal class LocalPanel private constructor(
 
         /** The renderer is gone: the host closes and destroys this WebView. True keeps the app process alive. */
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
-            live = false
-            end(PanelEnd.RENDERER_GONE)
+            terminate(PanelEnd.RENDERER_GONE)
             return true
         }
     }

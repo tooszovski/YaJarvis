@@ -314,6 +314,45 @@ class CommandCoordinatorTest {
         assertNotNull(subject.view().proposal)
     }
 
+    /** YJ-095: leave keeps no answer, and a render of the same Session state after the return shows nothing again. */
+    @Test fun aStaleAnswerDoesNotRepublishAfterLeaveAndEnter() {
+        val state = answered(1, "который час")
+        coordinator.observe(state)
+        assertEquals(CommandNotice.CurrentTime(clocks.wall), coordinator.view().notice)
+        coordinator.leave()
+        assertNull(coordinator.view().notice)
+        coordinator.enter()
+        // The Activity renders the same Session state again after the return.
+        coordinator.observe(state)
+        coordinator.observe(state.copy())
+        assertNull(coordinator.view().notice)
+        // A render of the same run id with another Answer object is the same answer: not evaluated again.
+        coordinator.observe(state.copy(answer = Answer("который час", CommandResult.Unsupported, true)))
+        assertNull(coordinator.view().notice)
+        assertNull(coordinator.view().proposal)
+        // A new run is evaluated as before.
+        coordinator.observe(answered(2, "который час"))
+        assertEquals(CommandNotice.CurrentTime(clocks.wall), coordinator.view().notice)
+    }
+
+    @Test fun aClarificationIsNotShownAgainAfterLeaveAndEnter() {
+        val state = answered(1, "таймер на 5 минут", CommandResult.Reply("Уточни время."))
+        coordinator.observe(state)
+        assertEquals("Уточни время.", coordinator.view().clarification)
+        coordinator.leave()
+        assertNull(coordinator.view().clarification)
+        coordinator.enter()
+        coordinator.observe(state)
+        assertNull(coordinator.view().clarification)
+    }
+
+    /** No field of the coordinator can hold an [Answer], so no answer text stays after leave or close. */
+    @Test fun theCoordinatorKeepsNoAnswerReference() {
+        for (field in CommandCoordinator::class.java.declaredFields) {
+            assertFalse(field.name, Answer::class.java.isAssignableFrom(field.type))
+        }
+    }
+
     @Test fun closeIsTerminal() {
         running(300)
         coordinator.close()

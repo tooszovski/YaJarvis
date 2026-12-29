@@ -64,8 +64,14 @@ class CommandCoordinator(
     private var admitted = false
     /** The highest [State.id] observed. A lower id is a stale render of an earlier run. */
     private var latest = Long.MIN_VALUE
-    /** The last answer this coordinator took. Identity, not equality: each run creates a new [Answer]. */
-    private var source: Answer? = null
+    /**
+     * The [State.id] of the last settled answer this coordinator took, or null (YJ-095). Only the id is kept, never
+     * the [Answer]: after [leave] and [close] no reference to the answer text stays here. `Session` settles at most
+     * one answer per run id (`Event.Done` is taken once, for the current id), so within one `Session` the id
+     * identifies the answer as the earlier identity check did: a repeated or late render of the same answer, also
+     * after [leave] and [enter], is not evaluated again.
+     */
+    private var taken: Long? = null
     private var reply: String? = null
     private var pending: Pending? = null
     private var notice: CommandNotice? = null
@@ -76,7 +82,10 @@ class CommandCoordinator(
         if (!closed) active = true
     }
 
-    /** The command screen left the foreground. Cancels a running timer and clears every outcome. Idempotent. */
+    /**
+     * The command screen left the foreground. Cancels a running timer and clears every outcome, also the
+     * clarification text. Keeps only the id of the last taken answer, so that answer does not show again. Idempotent.
+     */
     fun leave() {
         active = false
         clearOutcome()
@@ -90,7 +99,6 @@ class CommandCoordinator(
         clearOutcome()
         timer.close()
         closed = true
-        source = null
     }
 
     /**
@@ -113,8 +121,8 @@ class CommandCoordinator(
         val answer = state.answer
         val settled = state.operation == null && !state.releasing && !state.blocked && state.result == Result.ANSWER
         if (!settled || answer == null) return clearOutcome()
-        if (answer === source) return
-        source = answer
+        if (state.id == taken) return
+        taken = state.id
         clearOutcome()
         if (active) evaluate(answer)
     }

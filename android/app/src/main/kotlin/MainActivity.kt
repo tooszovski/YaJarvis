@@ -305,10 +305,13 @@ class MainActivity : ComponentActivity() {
     /**
      * An explicit tap on "Настройки". The command screen leaves the coordinator first, so a local timer and a
      * proposal end by the existing lifecycle. Nothing runs while the settings are shown.
+     * As in [showAudio], [Event.Clear] drops the shown answer of the session first (YJ-095): no answer text stays
+     * while the settings are shown, and the return shows no old answer.
      */
     private fun openSettings() {
         if (settingsScreen || !commandScreenShown() || !settingsAdmitted()) return
         command = ""
+        dispatch(Event.Clear)
         settingsNotice = null
         settingsView = settingsRepository.current()
         settingsScreen = true
@@ -951,7 +954,11 @@ private fun CommandScreen(
                         // A notice without an answer: the direct tap on the timer card.
                         notice != null && local != null -> noticeText(notice, local)
                         state.result != Result.READY -> outcome(state.result, granted)
-                        else -> input.ifEmpty { "Скажи или набери «который час» или «таймер на 5 минут»" }
+                        // Without the digits row the owner cannot type "5"; the parser also takes the word form.
+                        else -> input.ifEmpty {
+                            if (display.digitsRow) "Скажи или набери «который час» или «таймер на 5 минут»"
+                            else "Скажи или набери «который час» или «таймер на пять минут»"
+                        }
                     },
                     Modifier.padding(vertical = 10.dp),
                     style = MaterialTheme.typography.titleLarge.scaled(scale)

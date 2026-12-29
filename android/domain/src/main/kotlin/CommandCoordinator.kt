@@ -30,6 +30,21 @@ import local.yajarvis.session.State
  * [TimerStop.RELEASE_FAILED]; that is not an owner action and shows no notice. [leave] and [close] stay independent
  * of admission.
  *
+ * Audio output (YJ-113): a spoken reply does not run through `Session`, so it never clears the outcome. While any
+ * [holdActions] hold is open, [confirm] and [cancelTimer] return [Confirmation.INACTIVE] and change nothing: the
+ * proposal keeps its token and its original expiry. [view] still resolves the expiry during the hold, and the first
+ * tap after the hold checks the expiry again. [dismiss] stays possible. A failed release still drops the proposal
+ * and stops the timer during a hold.
+ *
+ * Stop and release failure outside `Session` (YJ-119): [clear] drops the shown outcome and a waiting proposal at the
+ * Stop of the voice loop; a running timer continues. [releaseFailed] is the [State.blocked] path for an audio output
+ * that `Session` does not run: it drops the outcome, stops the timer with [TimerStop.RELEASE_FAILED], and refuses
+ * every later action and answer of this instance.
+ *
+ * Outcome identity: [outcome] changes once for each evaluated answer and for each tap result that sets
+ * a notice. A repeated render, a [view] tick (also a proposal expiry), an answer dropped while inactive, [leave] and
+ * [close] do not change it. A reply planner keys on it, so a recomposition or a timer tick never repeats a reply.
+ *
  * Integration (app module, main thread only; the class is not thread-safe):
  * 1. Create one coordinator per command screen instance, before its `Session`. Keep it out of saved state:
  *    `CommandCoordinator(WallClock { ZonedDateTime.now() }, MonotonicClock { SystemClock.elapsedRealtime() })`.
@@ -76,6 +91,18 @@ class CommandCoordinator(
     private var pending: Pending? = null
     private var notice: CommandNotice? = null
     private var tokens = 0L
+    /** The id of the last published outcome; 0 before the first one. */
+    private var outcomes = 0L
+    /** The number of open [holdActions] holds. */
+    private var holds = 0
+    /** [releaseFailed] was called. Sticky, like the process gate. An observed [State.blocked] stays per state. */
+    private var failed = false
+
+    /** The id of the outcome that [view] shows now, or of the last one; 0 before the first. See the class comment. */
+    val outcome: Long get() = outcomes
+
+    /** True while a [holdActions] hold is open: the UI disables the action buttons, and the taps are refused. */
+    val actionsHeld: Boolean get() = !closed && holds > 0
 
     /** The command screen is in the foreground. No effect after [close]. */
     fun enter() {
@@ -110,32 +137,78 @@ class CommandCoordinator(
      */
     fun observe(state: State) {
         if (closed) return
-        if (state.blocked) {
-            admitted = false
-            clearOutcome()
-            timer.cancel(TimerStop.RELEASE_FAILED)
-        }
+        if (state.blocked) stopForFailure()
         if (state.id < latest) return
         latest = state.id
-        admitted = state.operation == null && !state.releasing && !state.blocked
+        val open = state.operation == null && !state.releasing && !state.blocked && !failed
+        admitted = open
         val answer = state.answer
-        val settled = state.operation == null && !state.releasing && !state.blocked && state.result == Result.ANSWER
+        val settled = open && state.result == Result.ANSWER
         if (!settled || answer == null) return clearOutcome()
         if (state.id == taken) return
         taken = state.id
         clearOutcome()
-        if (active) evaluate(answer)
+        if (active) {
+            evaluate(answer)
+            outcomes++
+        }
+    }
+
+    /**
+     * Refuses every action tap until the returned hold closes. The owner of audio output (a reply playback) holds it
+     * from its admission until its release report. Holds count; each one closes once, and a second
+     * [AutoCloseable.close] does nothing. After [close] a hold has no effect.
+     */
+    fun holdActions(): AutoCloseable {
+        if (closed) return AutoCloseable {}
+        holds++
+        var open = true
+        return AutoCloseable {
+            if (open) {
+                open = false
+                holds--
+            }
+        }
+    }
+
+    /**
+     * The Stop of the voice loop: drops the shown outcome (clarification, notice) and a waiting proposal, also during
+     * a hold. A running timer continues. [outcome] does not change, and the taken answer is not evaluated again on a
+     * repeated render. No effect after [close].
+     */
+    fun clear() {
+        if (!closed) clearOutcome()
+    }
+
+    /**
+     * An audio output outside `Session` (a reply playback) could not confirm its release. The same as an observed
+     * [State.blocked]: drops the outcome and a waiting proposal, stops a running timer with
+     * [TimerStop.RELEASE_FAILED], and refuses every later action. Later answers are not evaluated. Sticky, because
+     * `Session` can still render a state without [State.blocked] when the shared gate did not report. Idempotent.
+     */
+    fun releaseFailed() {
+        if (closed) return
+        failed = true
+        stopForFailure()
+    }
+
+    private fun stopForFailure() {
+        admitted = false
+        clearOutcome()
+        timer.cancel(TimerStop.RELEASE_FAILED)
     }
 
     /** Runs the action of the waiting proposal with this [token]. A second tap with the same token is [Confirmation.STALE]. */
     fun confirm(token: Long): Confirmation {
-        if (closed || !active) return Confirmation.INACTIVE
+        // A hold refuses before the token check, so the proposal stays for the first tap after the hold.
+        if (closed || !active || holds > 0) return Confirmation.INACTIVE
         val held = pending
         if (held == null || held.proposal.token != token) return Confirmation.STALE
         pending = null
         if (!admitted) return Confirmation.INACTIVE
         if (!fresh(held, monotonic.millis())) {
             notice = CommandNotice.ProposalExpired
+            outcomes++
             return Confirmation.EXPIRED
         }
         return when (val action = held.proposal.action) {
@@ -156,7 +229,7 @@ class CommandCoordinator(
      * Refused with [Confirmation.INACTIVE] unless the last `Session` state admits an action (see the class comment).
      */
     fun cancelTimer(): Confirmation {
-        if (closed || !active || !admitted) return Confirmation.INACTIVE
+        if (closed || !active || !admitted || holds > 0) return Confirmation.INACTIVE
         pending = null
         return cancel()
     }
@@ -209,7 +282,7 @@ class CommandCoordinator(
         return age >= 0 && age < proposalMillis
     }
 
-    private fun start(seconds: Int): Confirmation = when (timer.start(seconds)) {
+    private fun start(seconds: Int): Confirmation = published(when (timer.start(seconds)) {
         is TimerStart.Started -> {
             notice = CommandNotice.TimerStarted(seconds)
             Confirmation.EXECUTED
@@ -222,9 +295,9 @@ class CommandCoordinator(
             notice = CommandNotice.NotExecuted
             Confirmation.REFUSED
         }
-    }
+    })
 
-    private fun cancel(): Confirmation = when (timer.cancel(TimerStop.USER)) {
+    private fun cancel(): Confirmation = published(when (timer.cancel(TimerStop.USER)) {
         is TimerCancel.Cancelled -> {
             notice = CommandNotice.TimerCancelled
             Confirmation.EXECUTED
@@ -241,6 +314,12 @@ class CommandCoordinator(
             notice = CommandNotice.NotExecuted
             Confirmation.REFUSED
         }
+    })
+
+    /** Each tap result sets a notice, so it is a new outcome. */
+    private fun published(confirmation: Confirmation): Confirmation {
+        outcomes++
+        return confirmation
     }
 
     private fun clearOutcome() {

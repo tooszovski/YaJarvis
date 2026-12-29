@@ -107,7 +107,10 @@ internal class PrivateDirFileOps(private val dir: File) : SettingsFileOps {
 
     override fun unlink(name: String) {
         val target = path(name)
-        io { Os.unlink(target) }
+        // java.nio.Files.delete is public on API 26+ and reports failure.
+        // The caller owns this exact staging file; never remove a directory or unknown path.
+        if (kind(name) != StorePathKind.REGULAR) throw IOException("staging file is not regular")
+        java.nio.file.Files.delete(File(target).toPath())
     }
 
     override fun syncDirectory() {

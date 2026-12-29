@@ -1,16 +1,7 @@
 package local.yajarvis.panel
 
-import local.yajarvis.settings.ChoiceKey
-import local.yajarvis.settings.FlagKey
-import local.yajarvis.settings.RejectReason
-import local.yajarvis.settings.Rejection
-import local.yajarvis.settings.SettingValue
 import local.yajarvis.settings.SettingsAvailability
-import local.yajarvis.settings.SettingsRegistry
 import local.yajarvis.settings.SettingsRepository
-import local.yajarvis.settings.SettingsSnapshot
-import local.yajarvis.settings.UpdateResult
-import local.yajarvis.settings.Writer
 
 /**
  * One request to the panel. [headers] keeps each header as the platform gives it, so the API can reject
@@ -64,9 +55,6 @@ class PanelResponse internal constructor(
     val reason: String get() = PanelApi.reasonPhrase(status)
 }
 
-/** Result of one write. [json] is the response body: the new state, or a fixed error object. */
-class WriteOutcome internal constructor(val status: Int, val json: String)
-
 /**
  * The pure request core of the local panel. Exactly five routes exist:
  *
@@ -95,15 +83,30 @@ class WriteOutcome internal constructor(val status: Int, val json: String)
  * Availability: the read model and the writes cover only the keys of [available]. Each other key is unknown to
  * the page (422 `unknown_key`, not echoed). Pass the same value that the native screen uses.
  *
- * Close: after [close] returns, [handle] and [intercept] give 404 for each request, the bridge read gives 410,
- * and no write can start. [handle], the bridge read, the write path and [close] share one lock, so a write that
- * runs when [close] is called ends first.
+ * Settings semantics (YJ-114): the read model and the write rules after the transport checks are in
+ * [PanelSettingsContract]. This class owns one private instance of it and adds only the WebView transport rules:
+ * the exact routes, the header policy, the origin check and the lifecycle. No caller outside this class reaches
+ * that instance, so the contract adds no write path to the WebView session.
  *
- * Bounded work (YJ-080 N6). One request at a time holds the lock. A request does bounded work: at most
- * [MAX_HEADERS] headers, a body of at most [FlatJson.MAX_BYTES] bytes, at most one patch of registry keys, and
- * at most one short atomic local store write (see `SettingsStore`). So [close] and each GET wait at most for
- * one admitted write; they never wait for a queue. The lock order is bridge, then API, then repository, then
- * store. No code path takes these locks in the reverse order, and the store never calls back.
+ * Close: after [close] returns, [handle] and [intercept] give 404 for each request, the bridge read gives 410,
+ * and no write of this session can start. [handle], the bridge read, the write path and [close] share one lock,
+ * so a write of this session that runs when [close] is called ends first. [close] also closes the private
+ * contract under that lock. It has no effect on another settings session of the same repository. This is the
+ * only close guarantee. The time that [close] waits has no fixed limit when other sessions write (see below).
+ *
+ * Bounded work (YJ-080 N6). One request of this session at a time holds the session lock. A request does
+ * bounded work: at most [MAX_HEADERS] headers, a body of at most [FlatJson.MAX_BYTES] bytes, at most one patch
+ * of registry keys, and at most one short atomic local store write (see `SettingsStore`). The lock order is
+ * bridge, then API, then contract, then repository, then store. No code path takes these locks in the reverse
+ * order, and the store never calls back.
+ *
+ * Limit of that bound. The repository lock is shared by all settings sessions of one repository. A write of
+ * this session can wait for the repository lock while it holds the session lock, and [close] and each GET then
+ * wait for it. JVM monitors do not refuse excess waiters and are not fair. So "at most one admitted write, never
+ * a queue" is true only while this WebView session is the only session that writes. Today no production code
+ * opens a second session. Per-session locks are not an admission limit. A future LAN adapter must add one
+ * shared admission control for all sessions of a repository before it opens a session: at most one admitted
+ * mutation, and a fixed refusal (not a wait) for each other mutation. See `PanelGate.openSettings`.
  *
  * The adapter serves this core only through request interception ([intercept]) and the message port. It never
  * binds the core to a network listener (gate A4). The generic [handle] and [PanelRequest] are internal; the
@@ -112,7 +115,7 @@ class WriteOutcome internal constructor(val status: Int, val json: String)
  *
  * The adapter gets an instance only from `PanelGate.open`, which runs the open gate and the asset preflight.
  */
-class PanelApi internal constructor(private val repository: SettingsRepository, private val available: SettingsAvailability) {
+class PanelApi internal constructor(repository: SettingsRepository, available: SettingsAvailability) {
     companion object {
         /** Synthetic origin. The `.invalid` name never resolves, so a missed interception cannot reach a network. */
         const val HOST = "panel.yajarvis.invalid"
@@ -188,19 +191,26 @@ class PanelApi internal constructor(private val repository: SettingsRepository, 
             else -> "Error"
         }
 
-        internal fun errorJson(code: String): String = StringBuilder("{\"error\":").appendJsonString(code).append('}').toString()
+        internal fun errorJson(code: String): String = PanelSettingsContract.errorJson(code)
     }
 
     private val lock = Any()
+
+    /** The settings session of this WebView session. Private: only the routes below and the bridge reach it. */
+    private val settings = PanelSettingsContract(repository, available)
 
     @Volatile
     private var closed = false
 
     val isClosed: Boolean get() = closed
 
-    /** Ends this panel session. Idempotent. After it returns, no request is served and no write can start. */
+    /**
+     * Ends this panel session and its settings session. Idempotent. After it returns, no request is served and
+     * no write of this session can start. It waits for a write of this session that already runs; that write can
+     * itself wait for writes of other sessions on the same repository (see the class text).
+     */
     fun close() {
-        synchronized(lock) { closed = true }
+        synchronized(lock) { closed = true; settings.close() }
     }
 
     /**
@@ -229,7 +239,8 @@ class PanelApi internal constructor(private val repository: SettingsRepository, 
         if (route.method == "GET") {
             if (request.bodySize > 0) return error(400, "unexpected_body")
             route.asset?.let { return respond(200, it.mimeType, it.bytes()) }
-            return json(200, stateJson())
+            val state = stateJson() ?: return notFound()
+            return json(200, state)
         }
         if (headers["origin"] != ORIGIN) return error(403, "bad_origin")
         if (headers["x-yajarvis"] != MARKER_VALUE) return error(403, "missing_marker")
@@ -246,24 +257,26 @@ class PanelApi internal constructor(private val repository: SettingsRepository, 
      */
     internal fun stateJsonOrNull(): String? = synchronized(lock) { if (closed) null else stateJson() }
 
-    /** The read model of the current settings as JSON: only the keys of [available]. The caller holds the lock. */
-    private fun stateJson(): String = PanelReadModel.json(repository.current(), available)
+    /**
+     * The read model of the current settings as JSON: only the available keys. The caller holds the lock. Null
+     * only when the private contract is closed, which [close] does under the same lock.
+     */
+    private fun stateJson(): String? = settings.stateJsonOrNull()
 
-    /** Applies one flat JSON write body: `{"revision":N, "<key>": <value>, ...}`. */
+    /**
+     * Applies one flat JSON write body: `{"revision":N, "<key>": <value>, ...}`. The caller holds the lock. The
+     * origin check runs before the contract sees the body.
+     */
     private fun writeBody(origin: String?, body: ByteArray): WriteOutcome {
-        if (body.size > FlatJson.MAX_BYTES) return WriteOutcome(413, errorJson("too_large"))
-        return when (val parsed = FlatJson.parse(body)) {
-            is FlatJsonResult.Err ->
-                if (parsed.error == JsonError.TOO_LARGE) WriteOutcome(413, errorJson("too_large"))
-                else WriteOutcome(400, badJson(parsed.error))
-            is FlatJsonResult.Ok -> writeMembers(origin, parsed.members)
-        }
+        if (origin != ORIGIN) return WriteOutcome(403, errorJson("bad_origin"))
+        return settings.update(body)
     }
 
     /**
-     * Applies already parsed members. Both write paths end here and pass the origin of the writer: the HTTP route
-     * passes its `Origin` header, the bridge passes [PanelBridge.HANDSHAKE_TARGET_ORIGIN]. Each origin other than
-     * [ORIGIN] gives 403. After [close] the result is 410 `closed`.
+     * Applies already parsed members. Both write paths pass the origin of the writer: the HTTP route passes its
+     * `Origin` header (through [writeBody]), the bridge passes [PanelBridge.HANDSHAKE_TARGET_ORIGIN]. Each origin
+     * other than [ORIGIN] gives 403. After [close] the result is 410 `closed`. The rest of the result is the
+     * result of [PanelSettingsContract].
      *
      * For the bridge, this check compares a constant with itself (YJ-080 N5). It is not a security control and
      * proves nothing about the page. The control is in the adapter: it posts the port only with the exact target
@@ -272,32 +285,8 @@ class PanelApi internal constructor(private val repository: SettingsRepository, 
     internal fun writeMembers(origin: String?, members: Map<String, JsonValue>): WriteOutcome = synchronized(lock) {
         if (closed) return WriteOutcome(410, errorJson("closed"))
         if (origin != ORIGIN) return WriteOutcome(403, errorJson("bad_origin"))
-        val revision = members["revision"] as? JsonValue.Num ?: return WriteOutcome(400, errorJson("bad_revision"))
-        val patch = LinkedHashMap<String, SettingValue>()
-        val rejections = ArrayList<Rejection>()
-        for ((name, value) in members) {
-            if (name == "revision") continue
-            if (SettingsRegistry.byId(name) == null || !available.isAvailable(name)) {
-                rejections += Rejection(name, RejectReason.UNKNOWN_KEY)
-                continue
-            }
-            when (value) {
-                is JsonValue.Bool -> patch[name] = SettingValue.Flag(value.value)
-                is JsonValue.Str -> patch[name] = SettingValue.Choice(value.value)
-                is JsonValue.Num -> rejections += Rejection(name, RejectReason.WRONG_TYPE)
-            }
-        }
-        if (rejections.isNotEmpty()) return WriteOutcome(422, PanelReadModel.rejectedJson(rejections, available))
-        when (val result = repository.update(revision.value, patch, Writer.WEB)) {
-            is UpdateResult.Applied -> WriteOutcome(200, PanelReadModel.json(result.snapshot, available))
-            is UpdateResult.Stale -> WriteOutcome(409, PanelReadModel.errorWithState("stale", result.current, available))
-            is UpdateResult.Rejected -> WriteOutcome(422, PanelReadModel.rejectedJson(result.rejections, available))
-            is UpdateResult.StoreFailed -> WriteOutcome(500, PanelReadModel.errorWithState("store_failed", result.current, available))
-        }
+        settings.updateMembers(members)
     }
-
-    private fun badJson(error: JsonError): String =
-        StringBuilder("{\"error\":\"bad_json\",\"detail\":").appendJsonString(error.id).append('}').toString()
 
     /** Lowercase name to value, or null when the header set breaks the policy. */
     private fun normalize(headers: List<Pair<String, String>>): Map<String, String>? {
@@ -319,58 +308,4 @@ class PanelApi internal constructor(private val repository: SettingsRepository, 
 
     private fun respond(status: Int, mimeType: String, body: ByteArray, extra: Map<String, String> = emptyMap()): PanelResponse =
         PanelResponse(status, mimeType, LinkedHashMap(SECURITY_HEADERS).apply { putAll(extra) }, body)
-}
-
-/**
- * The safe read model. It holds only the revision and, for each available key in registry order, fixed strings
- * from the registry and the current value. A key outside the availability is absent. Shape:
- * `{"revision":N,"settings":[{"key","group","groupLabel","label","web","kind","value"[,"options":[{"id","label"}]]}]}`
- * `web` is `read_write` or `restrict_only`; `kind` is `flag` or `choice`.
- */
-internal object PanelReadModel {
-    fun json(snapshot: SettingsSnapshot, available: SettingsAvailability): String =
-        StringBuilder().appendState(snapshot, available).toString()
-
-    fun errorWithState(code: String, snapshot: SettingsSnapshot, available: SettingsAvailability): String =
-        StringBuilder("{\"error\":").appendJsonString(code).append(",\"state\":").appendState(snapshot, available).append('}').toString()
-
-    /** Unknown and unavailable keys are not echoed: such an entry has only the reason. */
-    fun rejectedJson(rejections: List<Rejection>, available: SettingsAvailability): String = buildString {
-        append("{\"error\":\"rejected\",\"rejected\":[")
-        rejections.forEachIndexed { index, rejection ->
-            if (index > 0) append(',')
-            append('{')
-            val known = rejection.key?.let { SettingsRegistry.byId(it) }?.takeIf { available.isAvailable(it) }
-            if (known != null) append("\"key\":").appendJsonString(known.id).append(',')
-            append("\"reason\":").appendJsonString(rejection.reason.id)
-            append('}')
-        }
-        append("]}")
-    }
-
-    private fun StringBuilder.appendState(snapshot: SettingsSnapshot, available: SettingsAvailability): StringBuilder {
-        append("{\"revision\":").append(snapshot.revision).append(",\"settings\":[")
-        available.keys.forEachIndexed { index, key ->
-            if (index > 0) append(',')
-            append("{\"key\":").appendJsonString(key.id)
-            append(",\"group\":").appendJsonString(key.group.id)
-            append(",\"groupLabel\":").appendJsonString(key.group.label)
-            append(",\"label\":").appendJsonString(key.label)
-            append(",\"web\":").appendJsonString(key.webAccess.id)
-            when (key) {
-                is FlagKey -> append(",\"kind\":\"flag\",\"value\":").append(snapshot.flag(key))
-                is ChoiceKey -> {
-                    append(",\"kind\":\"choice\",\"value\":").appendJsonString(snapshot.choice(key))
-                    append(",\"options\":[")
-                    key.options.forEachIndexed { i, option ->
-                        if (i > 0) append(',')
-                        append("{\"id\":").appendJsonString(option.id).append(",\"label\":").appendJsonString(option.label).append('}')
-                    }
-                    append(']')
-                }
-            }
-            append('}')
-        }
-        return append("]}")
-    }
 }

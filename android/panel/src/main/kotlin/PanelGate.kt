@@ -52,6 +52,15 @@ sealed interface PanelOpen {
     data class Refused(val refusal: PanelRefusal) : PanelOpen
 }
 
+/** Result of [PanelGate.openSettings]. */
+sealed interface SettingsOpen {
+    /** The gate passed. The caller serves [settings] for one session of its own transport. */
+    class Opened internal constructor(val settings: PanelSettingsContract) : SettingsOpen
+
+    /** The caller opens no session and keeps the native screen as the only place for settings. */
+    data class Refused(val refusal: PanelRefusal) : SettingsOpen
+}
+
 /**
  * The open gate of the app adapter (gates A1 and A3). The adapter calls [open] before it creates the WebView.
  * [open] is the only way to get a [PanelApi] and a [PanelBridge]:
@@ -80,6 +89,31 @@ object PanelGate {
         if (!ready) return PanelOpen.Refused(PanelRefusal.ASSETS_UNAVAILABLE)
         val api = PanelApi(repository, available)
         return PanelOpen.Opened(api, PanelBridge(api))
+    }
+
+    /**
+     * The open gate of a settings session for a transport other than the in-app WebView (YJ-114). The planned
+     * user is the authenticated LAN transport of YJ-112, which does not exist yet.
+     * 1. It runs [refusal], with the same rules as [open]: a corrupt or unreadable store, or no available key,
+     *    gives a typed refusal. A refusal creates nothing and calls no store write.
+     * 2. Only then it creates one new [PanelSettingsContract]. It does not load the WebView files and creates no
+     *    [PanelApi] and no [PanelBridge]: the session has no route, no synthetic WebView origin and no port.
+     * The caller must run its own transport checks (pairing, session, request rules, limits) before each call
+     * of the session, must close the session when its transport session ends, and must never open a session
+     * from network input alone. Each call gives a new independent session; close of one has no effect on another
+     * session or on the WebView session.
+     *
+     * Required before the first production caller (shared admission): all sessions of one repository, also the
+     * WebView session, share the repository lock, and the session locks do not limit mutations across sessions.
+     * A JVM monitor queues each waiter without a limit and without fairness. So the caller must add one admission
+     * control that all sessions of the repository share: at most one admitted mutation at a time, a fixed refusal
+     * for each other mutation (never a wait), and a limit on the number of open sessions. Until that control
+     * exists, the close of a session waits for its own running call, and that call can wait behind commits of
+     * other sessions. The guarantee that no call of a session starts after its close returns stays true.
+     */
+    fun openSettings(repository: SettingsRepository, available: SettingsAvailability): SettingsOpen {
+        refusal(repository, available)?.let { return SettingsOpen.Refused(it) }
+        return SettingsOpen.Opened(PanelSettingsContract(repository, available))
     }
 
     /** Loads the three files and the request match. True only when each file has a valid size and type. */

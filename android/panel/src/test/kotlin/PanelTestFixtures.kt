@@ -36,6 +36,9 @@ class PanelFixture(
     val repository = SettingsRepository(store)
     val api = PanelApi(repository, available)
     val bridge = PanelBridge(api)
+
+    /** A second, independent settings session on the same repository, as a future transport gets it (YJ-114). */
+    val contract = PanelSettingsContract(repository, available)
 }
 
 /** The complete header set of a valid write. */

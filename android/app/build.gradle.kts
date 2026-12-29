@@ -71,3 +71,23 @@ val testThirdPartyNotices = tasks.register<Exec>("testThirdPartyNotices") {
     outputs.upToDateWhen { false }
 }
 tasks.named("check") { dependsOn(testThirdPartyNotices) }
+
+// Panel page identity and source isolation (YJ-097): the three page files with their literal pins, equal to the
+// PanelAssetsTest pins, and a token scan of the main Kotlin sources and source manifests (panel_gate.py has the
+// rules). Each build runs it offline before compilation. A token scan is a gate, not a proof.
+val verifyPanelIsolation = tasks.register<Exec>("verifyPanelIsolation") {
+    inputs.files("panel_gate.py")
+    environment("PYTHONDONTWRITEBYTECODE", "1")
+    commandLine("python3", "-I", file("panel_gate.py").path, "check-source", rootProject.projectDir.path)
+    outputs.upToDateWhen { false }
+}
+tasks.named("preBuild") { dependsOn(verifyPanelIsolation) }
+
+/** Red/green tests of panel_gate.py with synthetic source trees and APK zips in temporary directories. */
+val testPanelGate = tasks.register<Exec>("testPanelGate") {
+    inputs.files("panel_gate.py", "test_panel_gate.py")
+    environment("PYTHONDONTWRITEBYTECODE", "1")
+    commandLine("python3", "-I", file("test_panel_gate.py").path)
+    outputs.upToDateWhen { false }
+}
+tasks.named("check") { dependsOn(verifyPanelIsolation, testPanelGate) }

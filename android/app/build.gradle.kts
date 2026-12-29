@@ -125,6 +125,13 @@ data class ClasspathInventory(
     val projects: Set<String>, val modules: Set<String>, val other: Set<String>, val failures: Set<String>
 )
 
+/** The checked view of one classpath: its android-classes-jar artifacts, not lenient, so a missing artifact fails. */
+fun classesJarView(configuration: org.gradle.api.artifacts.Configuration): org.gradle.api.artifacts.ArtifactView =
+    configuration.incoming.artifactView {
+        attributes.attribute(org.gradle.api.attributes.Attribute.of("artifactType", String::class.java), "android-classes-jar")
+        isLenient = false
+    }
+
 fun classpathProblems(name: String, found: ClasspathInventory, projects: Set<String>, modules: Set<String>): List<String> =
     (found.projects - projects).sorted().map { "$name has unapproved project $it" } +
     (projects - found.projects).sorted().map { "$name lacks project $it" } +
@@ -158,18 +165,28 @@ fun classpathInventory(configuration: org.gradle.api.artifacts.Configuration): C
         }
     }
     walk(configuration.incoming.resolutionResult.rootComponent.get())
-    val artifacts = configuration.incoming.artifactView {
-        attributes.attribute(org.gradle.api.attributes.Attribute.of("artifactType", String::class.java), "android-classes-jar")
-        isLenient = false
-    }.artifacts.artifacts
-    artifacts.forEach { record(it.id.componentIdentifier) }
+    classesJarView(configuration).artifacts.artifacts.forEach { record(it.id.componentIdentifier) }
     return ClasspathInventory(projects, modules, other, failures)
 }
+
+/**
+ * YJ-207: the producers of the checked artifacts. The files of the same non-lenient view carry the build dependencies
+ * of each project artifact (the jar task of a JVM module, the bundle task of an Android library) and of its artifact
+ * transforms. verifyClasspathIsolation depends on them, so a clean checkout builds those jars before the check reads
+ * them. Nothing here relaxes the view or the allowlists.
+ */
+fun classpathProducers(
+    configurations: Iterable<org.gradle.api.artifacts.Configuration>
+): List<org.gradle.api.tasks.TaskDependency> = configurations.map { classesJarView(it).files.buildDependencies }
 
 val verifyClasspathIsolation = tasks.register("verifyClasspathIsolation") {
     val expected = if (connectedBuild) setOf("connectedCatalogCompileClasspath", "connectedCatalogRuntimeClasspath")
         else setOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath", "catalogCompileClasspath", "catalogRuntimeClasspath")
     val allowed = if (connectedBuild) connectedProjects else offlineProjects
+    // YJ-207: Gradle reads this provider when it builds the task graph, after AGP made the variant classpaths. The
+    // producer tasks live in the library projects only, so app preBuild (which depends on this task) is no cycle.
+    // A missing classpath still fails in doLast.
+    dependsOn(provider { classpathProducers(configurations.filter { it.name in expected }) })
     doLast {
         val approvedModules = file("approved-classpath-modules.txt").readLines().filter { it.isNotBlank() }.toSet()
         check(approvedModules.isNotEmpty())

@@ -17,6 +17,9 @@ tasks.test {
     val connectedManifest = rootProject.file("app/src/connected/AndroidManifest.xml")
     inputs.file(connectedManifest).withPropertyName("connectedManifest").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("yajarvis.connectedManifest", connectedManifest.path)
+    // ConnectedUiSourceTest (YJ-198 / C8a) reads the connected screens next to that manifest; a ui-only change reruns it.
+    val connectedUi = rootProject.file("app/src/connected/kotlin/ui")
+    inputs.dir(connectedUi).withPropertyName("connectedUiSources").withPathSensitivity(PathSensitivity.RELATIVE)
     val ttsAdapter = rootProject.file("audio/src/main/kotlin/AndroidTts.kt")
     inputs.file(ttsAdapter).withPropertyName("ttsAdapterSource").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("yajarvis.ttsAdapterSource", ttsAdapter.path)

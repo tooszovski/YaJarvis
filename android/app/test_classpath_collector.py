@@ -6,10 +6,27 @@ import sys
 import tempfile
 import zipfile
 
-if len(sys.argv) != 2:
-    sys.exit(__doc__)
 source = pathlib.Path(__file__).with_name('build.gradle.kts').read_text()
 collector = source[source.index('data class ClasspathInventory('):source.index('\nval verifyClasspathIsolation', source.index('data class ClasspathInventory('))]
+
+# YJ-207 source assertions (no Gradle needed): the real task depends on the producers of the same non-lenient view
+# that the inventory reads, so a clean checkout builds the project jars before the check.
+task_start = source.index('\nval verifyClasspathIsolation')
+task = source[task_start:source.index('\ntasks.named("preBuild") { dependsOn(verifyClasspathIsolation) }', task_start)]
+for needle, where, text in [
+    ('dependsOn(provider { classpathProducers(configurations.filter { it.name in expected }) })', 'task', task),
+    ('configurations.map { classesJarView(it).files.buildDependencies }', 'collector', collector),
+    ('classesJarView(configuration).artifacts.artifacts.forEach', 'collector', collector),
+    ('isLenient = false', 'collector', collector),
+]:
+    if text.count(needle) != 1:
+        sys.exit(f'build.gradle.kts {where}: expected exactly one "{needle}"')
+if 'isLenient = true' in source or 'lenient(true)' in source:
+    sys.exit('build.gradle.kts: a lenient classpath view')
+print('Classpath source assertions passed')
+
+if len(sys.argv) != 2:
+    sys.exit(__doc__)
 with tempfile.TemporaryDirectory(prefix='yajarvis-classpath-') as temp:
     root = pathlib.Path(temp)
     (root / 'settings.gradle.kts').write_text('rootProject.name = "fixture"\ninclude(":unexpected")\n')
@@ -41,6 +58,8 @@ val configs = cases.mapValues { (_, coordinate) -> configurations.create("fixtur
 configs["jar"] = configurations.create("fixture_jar") { dependencies.add(project.dependencies.create(files("local.jar"))) }
 configs["aar"] = configurations.create("fixture_aar") { dependencies.add(project.dependencies.create(files("local.aar"))) }
 configs["project"] = configurations.create("fixture_project") { dependencies.add(project.dependencies.project(mapOf("path" to ":unexpected"))) }
+// Classify project identity via the resolved component graph; the actual Android classpath
+// producer ordering is separately exercised by test_clean_classpath_order.py.
 tasks.register("testCollector") {
     doLast {
         fun inventory(name: String) = classpathInventory(configs.getValue(name))

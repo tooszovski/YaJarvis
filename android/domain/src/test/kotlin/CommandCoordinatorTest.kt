@@ -24,11 +24,11 @@ class CommandCoordinatorTest {
     }
 
     /** Starts a confirmed timer through the full path and returns the next free attempt id. */
-    private fun running(seconds: Int, text: String = "таймер на $seconds секунд"): Long {
-        coordinator.observe(answered(1, text))
+    private fun running(seconds: Int, text: String = "таймер на $seconds секунд", id: Long = 1): Long {
+        coordinator.observe(answered(id, text))
         assertEquals(Confirmation.EXECUTED, coordinator.confirm(proposal().token))
         assertTrue(coordinator.view().timer.running)
-        return 2
+        return id + 1
     }
 
     @Test fun anActionWaitsForAnExplicitConfirmation() {
@@ -273,7 +273,7 @@ class CommandCoordinatorTest {
     @Test fun theStatusShowsTheLiveRemainingTime() {
         coordinator.observe(answered(1, "сколько осталось"))
         assertEquals("Таймер не запущен.", CommandText.notice(coordinator.view().notice!!))
-        val next = running(300)
+        val next = running(300, id = 2)
         clocks.mono += 12_345
         coordinator.observe(answered(next, "статус таймера"))
         val notice = coordinator.view().notice as CommandNotice.TimerStatus

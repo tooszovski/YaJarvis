@@ -191,6 +191,10 @@ interface ReplyPlayer {
     /** No more data follows. The player then reports [ReplyPlayerEvents.completed] after the last frame plays. */
     fun finish(): Boolean
 
+    fun finish(cancelled: () -> Boolean): Boolean = finish()
+
+    fun poll() {}
+
     /** Stops the playback at once and drops queued data. Throws if the stop is not confirmed. */
     fun stop()
 

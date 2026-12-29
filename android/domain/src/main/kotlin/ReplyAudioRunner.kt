@@ -380,8 +380,10 @@ class ReplyAudioRunner(
                 sink.copy(chunk, written, count)
                 var offset = 0
                 while (offset < count) {
-                    if (signals.broken) return ReplyAudioResult.FAILED
                     run.checkpoint(playUntil)?.let { return it }
+                    player.poll()
+                    run.checkpoint(playUntil)?.let { return it }
+                    if (signals.broken) return ReplyAudioResult.FAILED
                     val accepted = player.write(chunk, offset, count - offset)
                     if (accepted < 0 || accepted > count - offset) return ReplyAudioResult.FAILED
                     offset += accepted
@@ -398,14 +400,19 @@ class ReplyAudioRunner(
         if (signals.broken) return ReplyAudioResult.FAILED
         run.checkpoint(playUntil)?.let { return it }
         signals.arm()
-        if (!player.finish()) return ReplyAudioResult.FAILED
+        if (!player.finish(run.cancelled)) return ReplyAudioResult.FAILED
         while (true) {
+            if (run.completed) {
+                return if (device.now() < playUntil) ReplyAudioResult.COMPLETED else ReplyAudioResult.TIMEOUT
+            }
+            run.checkpoint(playUntil)?.let { return it }
+            player.poll()
             // The terminal value first, then the clock: the completion came before this clock read.
             if (run.completed) {
                 return if (device.now() < playUntil) ReplyAudioResult.COMPLETED else ReplyAudioResult.TIMEOUT
             }
-            if (signals.broken) return ReplyAudioResult.FAILED
             run.checkpoint(playUntil)?.let { return it }
+            if (signals.broken) return ReplyAudioResult.FAILED
             run.pause(pollMillis)
         }
     }

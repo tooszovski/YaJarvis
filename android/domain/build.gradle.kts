@@ -16,6 +16,10 @@ tasks.test {
     val ttsAdapter = rootProject.file("audio/src/main/kotlin/AndroidTts.kt")
     inputs.file(ttsAdapter).withPropertyName("ttsAdapterSource").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("yajarvis.ttsAdapterSource", ttsAdapter.path)
+    // ReplyAdapterSourceTest reads the reply PCM adapter source of audio (YJ-156), for the same reason.
+    val replyAdapter = rootProject.file("audio/src/main/kotlin/AndroidReplyAudio.kt")
+    inputs.file(replyAdapter).withPropertyName("replyAdapterSource").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("yajarvis.replyAdapterSource", replyAdapter.path)
     // AppThemeSourceTest reads the Compose sources of app (palette and contrast contract, YJ-130).
     val appSources = rootProject.file("app/src/main/kotlin")
     inputs.dir(appSources).withPropertyName("appSources").withPathSensitivity(PathSensitivity.RELATIVE)

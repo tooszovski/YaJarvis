@@ -4,4 +4,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "YaJarvis"
-include(":app", ":domain", ":audio", ":native-integration", ":speech", ":panel", ":remote-contract")
+include(":app", ":domain", ":audio", ":native-integration", ":speech", ":panel", ":remote-contract", ":connected-state")

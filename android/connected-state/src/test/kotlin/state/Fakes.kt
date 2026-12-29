@@ -19,12 +19,37 @@ import local.yajarvis.remote.WireRequest
  * socket or file is used. The doubles exist only in the test sources.
  */
 
-/** A status-only store with a scoped lease of a synthetic canary. */
+/**
+ * A status-only store with a scoped lease of a synthetic canary. It follows the rules of [CredentialStore]:
+ * - Staged values are RAM-only, one for each slot, each under its own [StageId]. A new stage destroys the older one.
+ * - The durable part ([durable] status, committed canaries and [floors]) survives [restart]; the staged part does not.
+ * - A commit refuses a generation that is not above the durable floor of its slot. A failed commit first writes a
+ *   durable tombstone (STORAGE_UNAVAILABLE at the higher of the floor and the new generation), then fails, so the
+ *   old value never leases again and never comes back after a restart.
+ */
 internal class FakeCredentialStore(private val loaded: Map<CredentialSlot, CredentialState> = emptyMap()) : CredentialStore {
     private val lock = Any()
-    private val staged = EnumMap<CredentialSlot, String>(CredentialSlot::class.java)
+    private val staged = EnumMap<CredentialSlot, Pair<StageId, String>>(CredentialSlot::class.java)
     private val committed = EnumMap<CredentialSlot, Pair<Long, String>>(CredentialSlot::class.java)
+    private val durable = EnumMap<CredentialSlot, CredentialState>(CredentialSlot::class.java)
+    private var serial = 0L
+
+    /** Every commit attempt (staged or status), in order, also a refused or failed one. */
     val commits: MutableList<Pair<CredentialSlot, CredentialState>> = Collections.synchronizedList(ArrayList())
+
+    /** Every stage ID that the repository discarded, in order. */
+    val discards: MutableList<StageId> = Collections.synchronizedList(ArrayList())
+
+    /**
+     * The highest generation that the store holds durably for each slot. It starts with each loaded generation of 0
+     * or more. A test sets it for a slot that [loadStatus] reports with an unknown floor (the hidden real floor).
+     */
+    val floors: MutableMap<CredentialSlot, Long> =
+        Collections.synchronizedMap(EnumMap<CredentialSlot, Long>(CredentialSlot::class.java))
+
+    /** What [provenFloor] returns for each slot. Empty: the store has no proof. */
+    val provenFloors: MutableMap<CredentialSlot, Long> =
+        Collections.synchronizedMap(EnumMap<CredentialSlot, Long>(CredentialSlot::class.java))
 
     @Volatile
     var loadFails = false
@@ -36,13 +61,48 @@ internal class FakeCredentialStore(private val loaded: Map<CredentialSlot, Crede
     @Volatile
     var commitThrows = false
 
+    @Volatile
+    var provenFloorThrows = false
+
     /** Runs at the start of each commit, on the writer thread, before the store lock. A barrier for race tests. */
     @Volatile
     var onCommit: ((CredentialSlot, CredentialState) -> Unit)? = null
 
-    /** Stands for provisioning: the value waits in the store until the repository commits a generation for it. */
-    fun stage(slot: CredentialSlot, canary: String) {
-        synchronized(lock) { staged[slot] = canary }
+    init {
+        for ((slot, state) in loaded) {
+            durable[slot] = state
+            if (state.generation >= 0) floors[slot] = state.generation
+        }
+    }
+
+    /**
+     * Stands for provisioning: the value waits in the store under a new [StageId] until the repository commits
+     * exactly that stage. An older stage of the slot is destroyed.
+     */
+    fun stage(slot: CredentialSlot, canary: String): StageId = synchronized(lock) {
+        val id = StageId(slot, ++serial)
+        staged[slot] = id to canary
+        id
+    }
+
+    /** The stage ID that the slot holds now, or null. */
+    fun stagedId(slot: CredentialSlot): StageId? = synchronized(lock) { staged[slot]?.first }
+
+    /**
+     * A process death now: a new store over the same durable state. Every staged value is gone, as in a new process.
+     * The new store reports its durable status, with the corrupt entries of the old report that no commit replaced.
+     */
+    fun restart(): FakeCredentialStore = synchronized(lock) {
+        val report = LinkedHashMap<CredentialSlot, CredentialState>(loaded)
+        report.putAll(durable)
+        FakeCredentialStore(report).also { next ->
+            // A stage ID of the dead process never matches a stage of the new one.
+            next.serial = serial
+            next.committed.putAll(committed)
+            next.floors.clear()
+            next.floors.putAll(floors)
+            next.provenFloors.putAll(provenFloors)
+        }
     }
 
     override fun loadStatus(): Map<CredentialSlot, CredentialState> {
@@ -50,31 +110,80 @@ internal class FakeCredentialStore(private val loaded: Map<CredentialSlot, Crede
         return loaded
     }
 
-    override fun commit(slot: CredentialSlot, state: CredentialState): Boolean {
-        onCommit?.invoke(slot, state)
-        return commitLocked(slot, state)
+    override fun holdsStage(stage: StageId): Boolean = synchronized(lock) { staged[stage.slot]?.first == stage }
+
+    override fun commitStaged(stage: StageId, generation: Long): Boolean {
+        val slot = stage.slot
+        onCommit?.invoke(slot, CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, generation))
+        return synchronized(lock) {
+            commits += slot to CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, generation)
+            // After this call no staged value of the slot remains, whatever the result.
+            val held = staged.remove(slot)
+            if (commitThrows) {
+                tombstone(slot, generation)
+                throw IllegalStateException("synthetic commit failure")
+            }
+            // Only the value of exactly this stage may be committed; another stage of the slot is not.
+            val canary = held?.takeIf { it.first == stage }?.second
+            if (commitFails || belowFloor(slot, generation) || canary == null) {
+                tombstone(slot, generation)
+                return@synchronized false
+            }
+            committed[slot] = generation to canary
+            durable[slot] = CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, generation)
+            floors[slot] = generation
+            true
+        }
     }
 
-    private fun commitLocked(slot: CredentialSlot, state: CredentialState): Boolean = synchronized(lock) {
-        commits += slot to state
-        if (commitThrows) {
-            committed.remove(slot)
-            staged.remove(slot)
-            throw IllegalStateException("synthetic commit failure")
+    override fun commit(slot: CredentialSlot, state: CredentialState): Boolean {
+        onCommit?.invoke(slot, state)
+        return synchronized(lock) {
+            commits += slot to state
+            when {
+                commitThrows -> {
+                    tombstone(slot, state.generation)
+                    throw IllegalStateException("synthetic commit failure")
+                }
+                state.status == CredentialStatus.CONFIGURED_UNVERIFIED -> throw AssertionError("a value commit needs a stage")
+                commitFails || belowFloor(slot, state.generation) -> {
+                    tombstone(slot, state.generation)
+                    false
+                }
+                else -> {
+                    committed.remove(slot)
+                    durable[slot] = state
+                    floors[slot] = state.generation
+                    true
+                }
+            }
         }
-        if (commitFails) {
-            // A partial write: the old value is unusable and is never offered again.
-            committed.remove(slot)
-            staged.remove(slot)
-            return false
+    }
+
+    override fun discardStaged(stage: StageId) {
+        synchronized(lock) {
+            discards += stage
+            if (staged[stage.slot]?.first == stage) staged.remove(stage.slot)
         }
-        if (state.status == CredentialStatus.CONFIGURED_UNVERIFIED) {
-            val canary = staged.remove(slot) ?: return false
-            committed[slot] = state.generation to canary
-        } else {
-            committed.remove(slot)
-        }
-        true
+    }
+
+    override fun provenFloor(slot: CredentialSlot): Long? {
+        if (provenFloorThrows) throw IllegalStateException("synthetic proof failure")
+        return provenFloors[slot]
+    }
+
+    /** Under [lock]. */
+    private fun belowFloor(slot: CredentialSlot, generation: Long): Boolean {
+        val floor = floors[slot] ?: return false
+        return generation <= floor
+    }
+
+    /** Under [lock]. A partial write: the old value is unusable, is never offered again and never comes back. */
+    private fun tombstone(slot: CredentialSlot, generation: Long) {
+        committed.remove(slot)
+        val floor = maxOf(floors[slot] ?: 0L, generation)
+        floors[slot] = floor
+        durable[slot] = CredentialState(CredentialStatus.STORAGE_UNAVAILABLE, floor)
     }
 
     /** The atomic value-if-generation read of the transport contract: one store operation compares and leases. */

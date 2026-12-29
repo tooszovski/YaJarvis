@@ -49,12 +49,19 @@ class WriterIntegrationTest {
         assertFalse(before.open)
 
         for (slot in CredentialSlot.entries) {
-            h.store.stage(slot, "canary-$slot")
-            assertRefused(MutationRefusal.STORAGE_UNAVAILABLE, h.repo.replaceCredential(slot))
+            val staged = h.store.stage(slot, "canary-$slot")
+            assertRefused(MutationRefusal.STORAGE_UNAVAILABLE, h.repo.replaceCredential(staged))
+            // YJ-157 M3 (C2 review): the refused stage does not stay staged.
+            assertFalse("$slot", h.store.holdsStage(staged))
+            assertNull("$slot", h.store.stagedId(slot))
             assertRefused(MutationRefusal.STORAGE_UNAVAILABLE, h.repo.removeCredential(slot))
             assertRefused(MutationRefusal.STORAGE_UNAVAILABLE, h.repo.rejectCredential(slot, 0))
+            // YJ-157 M2: an unreadable store gives no floor for any slot.
+            assertTrue("$slot", h.repo.snapshot().floorUnknown(slot))
         }
-        assertRefused(MutationRefusal.STORAGE_UNAVAILABLE, h.repo.setAiEnabled(true))
+        assertEquals(CredentialSlot.entries.size, h.store.discards.size)
+        assertRefused(MutationRefusal.STORAGE_UNAVAILABLE, h.repo.consentToShown())
+        assertRefused(MutationRefusal.STORAGE_UNAVAILABLE, h.repo.recoverCredentialFloor(YANDEX))
         assertRefused(MutationRefusal.STORAGE_UNAVAILABLE, h.repo.selectAiModel(AiProvider.GROK, null))
         assertRefused(MutationRefusal.STORAGE_UNAVAILABLE, h.repo.unbindScenario(ScenarioSlot.ONE))
         assertRefused(MutationRefusal.STORAGE_UNAVAILABLE, h.repo.clearScenarios())
@@ -80,11 +87,15 @@ class WriterIntegrationTest {
 
     @Test
     fun aRestartAfterAFailedLoadContinuesAboveTheStoredGeneration() {
-        val failed = Harness(loadFails = true)
+        val failed = Harness(mapOf(YANDEX to CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 9)), loadFails = true)
         assertRefused(MutationRefusal.STORAGE_UNAVAILABLE, failed.replaceYandex("canary-yandex-x"))
-        // A new process with a readable store: the slot continues from the stored generation, not from 0.
-        val h = Harness(mapOf(YANDEX to CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 9)))
+        // C2 review L5: a new process over the same durable store, now readable. The slot continues from the stored
+        // generation, not from 0, and the stage of the failed process is gone.
+        val restarted = failed.store.restart()
+        val h = Harness(store = restarted)
         assertReceipt<MutationReceipt.Applied>(h.openReceipt)
+        assertFalse(h.repo.snapshot().floorUnknown(YANDEX))
+        assertNull(restarted.stagedId(YANDEX))
         assertReceipt<MutationReceipt.Applied>(h.replaceYandex("canary-yandex-10"))
         assertEquals(listOf(YANDEX to CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 10)), h.store.commits)
     }
@@ -117,11 +128,15 @@ class WriterIntegrationTest {
         assertSame(opened, h.repo.snapshot())
         assertTrue(h.announced.isEmpty())
 
-        // Overwrite continues above the reported floor. Erase works with an unknown floor.
+        // Overwrite continues above the reported floor.
+        assertFalse(opened.floorUnknown(OPENAI_KEY))
         assertReceipt<MutationReceipt.Applied>(h.replace(OPENAI_KEY, "canary-openai-8"))
         assertEquals(CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 8), h.repo.snapshot().credential(OPENAI_KEY))
-        assertReceipt<MutationReceipt.Applied>(h.repo.removeCredential(GEMINI_KEY))
-        assertEquals(CredentialState(CredentialStatus.MISSING, 1), h.repo.snapshot().credential(GEMINI_KEY))
+        // YJ-157 M2: with an unknown floor, neither overwrite nor erase is safe, so both are refused before the store.
+        assertTrue(opened.floorUnknown(GEMINI_KEY))
+        assertRefused(MutationRefusal.FLOOR_UNKNOWN, h.repo.removeCredential(GEMINI_KEY))
+        assertRefused(MutationRefusal.FLOOR_UNKNOWN, h.replace(GEMINI_KEY, "canary-gemini-1"))
+        assertEquals(CredentialState(CredentialStatus.STORAGE_UNAVAILABLE, 0), h.repo.snapshot().credential(GEMINI_KEY))
 
         // The valid slots keep their policy.
         assertReceipt<MutationReceipt.Applied>(h.repo.rejectCredential(YANDEX, 4))
@@ -132,7 +147,6 @@ class WriterIntegrationTest {
         assertEquals(
             listOf(
                 OPENAI_KEY to CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 8),
-                GEMINI_KEY to CredentialState(CredentialStatus.MISSING, 1),
                 YANDEX to CredentialState(CredentialStatus.REJECTED, 5),
                 GROK_KEY to CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 4)
             ),
@@ -206,17 +220,17 @@ class WriterIntegrationTest {
         assertTrue(h.announced.isEmpty())
         // The repository stays open for the other writes.
         h.store.commitThrows = false
-        assertReceipt<MutationReceipt.Applied>(h.repo.setAiEnabled(true))
+        assertReceipt<MutationReceipt.Applied>(h.repo.consentToShown())
     }
 
     @Test
     fun aFailedCommitWhileAPostIsPastItsBoundaryReportsAlreadySending() {
         val h = Harness()
         val approval = h.approvedLaunch()
-        h.store.stage(YANDEX, "canary-yandex-2")
+        val staged = h.store.stage(YANDEX, "canary-yandex-2")
         h.store.commitFails = true
         var receipt: MutationReceipt? = null
-        h.transport.at(Point.AFTER_CONSUME, HttpMethod.POST) { receipt = h.repo.replaceCredential(YANDEX) }
+        h.transport.at(Point.AFTER_CONSUME, HttpMethod.POST) { receipt = h.repo.replaceCredential(staged) }
         // The POST passed its send boundary before the change; the change cannot undo it.
         assertTrue(h.scenario.launch(approval) is ScenarioOutcome.Accepted)
         val failed = assertReceipt<MutationReceipt.Failed>(receipt)
@@ -246,8 +260,8 @@ class WriterIntegrationTest {
         )
         // The second announcement of the replacement: after the commit.
         explodeAt = calls + 2
-        store.stage(OPENAI_KEY, "canary-openai-1")
-        val failed = assertReceipt<MutationReceipt.Failed>(repo.replaceCredential(OPENAI_KEY))
+        val staged = store.stage(OPENAI_KEY, "canary-openai-1")
+        val failed = assertReceipt<MutationReceipt.Failed>(repo.replaceCredential(staged))
         assertEquals(MutationFailure.ANNOUNCE_FAILED, failed.reason)
         assertTrue(failed.alreadySending)
         assertEquals(1, store.commits.size)
@@ -255,7 +269,9 @@ class WriterIntegrationTest {
         assertFalse(s.open)
         assertFalse(s.ai.enabled)
         assertEquals(CredentialState(CredentialStatus.STORAGE_UNAVAILABLE, 1), s.credential(OPENAI_KEY))
-        assertRefused(MutationRefusal.CLOSED, repo.replaceCredential(OPENAI_KEY))
+        val late = store.stage(OPENAI_KEY, "canary-openai-2")
+        assertRefused(MutationRefusal.CLOSED, repo.replaceCredential(late))
+        assertFalse(store.holdsStage(late))
         assertRefused(MutationRefusal.CLOSED, repo.rejectCredential(OPENAI_KEY, 1))
     }
 
@@ -319,9 +335,9 @@ class WriterIntegrationTest {
         val h = Harness()
         val approval = h.approvedLaunch()
         h.transport.answer(HttpMethod.POST, 401)
-        h.store.stage(YANDEX, "canary-yandex-2")
+        val staged = h.store.stage(YANDEX, "canary-yandex-2")
         var replaced: MutationReceipt? = null
-        h.transport.at(Point.AFTER_CONSUME, HttpMethod.POST) { replaced = h.repo.replaceCredential(YANDEX) }
+        h.transport.at(Point.AFTER_CONSUME, HttpMethod.POST) { replaced = h.repo.replaceCredential(staged) }
         val outcome = h.scenario.launch(approval)
         // The coordinator records the old generation; the writer refuses it.
         assertTrue("unexpected outcome $outcome", outcome is ScenarioOutcome.Rejected)
@@ -355,10 +371,10 @@ class WriterIntegrationTest {
                 release.await(5, TimeUnit.SECONDS)
             }
         }
-        h.store.stage(OPENAI_KEY, "canary-openai-1")
+        val staged = h.store.stage(OPENAI_KEY, "canary-openai-1")
         var first: MutationReceipt? = null
         var second: MutationReceipt? = null
-        val writerA = Thread { first = h.repo.replaceCredential(OPENAI_KEY) }
+        val writerA = Thread { first = h.repo.replaceCredential(staged) }
         writerA.start()
         assertTrue(inCommit.await(5, TimeUnit.SECONDS))
         // The fence is visible while the commit runs. A reader never waits for the writer.
@@ -392,7 +408,7 @@ class WriterIntegrationTest {
             val pair = "$from -> $to"
             val h = Harness()
             if (from != AiProvider.OPENAI) assertReceipt<MutationReceipt.Applied>(h.repo.selectAiModel(from, null))
-            assertReceipt<MutationReceipt.Applied>(h.repo.setAiEnabled(true))
+            assertReceipt<MutationReceipt.Applied>(h.repo.consentToShown())
             h.ai.enterForeground()
             // Enabled: the registry gate is the only block left in this build.
             assertEquals(pair, AiBlock.MODEL_UNREVIEWED, h.ai.preview(draft()).blocked)
@@ -417,7 +433,7 @@ class WriterIntegrationTest {
         for (provider in AiProvider.entries) {
             val h = Harness()
             if (provider != AiProvider.OPENAI) h.repo.selectAiModel(provider, null)
-            assertReceipt<MutationReceipt.Applied>(h.repo.setAiEnabled(true))
+            assertReceipt<MutationReceipt.Applied>(h.repo.consentToShown())
             h.announced.clear()
             val before = h.repo.snapshot()
             assertReceipt<MutationReceipt.Unchanged>(h.repo.selectAiModel(provider, null))
@@ -431,7 +447,7 @@ class WriterIntegrationTest {
     fun aProviderRoundTripNeverRestoresTheApprovedState() {
         val h = Harness()
         h.ai.enterForeground()
-        assertReceipt<MutationReceipt.Applied>(h.repo.setAiEnabled(true))
+        assertReceipt<MutationReceipt.Applied>(h.repo.consentToShown())
         // The state that an approval would hold (provider, model, enabled, generation).
         val approvedUnder = h.repo.snapshot().ai
         val oldPreview = h.ai.preview(draft())
@@ -442,7 +458,7 @@ class WriterIntegrationTest {
         // Back on OpenAI, consent stays off until the owner enables it again.
         assertFalse(h.repo.snapshot().ai.enabled)
         assertEquals(AiBlock.DISABLED, (h.ai.approve(oldPreview) as ApprovalResult.Refused).reason)
-        assertReceipt<MutationReceipt.Applied>(h.repo.setAiEnabled(true))
+        assertReceipt<MutationReceipt.Applied>(h.repo.consentToShown())
 
         val now = h.repo.snapshot().ai
         // Same content, never the same generation: an approval bound to the old one cannot match.
@@ -457,7 +473,7 @@ class WriterIntegrationTest {
     @Test
     fun anUnreviewedModelOnAnotherProviderChangesNothing() {
         val h = Harness()
-        assertReceipt<MutationReceipt.Applied>(h.repo.setAiEnabled(true))
+        assertReceipt<MutationReceipt.Applied>(h.repo.consentToShown())
         h.announced.clear()
         val before = h.repo.snapshot()
         for (provider in AiProvider.entries) {

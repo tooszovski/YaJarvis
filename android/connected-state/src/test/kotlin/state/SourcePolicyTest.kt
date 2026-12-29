@@ -7,7 +7,8 @@ import org.junit.Test
 
 /**
  * The main sources of this module stay a pure state writer: no network, no platform storage or key store, no
- * logging, no sleep, no test double, no value buffer. Gradle passes the exact directory (see build.gradle.kts).
+ * logging, no sleep, no test double, no value buffer, no file, process or reflection access. Gradle passes the exact
+ * directory (see build.gradle.kts).
  */
 class SourcePolicyTest {
     @Test
@@ -28,7 +29,11 @@ class SourcePolicyTest {
             "Socket", "URL", "Http", "KeyStore", "Keystore", "SharedPreferences",
             "println", "Log.", "printStackTrace", "Thread.sleep", "Fake", "canary",
             // YJ-127: no credential retention. The writer holds status and generation only, never a value buffer.
-            "CharArray", "ByteArray"
+            "CharArray", "ByteArray",
+            // YJ-157 (C2 review L7): no process, environment, file, reflection or serialization access. The writer
+            // persists nothing, so no secret can reach a settings file or a log through it.
+            "System.", "Runtime.getRuntime", "ProcessBuilder", "kotlin.io", "File", "reflect", "Class.forName",
+            "Preferences", "DataStore", "Serializable", "toCharArray", "toByteArray"
         )
     }
 }

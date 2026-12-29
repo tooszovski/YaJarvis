@@ -37,6 +37,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import local.yajarvis.panel.PanelRefusal
+import local.yajarvis.remote.RemoteBinding
+import local.yajarvis.remote.scenario.ScenarioStatus
 import local.yajarvis.settings.ChoiceKey
 import local.yajarvis.settings.DisplayPreferences
 import local.yajarvis.settings.FlagKey
@@ -80,6 +82,10 @@ import local.yajarvis.settings.UpdateResult
  * 10. The native note ("Сохранено." and the other notes) is in a fixed slot under the controls: a tap on an
  *     option never moves the options. TalkBack reads a new note without a focus change,
  *     reads the title and the group names as headings, and reads "Размер текста" with its radio group.
+ * 11. The card "ЯДжарвис · удалённые функции" (YJ-094) is on the native screen only, never in the panel. It shows
+ *     the offline note, each scenario slot as "недоступен" and each AI provider as unavailable in this build. It
+ *     has no input field, no button and no link, asks for no key or permission, and the app makes no traffic.
+ *     TalkBack reads its titles as headings.
  */
 
 /**
@@ -205,6 +211,13 @@ internal fun SettingsScreen(
             } else {
                 Text(refusalText(panelRefusal), Modifier.widthIn(max = 740.dp))
             }
+            // YJ-094: read-only status of the remote features, with the fixed values of the default 0.5 build. No
+            // coordinator, transport, credential, input or send exists here; a connected build is a separate review.
+            RemoteCapabilitiesCard(
+                scenario = ScenarioStatus.UnavailableInBuild,
+                aiBinding = RemoteBinding.UnavailableInBuild,
+                modifier = Modifier.padding(top = 8.dp)
+            )
             Button(close, Modifier.heightIn(min = 56.dp)) { Text("Назад к командам") }
         }
     }

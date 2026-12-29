@@ -242,7 +242,12 @@ PYTHONDONTWRITEBYTECODE=1 python3 -I app/panel_gate.py check-apk "$apk" .
 "$b/zipalign" -c -P 16 4 "$apk"
 "$b/aapt" dump badging "$apk" > "$tmp/badging"
 "$b/aapt" dump xmltree "$apk" AndroidManifest.xml > "$tmp/manifest"
-grep -F "package: name='local.yajarvis.kotlin' versionCode='4' versionName='0.4'" "$tmp/badging"
+# Version 0.5: the integrated offline build (local commands, native settings, in-app panel, offline remote status).
+grep -F "package: name='local.yajarvis.kotlin' versionCode='5' versionName='0.5'" "$tmp/badging"
+# Exact app label of 0.5 (project ЯДжарвис). The previous label must not stay in the badging or the manifest.
+grep -Fx "application-label:'Джарвис · Аудио'" "$tmp/badging"
+grep -F "application: label='Джарвис · Аудио' icon=" "$tmp/badging"
+if grep -F 'Ярвис' "$tmp/badging" "$tmp/manifest"; then echo "Previous app label in the APK" >&2; exit 1; fi
 grep -Fx "sdkVersion:'30'" "$tmp/badging"
 grep -Fx "targetSdkVersion:'35'" "$tmp/badging"
 grep -F "launchable-activity: name='local.yajarvis.kotlin.app.MainActivity'" "$tmp/badging"

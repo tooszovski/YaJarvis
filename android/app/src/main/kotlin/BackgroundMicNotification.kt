@@ -64,7 +64,7 @@ internal object BackgroundMicNotification {
         }
         val builder = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.launcher)
-            .setContentTitle("Ярвис · фоновый микрофон")
+            .setContentTitle("Джарвис · фоновый микрофон")
             .setContentText(text)
             .setContentIntent(open(context))
             .setStyle(Notification.BigTextStyle().bigText(text))

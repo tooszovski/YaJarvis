@@ -23,6 +23,7 @@
   var pendingId = 0;
   var recoverId = 0;
   var lastId = 0;
+  var focusId = '';
 
   function byId(id) {
     return document.getElementById(id);
@@ -52,9 +53,47 @@
       typeof value.revision === 'number' && Array.isArray(value.settings);
   }
 
+  function safeId(value) {
+    return String(value).replace(/[^a-z0-9_]/g, '-');
+  }
+
+  /*
+   * A choice is a native radio group: a fieldset with a legend, one labelled radio per option. No select, so the
+   * WebView opens no system popup window (that window would take the focus and the app would close the panel).
+   * The browser gives the keyboard behaviour: Tab enters the group, the arrow keys move and select. A change
+   * sends one write with the current revision, as the old select did; a click on the checked option sends none.
+   */
+  function choiceGroup(item, controlId) {
+    var group = make('fieldset', 'choices');
+    group.id = controlId;
+    group.appendChild(make('legend', 'name', String(item.label)));
+    item.options.forEach(function (option) {
+      var choice = make('label', 'choice', String(option.label));
+      var radio = make('input');
+      radio.type = 'radio';
+      radio.name = controlId;
+      radio.id = controlId + '-' + safeId(option.id);
+      radio.value = String(option.id);
+      radio.checked = option.id === item.value;
+      radio.disabled = !canWrite();
+      radio.addEventListener('change', function () {
+        if (radio.checked) {
+          send(item.key, radio.value);
+        }
+      });
+      choice.insertBefore(radio, choice.firstChild);
+      group.appendChild(choice);
+    });
+    return group;
+  }
+
   function row(item) {
     var wrap = make('div', 'row');
-    var controlId = 'setting-' + String(item.key).replace(/[^a-z0-9_]/g, '-');
+    var controlId = 'setting-' + safeId(item.key);
+    if (item.kind === 'choice' && Array.isArray(item.options)) {
+      wrap.appendChild(choiceGroup(item, controlId));
+      return wrap;
+    }
     var label = make('label', 'name', String(item.label));
     label.htmlFor = controlId;
     wrap.appendChild(label);
@@ -76,19 +115,6 @@
       if (restrictOnly) {
         wrap.appendChild(make('p', 'hint', item.value === true ? TEXT.restrictOn : TEXT.restrictOff));
       }
-    } else if (item.kind === 'choice' && Array.isArray(item.options)) {
-      control = make('select');
-      item.options.forEach(function (option) {
-        var node = make('option', null, String(option.label));
-        node.value = String(option.id);
-        node.selected = option.id === item.value;
-        control.appendChild(node);
-      });
-      control.disabled = !canWrite();
-      control.addEventListener('change', function () {
-        send(item.key, control.value);
-      });
-      wrap.appendChild(control);
     }
     if (control !== null) {
       control.id = controlId;
@@ -96,8 +122,33 @@
     return wrap;
   }
 
+  /*
+   * render() builds the controls again, so the focused control is a new node. Keep the id of a focused setting
+   * control and focus the new node with that id when it is enabled. During a write the controls are disabled:
+   * the id stays and the render of the reply restores the focus. Focus on another element (the reload button)
+   * drops the id, so the focus never jumps back.
+   */
+  function rememberFocus(root) {
+    var active = document.activeElement;
+    if (active !== null && active !== document.body) {
+      focusId = active.id && root.contains(active) ? active.id : '';
+    }
+  }
+
+  function restoreFocus() {
+    if (focusId === '') {
+      return;
+    }
+    var target = byId(focusId);
+    if (target !== null && !target.disabled) {
+      target.focus();
+      focusId = '';
+    }
+  }
+
   function render() {
     var root = byId('settings');
+    rememberFocus(root);
     while (root.firstChild) {
       root.removeChild(root.firstChild);
     }
@@ -116,6 +167,7 @@
       }
       section.appendChild(row(item));
     });
+    restoreFocus();
   }
 
   function send(key, value) {

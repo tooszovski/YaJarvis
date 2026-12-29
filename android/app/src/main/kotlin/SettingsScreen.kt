@@ -66,8 +66,9 @@ import local.yajarvis.settings.UpdateResult
  *     and at 0:00 it closes by itself. A change on the page shows on the native screen after the close, and the
  *     page shows a native change after "Обновить".
  *  7. Without a working WebView the native screen stays and shows "Веб-панель недоступна …".
- *  8. Known risk: an HTML select on the page may open a system popup window. The window focus loss then closes
- *     the panel (fail closed). Record the result for "Размер текста" in the panel.
+ *  8. "Размер текста" in the panel is a group of radio buttons (no HTML select, so no system popup window). A
+ *     tap on an option saves it and the panel stays open. Record that no focus loss closes the panel here, and
+ *     that the keyboard (Tab, arrows) moves between the options with a visible focus.
  *  9. No network: in airplane mode and with network on, the page behaves the same; no traffic of the app.
  */
 
@@ -128,9 +129,11 @@ private fun storeError(status: LoadStatus): String? = when (status) {
         "Файл не изменён и не удалён."
 }
 
+/** Exhaustive: a new core refusal is a compile error here. The text matches [panelOpenNotice] for each case. */
 private fun refusalText(refusal: PanelRefusal): String = when (refusal) {
     PanelRefusal.STORE_CORRUPT, PanelRefusal.STORE_UNREADABLE -> "Веб-панель закрыта: файл настроек не читается."
     PanelRefusal.NO_AVAILABLE_KEY -> "Веб-панель закрыта: нет доступных настроек."
+    PanelRefusal.ASSETS_UNAVAILABLE -> "Веб-панель недоступна: файлы страницы не загрузились. Настройки работают здесь."
 }
 
 private const val SETTINGS_SCOPE = "Настройки меняют только вид экрана команд. Они ничего не запускают и не " +

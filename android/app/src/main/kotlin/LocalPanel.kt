@@ -36,10 +36,10 @@ import android.webkit.WebViewClient
 import java.io.ByteArrayInputStream
 import local.yajarvis.panel.FlatJson
 import local.yajarvis.panel.PanelApi
-import local.yajarvis.panel.PanelAssets
 import local.yajarvis.panel.PanelBridge
 import local.yajarvis.panel.PanelGate
 import local.yajarvis.panel.PanelIntercept
+import local.yajarvis.panel.PanelOpen as CorePanelOpen
 import local.yajarvis.panel.PanelRefusal
 import local.yajarvis.settings.SettingsAvailability
 import local.yajarvis.settings.SettingsRepository
@@ -49,13 +49,16 @@ import local.yajarvis.settings.SettingsRepository
  * of this Activity. Offline only.
  *
  * Contract:
- * - Opens only from an explicit tap on the native settings screen, after PanelGate and an asset preload. No
- *   automatic open, no restore after recreation.
+ * - Opens only from an explicit tap on the native settings screen. PanelGate.open is the only source of the core
+ *   (the gate and the asset preflight run there); a WebView exists only after it passed. No automatic open, no
+ *   restore after recreation.
  * - Lives at most [PanelLimits.SESSION_MILLIS] (monotonic clock). The host closes it on Back, the Stop button,
  *   pause, stop, focus loss, destroy, the deadline and each lost admission.
  * - The page origin is the synthetic PanelApi.ORIGIN. Each request goes through shouldInterceptRequest: an exact
  *   GET of PanelIntercept.URLS goes to PanelApi.intercept; each other request gets an empty 404. The result is
  *   never null, so no request reaches a network stack. Network loads are blocked and the block is read back.
+ *   The platform response takes the validated PanelResponse.mimeType and PanelResponse.charset as they are;
+ *   the adapter parses no content type.
  * - Writes go only through one WebMessagePort, posted once after the exact entry page finished, with the exact
  *   target origin PanelBridge.HANDSHAKE_TARGET_ORIGIN. No object is injected into the page and no script is run
  *   into the page by the app.
@@ -102,22 +105,6 @@ internal class FixedWindowLimiter(private val max: Int, private val windowMillis
     }
 }
 
-/**
- * The platform response needs the MIME type and the charset as two values. This is an exact table of the content
- * types that the panel core gives; each other value (also a case or space change) has no entry, and the adapter
- * then answers an empty 404. Nothing is parsed.
- */
-internal object PanelMime {
-    private val table: Map<String, Pair<String, String>> = mapOf(
-        "text/html; charset=utf-8" to ("text/html" to "utf-8"),
-        "text/css; charset=utf-8" to ("text/css" to "utf-8"),
-        "text/javascript; charset=utf-8" to ("text/javascript" to "utf-8"),
-        "application/json; charset=utf-8" to ("application/json" to "utf-8")
-    )
-
-    fun split(contentType: String): Pair<String, String>? = table[contentType]
-}
-
 /** Why a panel session ended. The host shows a fixed text for it. */
 internal enum class PanelEnd { USER, BACK, EXPIRED, LIFECYCLE, RENDERER_GONE, NAVIGATION, LOAD_FAILED }
 
@@ -155,29 +142,25 @@ internal class LocalPanel private constructor(
         private const val TOO_LARGE = "{\"type\":\"result\",\"id\":0,\"status\":413,\"body\":{\"error\":\"too_large\"}}"
 
         /**
-         * Opens one session, or refuses it. Main thread only. Order: PanelGate, the asset preload, the core
-         * objects, then the WebView and its policy readback. Each failure releases what it created.
+         * Opens one session, or refuses it. Main thread only. Order: PanelGate.open (the gate, the asset
+         * preflight, then the core objects), the WebView, its policy readback, the session and its clients.
+         * Each failure after PanelGate.open closes the core (bridge.close also closes the API) and destroys the
+         * WebView it created, so nothing of a refused session stays open.
          */
         fun open(activity: Activity, repository: SettingsRepository, available: SettingsAvailability, host: PanelHost): PanelOpen {
-            when (PanelGate.refusal(repository, available)) {
-                PanelRefusal.STORE_CORRUPT -> return PanelOpen.Refused(PanelOpenFailure.STORE_CORRUPT)
-                PanelRefusal.STORE_UNREADABLE -> return PanelOpen.Refused(PanelOpenFailure.STORE_UNREADABLE)
-                PanelRefusal.NO_AVAILABLE_KEY -> return PanelOpen.Refused(PanelOpenFailure.NO_AVAILABLE_KEY)
-                null -> Unit
-            }
-            // A missing or bad asset fails the class init of the core. Load it here, inside a catch, and never
-            // for the first time on the request thread.
-            val core = (try {
-                check(PanelAssets.all.size == 3 && PanelAssets.all.all { it.size > 0 })
-                check(PanelIntercept.URLS.size == 4 && PanelIntercept.URLS.first() == PanelApi.ENTRY_URL)
-                val api = PanelApi(repository, available)
-                api to PanelBridge(api)
+            // PanelGate.open runs the asset load in its own guard, on this thread, never first on the request
+            // thread. The catch here only keeps an unexpected failure of the call itself fail-closed.
+            val gate = (try {
+                PanelGate.open(repository, available)
             } catch (_: LinkageError) {
                 null
             } catch (_: Exception) {
                 null
             }) ?: return PanelOpen.Refused(PanelOpenFailure.ASSETS)
-            val (api, bridge) = core
+            val (api, bridge) = when (gate) {
+                is CorePanelOpen.Refused -> return PanelOpen.Refused(failureOf(gate.refusal))
+                is CorePanelOpen.Opened -> gate.api to gate.bridge
+            }
             val view = try {
                 WebView(activity)
             } catch (_: LinkageError) {
@@ -201,10 +184,34 @@ internal class LocalPanel private constructor(
                 destroyQuietly(view)
                 return PanelOpen.Refused(PanelOpenFailure.WEBVIEW_POLICY)
             }
-            val panel = LocalPanel(view, api, bridge, host, SystemClock.elapsedRealtime() + PanelLimits.SESSION_MILLIS)
-            view.webViewClient = panel.Client()
-            view.webChromeClient = Chrome()
-            return PanelOpen.Opened(panel)
+            var panel: LocalPanel? = null
+            try {
+                val created = LocalPanel(view, api, bridge, host, SystemClock.elapsedRealtime() + PanelLimits.SESSION_MILLIS)
+                panel = created
+                view.webViewClient = created.Client()
+                view.webChromeClient = Chrome()
+                return PanelOpen.Opened(created)
+            } catch (_: LinkageError) {
+            } catch (_: Exception) {
+            }
+            // The session or a client did not attach. close() of a created session closes the core, destroys the
+            // WebView and stops the worker; without a session only the core and the WebView exist.
+            val failed = panel
+            if (failed != null) {
+                failed.close()
+            } else {
+                bridge.close()
+                destroyQuietly(view)
+            }
+            return PanelOpen.Refused(PanelOpenFailure.WEBVIEW_POLICY)
+        }
+
+        /** Exhaustive: a new core refusal is a compile error here, never a silent open. */
+        private fun failureOf(refusal: PanelRefusal): PanelOpenFailure = when (refusal) {
+            PanelRefusal.STORE_CORRUPT -> PanelOpenFailure.STORE_CORRUPT
+            PanelRefusal.STORE_UNREADABLE -> PanelOpenFailure.STORE_UNREADABLE
+            PanelRefusal.NO_AVAILABLE_KEY -> PanelOpenFailure.NO_AVAILABLE_KEY
+            PanelRefusal.ASSETS_UNAVAILABLE -> PanelOpenFailure.ASSETS
         }
 
         /** Sets the policy and reads it back. False means: do not use this WebView. */
@@ -417,10 +424,10 @@ internal class LocalPanel private constructor(
             return try {
                 val headers = request.requestHeaders.orEmpty().map { (name, value) -> name to value }
                 val response = api.intercept(method, url, headers)
-                val (mime, charset) = PanelMime.split(response.contentType) ?: return empty404()
                 if (!admits()) return empty404()
-                WebResourceResponse(mime, charset, response.status, response.reason, LinkedHashMap(response.headers),
-                    ByteArrayInputStream(response.body()))
+                // Two values that the core validated at construction (no parameters, fixed charset): no parse here.
+                WebResourceResponse(response.mimeType, response.charset, response.status, response.reason,
+                    LinkedHashMap(response.headers), ByteArrayInputStream(response.body()))
             } catch (_: Exception) {
                 empty404()
             }

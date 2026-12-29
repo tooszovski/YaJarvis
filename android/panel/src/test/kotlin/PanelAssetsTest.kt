@@ -35,7 +35,7 @@ class PanelAssetsTest {
     private val pinnedSha256 = mapOf(
         "/index.html" to "100d85b220988f9b889bc097b43481ab408401d8fa4ff32728b5e631472ac7f9",
         "/panel.css" to "27f60e24856b8b33e99706bc38cf368a5086ef51427ec11963351089083950cf",
-        "/panel.js" to "2d9e22bfefeb23652609bd4e2c76d99683650e2770ec477b21c393aea956f80c"
+        "/panel.js" to "65e66475ba3394bf9fc4fa383cc8707a78647f036cc7427e8bd7716dc6826c90"
     )
 
     @Test
@@ -142,7 +142,7 @@ class PanelAssetsTest {
         assertEquals(1, js.occurrences("createElement("))
         assertTrue(js.contains("document.createElement(tag)"))
         val tags = Regex("make\\('([a-z0-9]+)'").findAll(js).map { it.groupValues[1] }.toSet()
-        assertEquals(setOf("div", "label", "input", "select", "option", "p", "section", "h2"), tags)
+        assertEquals(setOf("div", "label", "input", "fieldset", "legend", "p", "section", "h2"), tags)
         assertTrue(js.contains(".textContent = "))
         assertFalse(js.contains("src", ignoreCase = true))
         assertFalse(js.contains("href", ignoreCase = true))
@@ -227,6 +227,40 @@ class PanelAssetsTest {
         assertArrayEquals(bytes, PanelAssets.readBounded(java.io.ByteArrayInputStream(bytes), 20_000))
         assertArrayEquals(bytes.copyOf(12_345), PanelAssets.readBounded(java.io.ByteArrayInputStream(bytes), 12_345))
         assertEquals(0, PanelAssets.readBounded(java.io.ByteArrayInputStream(bytes), 0).size)
+    }
+
+    /**
+     * YJ-089: a choice is a native radio group, never an HTML select. A select may open a system popup window in
+     * the WebView; that window takes the focus and the app then closes the panel (fail closed).
+     */
+    @Test
+    fun choiceIsANativeRadioGroupWithoutSelect() {
+        for (word in listOf("make('select'", "make('option'", ".selected", "control.value")) {
+            assertFalse("panel.js has $word", js.contains(word))
+        }
+        assertEquals(1, js.occurrences("function choiceGroup(item, controlId) {"))
+        assertTrue(js.contains("if (item.kind === 'choice' && Array.isArray(item.options)) {\n      wrap.appendChild(choiceGroup(item, controlId));"))
+        assertTrue("group name from a legend", js.contains("group.appendChild(make('legend', 'name', String(item.label)));"))
+        assertTrue(js.contains("radio.type = 'radio';"))
+        assertTrue("one group per key", js.contains("radio.name = controlId;"))
+        assertTrue(js.contains("radio.checked = option.id === item.value;"))
+        assertTrue("disabled while a write waits or without a port", js.contains("radio.disabled = !canWrite();"))
+        assertTrue("label text only; the radio goes in front of it", js.contains("choice.insertBefore(radio, choice.firstChild);"))
+        assertTrue("a write only for the newly checked option",
+            js.contains("if (radio.checked) {\n          send(item.key, radio.value);\n        }"))
+        assertFalse("no ARIA attribute writes", js.contains(".role ="))
+    }
+
+    @Test
+    fun renderKeepsTheKeyboardFocusOfASettingControl() {
+        assertEquals(1, js.occurrences("function rememberFocus(root) {"))
+        assertEquals(1, js.occurrences("function restoreFocus() {"))
+        assertTrue(js.contains("focusId = active.id && root.contains(active) ? active.id : '';"))
+        assertTrue("never a disabled control", js.contains("if (target !== null && !target.disabled) {\n      target.focus();"))
+        assertEquals("one focus call only", 1, js.occurrences(".focus("))
+        val render = js.substring(js.indexOf("function render() {"), js.indexOf("function send(key, value) {"))
+        assertTrue("remember before the old nodes go", render.indexOf("rememberFocus(root);") < render.indexOf("root.removeChild("))
+        assertTrue("restore after the new nodes exist", render.indexOf("section.appendChild(row(item));") < render.indexOf("restoreFocus();"))
     }
 
     @Test

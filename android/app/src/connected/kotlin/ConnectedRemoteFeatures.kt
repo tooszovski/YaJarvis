@@ -1,104 +1,144 @@
 package local.yajarvis.kotlin.app
 
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import androidx.compose.material3.Button
-import androidx.compose.material3.Text
-import androidx.compose.material3.MaterialTheme
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import local.yajarvis.connected.session.AudioActivity
-import local.yajarvis.connected.session.ConnectedSession
-import local.yajarvis.connected.session.SessionListener
-import local.yajarvis.kotlin.app.remoteui.ConnectedSessionPage
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import local.yajarvis.connected.transport.HandshakeDiagnostic
+import local.yajarvis.credential.vault.platform.LocalReadiness
+import local.yajarvis.remote.CancelSignal
+import local.yajarvis.remote.RemoteHost
 import local.yajarvis.settings.DisplayPreferences
-import android.os.SystemClock
-import local.yajarvis.connected.session.SessionPhase
-import local.yajarvis.connected.session.SessionProjection
-import local.yajarvis.connected.session.SessionScreen
 
 internal fun remoteFeatures(host: RemoteFeaturesHost): RemoteFeatures = ConnectedRemoteFeatures(host).also { currentRemote = it }
 
 private var processRemoteBlocked = false
 private var currentRemote: ConnectedRemoteFeatures? = null
-private var processOwner: ConnectedRemoteFeatures? = null
+private var processOwner: ConnectedRemoteFeatures? by mutableStateOf(null)
 
 private class ConnectedRemoteFeatures(private val host: RemoteFeaturesHost) : RemoteFeatures {
     private val main = Handler(Looper.getMainLooper())
-    private var composition: ConnectedComposition? = null
-    private var starting = false
     private var entered = false
-    private var cleaning = false
-    private var cleanupDeadline = 0L
-    private var cleanupGeneration = 0L
-    private var cleanupTimer: Runnable? = null
     private var closed = false
     private var sequence = 0L
-    private var tickScheduled = false
+    private var signal: CancelSignal? = null
+    private var deadline: Runnable? = null
+    private var cleanupDeadlineMillis = 0L
+    private var local by mutableStateOf("Не проверено")
+    private var statuses by mutableStateOf(RemoteHost.entries.associateWith { "Не проверено" })
+    private var running by mutableStateOf(false)
     override val busy: Boolean get() = processOwner != null
     override val blocked: Boolean get() = processRemoteBlocked
     override val webPanel: Boolean get() = false
 
-    private val tick = object : Runnable {
-        override fun run() {
-            tickScheduled = false
-            composition?.session?.tick()
-            update()
-        }
-    }
-
     override fun enter(): RemoteEntry {
         if (closed) return RemoteEntry.CLOSED
         if (blocked) return RemoteEntry.BLOCKED
-        if (busy || (processOwner != null && processOwner !== this) || !host.remoteAdmitted()) return RemoteEntry.NOT_ADMITTED
+        if (busy || !host.remoteAdmitted()) return RemoteEntry.NOT_ADMITTED
         processOwner = this
         entered = true
-        val existing = composition
-        if (existing != null) {
-            existing.session.enter(SessionScreen.CREDENTIALS)
-            update()
-        } else {
-            starting = true
-            val id = ++sequence
-            host.remoteChanged()
-            ConnectedComposition.create(host.context, AudioActivity { false }) { result ->
-                main.post {
-                    if (id != sequence || closed || !entered) {
-                        if (result == null) finishDiscard(true) else discard(result)
-                    } else if (result == null) {
-                        starting = false
-                        entered = false
-                        if (processOwner === this) processOwner = null
-                        host.remoteChanged()
-                    } else {
-                        composition = result
-                        starting = false
-                        result.session.setListener(SessionListener { main.post { update() } })
-                        result.session.start()
-                        result.session.enter(SessionScreen.CREDENTIALS)
-                        update()
-                    }
-                }
-            }
-        }
+        host.remoteChanged()
         return RemoteEntry.ENTERED
     }
 
-    override fun leave(reason: RemoteLeave) {
-        if ((!starting && !entered && !cleaning) || cleaning) return
-        entered = false
+    private fun start(target: RemoteHost?) {
+        if (!entered || running || blocked || processOwner !== this) return
+        val id = ++sequence
+        val cancel = CancelSignal()
+        signal = cancel
+        running = true
+        if (target == null) local = "Выполняется" else statuses = statuses + (target to "Выполняется")
+        cleanupDeadlineMillis = ConnectedClock.nowMillis() + 17000L
+        val timer = Runnable {
+            if (signal === cancel) {
+                cancel.cancel()
+                signal = null
+                sequence++
+                running = false
+                processRemoteBlocked = true
+                local = "BLOCKED: завершение не подтверждено"
+                statuses = emptyMap()
+                entered = false
+                if (processOwner === this) processOwner = null
+                host.remoteChanged()
+                currentRemote?.host?.remoteChanged()
+            }
+        }
+        deadline = timer
+        main.postDelayed(timer, 17000L)
+        val context = host.context.applicationContext
+        Thread {
+            var result = "CLEANUP_FAILED"
+            try {
+                result = if (target == null) LocalReadiness.run(context, ConnectedClock, cancel, 15000L).name
+                else HandshakeDiagnostic(ConnectedClock, connectionHostnameCheck()).run(target, cancel, 15000L).name
+            } finally {
+                val completed = result
+                main.post {
+                    if (signal === cancel) {
+                        if (ConnectedClock.nowMillis() >= cleanupDeadlineMillis) {
+                            deadline?.run()
+                            return@post
+                        }
+                        deadline?.let { main.removeCallbacks(it) }
+                        deadline = null
+                        signal = null
+                        running = false
+                        if (completed == "CLEANUP_FAILED" || completed == "LOCKED_OUT" || completed == "TIMEOUT") processRemoteBlocked = true
+                        if (entered && id == sequence && !cancel.cancelled) {
+                            if (target == null) local = completed else statuses = statuses + (target to completed)
+                        }
+                        if (!entered && processOwner === this) processOwner = null
+                        host.remoteChanged()
+                        currentRemote?.host?.remoteChanged()
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun stop() {
         sequence++
-        cleaning = true
-        val old = composition
-        composition = null
-        main.removeCallbacks(tick)
-        tickScheduled = false
-        val generation = ++cleanupGeneration
-        cleanupDeadline = SystemClock.elapsedRealtime() + 2000L
-        val timer = Runnable { finishDiscard(false, generation) }
-        cleanupTimer = timer
-        main.postDelayed(timer, 2000L)
-        if (old != null) discard(old)
+        val active = signal
+        if (active != null && !active.cancelled) {
+            val now = ConnectedClock.nowMillis()
+            if (now >= cleanupDeadlineMillis) {
+                deadline?.run()
+                return
+            }
+            active.cancel()
+            cleanupDeadlineMillis = minOf(cleanupDeadlineMillis, now + 2000L)
+            deadline?.let {
+                main.removeCallbacks(it)
+                val remaining = cleanupDeadlineMillis - ConnectedClock.nowMillis()
+                if (remaining <= 0L) it.run() else main.postDelayed(it, remaining)
+            }
+        }
+        local = "Не проверено"
+        statuses = RemoteHost.entries.associateWith { "Не проверено" }
+    }
+
+    override fun leave(reason: RemoteLeave) {
+        if (!entered) return
+        entered = false
+        stop()
+        if (signal == null && processOwner === this) processOwner = null
         host.remoteChanged()
     }
 
@@ -109,54 +149,26 @@ private class ConnectedRemoteFeatures(private val host: RemoteFeaturesHost) : Re
         if (currentRemote === this) currentRemote = null
     }
 
-    private fun discard(old: ConnectedComposition) {
-        val generation = cleanupGeneration
-        try {
-            old.closeAfterCleanup { ok -> main.post { finishDiscard(ok, generation) } }
-        } catch (_: Exception) {
-            finishDiscard(false, generation)
-        }
-    }
-
-    private fun finishDiscard(ok: Boolean, generation: Long = cleanupGeneration) {
-        if (!cleaning || generation != cleanupGeneration) return
-        cleanupTimer?.let { main.removeCallbacks(it) }
-        cleanupTimer = null
-        val success = ok && SystemClock.elapsedRealtime() < cleanupDeadline
-        if (!success) processRemoteBlocked = true
-        starting = false
-        cleaning = false
-        if (processOwner === this) processOwner = null
-        host.remoteChanged()
-        if (currentRemote !== this) currentRemote?.host?.remoteChanged()
-    }
-
-    private fun update() {
-        val session = composition?.session ?: return
-        val view = session.projection()
-        starting = view.phase == SessionPhase.STARTING || view.phase == SessionPhase.NEW
-        if (view.remoteClosed) processRemoteBlocked = true
-        if (!entered) cleaning = view.remoteBusy && !view.remoteClosed
-        val needsTick = view.entry != null || view.scenarios.card != null ||
-            (view.operation?.cancelRequested == true && !view.remoteClosed)
-        if (needsTick && !tickScheduled) {
-            tickScheduled = true
-            main.postDelayed(tick, 500)
-        } else if (!needsTick && tickScheduled) {
-            main.removeCallbacks(tick)
-            tickScheduled = false
-        }
-        host.remoteChanged()
-    }
-
     @Composable override fun Content(display: DisplayPreferences, onLeave: () -> Unit) {
-        val session = composition?.session
-        if (session == null || starting || cleaning) {
-            YaJarvisTheme(display) {
-                Column { Text("Подготовка или завершение подключённых функций…", style = MaterialTheme.typography.bodyLarge); Button(onLeave) { Text("Назад") } }
+        val waitingForCleanup = processOwner != null && processOwner !== this
+        BackHandler { if (!waitingForCleanup) onLeave() }
+        YaJarvisTheme(display) {
+            Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Проверка устройства и подключений", style = MaterialTheme.typography.headlineSmall)
+                Text("Устройство: ${Build.MANUFACTURER} ${Build.MODEL} · Android API ${Build.VERSION.SDK_INT}")
+                Text("Проверка использует только тестовые данные. Сетевые проверки выполняют только TLS handshake без HTTP и учётных данных.")
+                if (waitingForCleanup) Text("Ожидание завершения очистки предыдущей операции")
+                if (!waitingForCleanup) Text("Локальная проверка: $local")
+                Button(onClick = { start(null) }, enabled = !waitingForCleanup && !running && !blocked) { Text("Проверить устройство") }
+                for (target in RemoteHost.entries) {
+                    if (!waitingForCleanup) Text("${target.authority}: ${statuses[target] ?: "Не проверено"}")
+                    Button(onClick = { start(target) }, enabled = !waitingForCleanup && !running && !blocked) { Text("Проверить ${target.authority}") }
+                }
+                Text("DEVICE_PENDING: независимые проверки устройства и release gates ещё не завершены. Ввод ключей, AI и сценарии недоступны.")
+                Button(onClick = {}, enabled = false) { Text("Включить подключения") }
+                if (running) OutlinedButton(onClick = { stop() }) { Text("Остановить") }
+                OutlinedButton(onClick = onLeave, enabled = !waitingForCleanup) { Text("Назад") }
             }
-            return
         }
-        ConnectedSessionPage(session, session.projection(), display, onLeave)
     }
 }

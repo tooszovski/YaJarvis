@@ -10,6 +10,8 @@ REQUIRED_CONNECTED = tuple(x.encode() for x in (
     'Llocal/yajarvis/connected/session/ConnectedSession;',
     'Llocal/yajarvis/connected/state/ConnectedStateRepository;',
     'Llocal/yajarvis/connected/transport/BoundedTlsTransport;',
+    'Llocal/yajarvis/connected/transport/HandshakeDiagnostic;',
+    'Llocal/yajarvis/credential/vault/platform/LocalReadiness;',
     'Llocal/yajarvis/credential/vault/CredentialVault;',
     'Llocal/yajarvis/credential/vault/platform/AndroidCredentialVault;',
     'Llocal/yajarvis/kotlin/app/ConnectedComposition;',

@@ -1,40 +1,54 @@
 import pathlib
 import unittest
 
-
 SOURCE = pathlib.Path(__file__).parent / 'src/connected/kotlin/ConnectedRemoteFeatures.kt'
 
-
 class ConnectedCleanupPolicy(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.source = SOURCE.read_text()
+    def test_preflight_is_explicit_and_activation_closed(self):
+        source = SOURCE.read_text()
+        entry = source.split('override fun enter()', 1)[1].split('private fun start', 1)[0]
+        self.assertNotIn('LocalReadiness.run', entry)
+        self.assertNotIn('ConnectedComposition.create', source)
+        self.assertIn('enabled = false', source)
+        self.assertIn('DEVICE_PENDING', source)
 
-    def test_deadline_is_generation_scoped_and_cancelled(self):
-        source = self.source
-        self.assertIn('val generation = ++cleanupGeneration', source)
-        self.assertIn('Runnable { finishDiscard(false, generation) }', source)
-        self.assertIn('old.closeAfterCleanup { ok -> main.post { finishDiscard(ok, generation) } }', source)
-        self.assertIn('if (!cleaning || generation != cleanupGeneration) return', source)
-        self.assertIn('cleanupTimer?.let { main.removeCallbacks(it) }', source)
-        self.assertIn('cleanupDeadline = SystemClock.elapsedRealtime() + 2000L', source)
-        self.assertIn('main.postDelayed(timer, 2000L)', source)
+    def test_stale_result_and_deadline(self):
+        source = SOURCE.read_text()
+        self.assertIn('id == sequence && !cancel.cancelled', source)
+        self.assertIn('if (signal === cancel)', source)
+        self.assertIn('processRemoteBlocked = true', source)
+        self.assertIn('main.postDelayed(it, remaining)', source)
+        self.assertIn('processOwner = null', source)
 
-    def test_process_admission_releases_and_notifies_current_host_on_failure(self):
-        source = self.source
-        self.assertIn('override val busy: Boolean get() = processOwner != null', source)
-        finish = source.split('private fun finishDiscard', 1)[1].split('private fun update', 1)[0]
-        self.assertIn('if (!success) processRemoteBlocked = true', finish)
-        self.assertIn('if (processOwner === this) processOwner = null', finish)
-        self.assertIn('if (currentRemote !== this) currentRemote?.host?.remoteChanged()', finish)
-        self.assertIn('if (currentRemote === this) currentRemote = null', source)
-        self.assertIn('if (blocked) return RemoteEntry.BLOCKED', source)
+    def test_callback_checks_monotonic_deadline_before_removal_and_result(self):
+        source = SOURCE.read_text()
+        callback = source.split('val completed = result', 1)[1].split('private fun stop()', 1)[0]
+        check = callback.index('ConnectedClock.nowMillis() >= cleanupDeadlineMillis')
+        self.assertLess(check, callback.index('main.removeCallbacks(it)'))
+        self.assertLess(check, callback.index('if (entered && id == sequence'))
+        self.assertIn('deadline?.run()', callback)
+        self.assertIn('cleanupDeadlineMillis = minOf(cleanupDeadlineMillis, now + 2000L)', source)
+        self.assertIn('cleanupDeadlineMillis = ConnectedClock.nowMillis() + 17000L', source)
 
-    def test_fallback_uses_display_theme_and_readable_style(self):
-        fallback = self.source.split('if (session == null || starting || cleaning)', 1)[1]
-        self.assertIn('YaJarvisTheme(display)', fallback)
-        self.assertIn('MaterialTheme.typography.bodyLarge', fallback)
+    def test_late_stop_never_extends_original_deadline(self):
+        source = SOURCE.read_text()
+        stop = source.split('private fun stop()', 1)[1].split('override fun leave', 1)[0]
+        self.assertIn('val now = ConnectedClock.nowMillis()', stop)
+        self.assertIn('cleanupDeadlineMillis = minOf(cleanupDeadlineMillis, now + 2000L)', stop)
+        self.assertIn('val remaining = cleanupDeadlineMillis - ConnectedClock.nowMillis()', stop)
+        self.assertIn('if (remaining <= 0L) it.run() else main.postDelayed(it, remaining)', stop)
+        self.assertNotIn('cleanupDeadlineMillis = ConnectedClock.nowMillis() + 2000L', stop)
+
+    def test_recreated_activity_waits_for_other_owner(self):
+        source = SOURCE.read_text()
+        self.assertIn('processOwner: ConnectedRemoteFeatures? by mutableStateOf(null)', source)
+        self.assertIn('processOwner != null && processOwner !== this', source)
+        self.assertIn('Ожидание завершения очистки предыдущей операции', source)
+        self.assertEqual(source.count('enabled = !waitingForCleanup && !running && !blocked'), 2)
+        self.assertIn('if (!waitingForCleanup) Text("Локальная проверка:', source)
+        self.assertIn('BackHandler { if (!waitingForCleanup) onLeave() }', source)
+        self.assertIn('currentRemote?.host?.remoteChanged()', source)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

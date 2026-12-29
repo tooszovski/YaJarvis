@@ -448,6 +448,212 @@ class CommandCoordinatorTest {
         assertEquals(AssistantIntent.StartTimer(10), proposal().action)
     }
 
+    /** YJ-113: while audio output owns the screen, every action tap is refused, and the proposal stays as it was. */
+    @Test fun aHoldRefusesActionsAndKeepsTheProposal() {
+        val next = running(300)
+        coordinator.observe(answered(next, "отмени таймер"))
+        val card = proposal()
+        val hold = coordinator.holdActions()
+        assertTrue(coordinator.actionsHeld)
+        clocks.mono += 1_000
+        assertEquals(Confirmation.INACTIVE, coordinator.confirm(card.token))
+        assertEquals(Confirmation.INACTIVE, coordinator.cancelTimer())
+        // A refused tap during the hold consumes nothing, unlike a tap during a Session run.
+        assertEquals(card, coordinator.view().proposal)
+        assertTrue(coordinator.view().timer.running)
+        hold.close()
+        assertFalse(coordinator.actionsHeld)
+        assertEquals(Confirmation.EXECUTED, coordinator.confirm(card.token))
+        assertEquals(TimerState.Cancelled(300, TimerStop.USER, 299_000), coordinator.view().timer.state)
+    }
+
+    /** The hold does not move the deadline of the proposal. */
+    @Test fun aProposalExpiresAtItsOriginalDeadlineDuringAHold() {
+        coordinator.observe(answered(1, "таймер на 5 минут"))
+        val card = proposal()
+        val hold = coordinator.holdActions()
+        clocks.mono += CommandCoordinator.PROPOSAL_MILLIS - 1
+        assertEquals(card, coordinator.view().proposal)
+        clocks.mono += 1
+        assertNull(coordinator.view().proposal)
+        assertEquals(CommandNotice.ProposalExpired, coordinator.view().notice)
+        hold.close()
+        assertEquals(Confirmation.STALE, coordinator.confirm(card.token))
+        assertEquals(TimerState.Idle, coordinator.view().timer.state)
+
+        // Without a view tick during the hold, the tap after it checks the expiry again.
+        coordinator.observe(answered(2, "таймер на 5 минут"))
+        val again = proposal()
+        val second = coordinator.holdActions()
+        clocks.mono += CommandCoordinator.PROPOSAL_MILLIS
+        second.close()
+        assertEquals(Confirmation.EXPIRED, coordinator.confirm(again.token))
+        assertEquals(TimerState.Idle, coordinator.view().timer.state)
+    }
+
+    @Test fun eachHoldClosesOnce() {
+        coordinator.observe(answered(1, "таймер на 5 минут"))
+        val token = proposal().token
+        val first = coordinator.holdActions()
+        val second = coordinator.holdActions()
+        first.close()
+        first.close()
+        assertTrue(coordinator.actionsHeld)
+        assertEquals(Confirmation.INACTIVE, coordinator.confirm(token))
+        second.close()
+        assertFalse(coordinator.actionsHeld)
+        assertEquals(Confirmation.EXECUTED, coordinator.confirm(token))
+    }
+
+    /** Repeated renders of the settled Session state during a hold keep the proposal (the YJ-110 trap). */
+    @Test fun rendersDuringAHoldKeepTheProposal() {
+        val state = answered(1, "таймер на 5 минут")
+        coordinator.observe(state)
+        val card = proposal()
+        val hold = coordinator.holdActions()
+        repeat(3) {
+            coordinator.observe(state)
+            clocks.mono += 250
+            coordinator.view()
+        }
+        assertEquals(card, coordinator.view().proposal)
+        hold.close()
+        assertEquals(Confirmation.EXECUTED, coordinator.confirm(card.token))
+    }
+
+    @Test fun aFailedReleaseDuringAHoldStillStopsTheTimer() {
+        val next = running(300)
+        coordinator.observe(answered(next, "отмени таймер"))
+        val hold = coordinator.holdActions()
+        coordinator.observe(State(result = Result.RELEASE_FAILED, id = next, blocked = true))
+        val view = coordinator.view()
+        assertNull(view.proposal)
+        assertEquals(TimerState.Cancelled(300, TimerStop.RELEASE_FAILED, 300_000), view.timer.state)
+        hold.close()
+        assertEquals(Confirmation.INACTIVE, coordinator.cancelTimer())
+    }
+
+    @Test fun aDismissStaysPossibleDuringAHold() {
+        coordinator.observe(answered(1, "таймер на 5 минут"))
+        val token = proposal().token
+        val hold = coordinator.holdActions()
+        assertTrue(coordinator.dismiss(token))
+        hold.close()
+        assertEquals(Confirmation.STALE, coordinator.confirm(token))
+    }
+
+    @Test fun aHoldAfterCloseChangesNothing() {
+        coordinator.close()
+        val hold = coordinator.holdActions()
+        assertFalse(coordinator.actionsHeld)
+        hold.close()
+        assertEquals(Confirmation.INACTIVE, coordinator.cancelTimer())
+    }
+
+    /** One outcome id per evaluated answer or tap result; a repeated render, a view tick or a dropped answer adds none. */
+    @Test fun eachOutcomeHasOneId() {
+        assertEquals(0L, coordinator.outcome)
+        val state = answered(1, "таймер на 5 минут")
+        coordinator.observe(state)
+        val first = coordinator.outcome
+        assertTrue(first > 0)
+        coordinator.observe(state)
+        coordinator.observe(state.copy())
+        assertEquals(first, coordinator.outcome)
+        val old = proposal().token
+        clocks.mono += CommandCoordinator.PROPOSAL_MILLIS
+        assertEquals(CommandNotice.ProposalExpired, coordinator.view().notice)
+        assertEquals("a view tick is no outcome", first, coordinator.outcome)
+
+        coordinator.observe(answered(2, "таймер на 5 минут"))
+        val second = coordinator.outcome
+        assertTrue(second > first)
+        assertEquals(Confirmation.STALE, coordinator.confirm(old))
+        assertEquals(second, coordinator.outcome)
+        assertEquals(Confirmation.EXECUTED, coordinator.confirm(proposal().token))
+        val executed = coordinator.outcome
+        assertTrue(executed > second)
+
+        coordinator.leave()
+        coordinator.observe(answered(3, "который час"))
+        assertEquals("a dropped answer is no outcome", executed, coordinator.outcome)
+        coordinator.enter()
+        assertEquals(Confirmation.REFUSED, coordinator.cancelTimer())
+        assertTrue(coordinator.outcome > executed)
+    }
+
+    /** YJ-119: Stop of the voice loop clears the transient content. The timer is not transient content. */
+    @Test fun clearDropsTheOutcomeAndKeepsTheTimer() {
+        val next = running(300)
+        val state = answered(next, "отмени таймер")
+        coordinator.observe(state)
+        val card = proposal()
+        val outcome = coordinator.outcome
+        coordinator.clear()
+        val view = coordinator.view()
+        assertNull(view.proposal)
+        assertNull(view.notice)
+        assertNull(view.clarification)
+        assertTrue(view.timer.running)
+        assertEquals("a clear is no outcome", outcome, coordinator.outcome)
+        assertEquals(Confirmation.STALE, coordinator.confirm(card.token))
+        // A repeated render of the same Session state does not bring the cleared answer back.
+        coordinator.observe(state)
+        coordinator.observe(state.copy())
+        assertNull(coordinator.view().proposal)
+        // The timer card stays usable.
+        assertEquals(Confirmation.EXECUTED, coordinator.cancelTimer())
+
+        coordinator.observe(answered(next + 1, "таймер на 5 минут", CommandResult.Reply("Уточни время.")))
+        assertEquals("Уточни время.", coordinator.view().clarification)
+        coordinator.clear()
+        assertNull(coordinator.view().clarification)
+        // A new run is evaluated as before.
+        coordinator.observe(answered(next + 2, "который час"))
+        assertEquals(CommandNotice.CurrentTime(clocks.wall), coordinator.view().notice)
+    }
+
+    @Test fun aClearDuringAHoldKeepsTheHold() {
+        coordinator.observe(answered(1, "таймер на 5 минут"))
+        val token = proposal().token
+        val hold = coordinator.holdActions()
+        coordinator.clear()
+        assertTrue(coordinator.actionsHeld)
+        assertEquals(Confirmation.INACTIVE, coordinator.confirm(token))
+        hold.close()
+        assertEquals(Confirmation.STALE, coordinator.confirm(token))
+        assertEquals(TimerState.Idle, coordinator.view().timer.state)
+    }
+
+    /** YJ-119: a reply playback that could not confirm its release fails closed also without a blocked Session state. */
+    @Test fun aReleaseFailureOutsideSessionFailsClosed() {
+        val next = running(300)
+        coordinator.observe(answered(next, "отмени таймер"))
+        val token = proposal().token
+        clocks.mono += 10_000
+        coordinator.releaseFailed()
+        val stopped = TimerState.Cancelled(300, TimerStop.RELEASE_FAILED, 290_000)
+        val view = coordinator.view()
+        assertEquals(stopped, view.timer.state)
+        assertNull(view.proposal)
+        assertNull(view.notice)
+        assertEquals(Confirmation.INACTIVE, coordinator.cancelTimer())
+        assertEquals(Confirmation.STALE, coordinator.confirm(token))
+
+        // Sticky: an idle Session state without a failed release admits nothing, and a new answer shows nothing.
+        coordinator.observe(State(result = Result.READY, id = next + 1))
+        assertEquals(Confirmation.INACTIVE, coordinator.cancelTimer())
+        coordinator.observe(answered(next + 2, "таймер на 5 минут"))
+        assertNull(coordinator.view().proposal)
+        assertNull(coordinator.view().notice)
+
+        // The blocked Session state that follows through the shared gate changes nothing more.
+        clocks.mono += 1_000
+        coordinator.observe(State(result = Result.RELEASE_FAILED, id = next + 2, blocked = true))
+        coordinator.releaseFailed()
+        assertEquals(stopped, coordinator.view().timer.state)
+    }
+
     @Test fun texts() {
         val durations = mapOf(
             1 to "1 секунда", 2 to "2 секунды", 5 to "5 секунд", 11 to "11 секунд", 21 to "21 секунда",

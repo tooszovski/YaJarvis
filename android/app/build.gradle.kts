@@ -16,8 +16,8 @@ android {
         minSdk = 30
         applicationId = "local.yajarvis.kotlin"
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4"
+        versionCode = 5
+        versionName = "0.5"
     }
     buildFeatures {
         compose = true
@@ -42,6 +42,9 @@ dependencies {
     implementation(project(":audio"))
     implementation(project(":native-integration"))
     implementation(project(":panel"))
+    // Read-only offline status of the remote features (YJ-094). Pure JVM contracts: the app creates no coordinator,
+    // no transport and no credential store, and adds no permission.
+    implementation(project(":remote-contract"))
     // Offline Vosk. Any app build needs the pinned model archive (speech/INTEGRATION.md).
     implementation(project(":speech"))
     implementation("androidx.activity:activity-compose:1.10.1")

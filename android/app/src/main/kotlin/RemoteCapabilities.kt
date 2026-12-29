@@ -3,7 +3,6 @@ package local.yajarvis.kotlin.app
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -13,13 +12,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -60,16 +56,14 @@ internal fun RemoteCapabilitiesScreen(
     registry: ModelRegistry = ModelRegistry.REVIEWED
 ) {
     BackHandler(onBack = onBack)
-    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF68E3C6))) {
-        Surface(Modifier.fillMaxSize(), color = Color(0xFF102231)) {
-            Column(
-                Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                RemoteCapabilitiesCard(scenario, aiBinding, registry)
-                OutlinedButton(onBack, Modifier.heightIn(min = 56.dp)) { Text("Назад") }
-            }
+    YaJarvisTheme {
+        Column(
+            Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            RemoteCapabilitiesCard(scenario, aiBinding, registry)
+            OutlinedButton(onBack, Modifier.heightIn(min = 56.dp)) { Text("Назад") }
         }
     }
 }

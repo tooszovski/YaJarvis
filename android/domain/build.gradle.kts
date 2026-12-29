@@ -16,4 +16,8 @@ tasks.test {
     val ttsAdapter = rootProject.file("audio/src/main/kotlin/AndroidTts.kt")
     inputs.file(ttsAdapter).withPropertyName("ttsAdapterSource").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("yajarvis.ttsAdapterSource", ttsAdapter.path)
+    // AppThemeSourceTest reads the Compose sources of app (palette and contrast contract, YJ-130).
+    val appSources = rootProject.file("app/src/main/kotlin")
+    inputs.dir(appSources).withPropertyName("appSources").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("yajarvis.appSources", appSources.path)
 }

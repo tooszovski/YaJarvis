@@ -1,7 +1,8 @@
 package local.yajarvis.session
 
 /**
- * MIC and TONE are the manual probes. SPEECH is one manual capture, decode and clarification. TEXT clarifies typed text.
+ * MIC and TONE are the manual probes. SPEECH is one manual capture, decode and clarification, under the strict
+ * recording health of [AudioRunner]. TEXT clarifies typed text.
  * TTS_CHECK reads the declared voices of the default engine without sound. TTS_PLAY checks again and speaks one fixed phrase.
  */
 enum class Operation { MIC, TONE, SPEECH, TEXT, TTS_CHECK, TTS_PLAY }
@@ -11,7 +12,16 @@ enum class Phase { PREPARING, CAPTURING, DECODING, CLARIFYING, RELEASING }
 
 enum class Stop { USER, BACK, PAUSE, BACKGROUND, WINDOW, FOCUS, PERMISSION, DESTROY }
 enum class Result {
-    READY, DENIED, STOPPED, SIGNAL, ZERO_PCM, NO_DATA, TONE_END, NO_FOCUS, ERROR, RELEASE_FAILED,
+    READY, DENIED, STOPPED, SIGNAL,
+    /** Every captured sample was zero. Zeros alone are not a proof of a mute; only a platform report names one. */
+    ZERO_PCM,
+    NO_DATA, TONE_END, NO_FOCUS,
+    /**
+     * A platform or recorder failure. For SPEECH also a refusal by the strict recording health: screen off, system
+     * mute, silenced client, route change, or a health that is not known ([RecordingIssue]). That capture never resumes.
+     */
+    ERROR,
+    RELEASE_FAILED,
     /** The Rust core answered. [State.answer] holds the accepted text and the [CommandResult]. */
     ANSWER,
     /** The decoder found no speech. Typed input stays available. */

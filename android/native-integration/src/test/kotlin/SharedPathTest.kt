@@ -10,6 +10,7 @@ import local.yajarvis.session.CommandResult
 import local.yajarvis.session.Completion
 import local.yajarvis.session.Microphone
 import local.yajarvis.session.Operation
+import local.yajarvis.session.RecordingIssue
 import local.yajarvis.session.Release
 import local.yajarvis.session.ReleaseGate
 import local.yajarvis.session.Request
@@ -34,6 +35,8 @@ class SharedPathTest {
     private val device = object : AudioDevice {
         private var clock = 0L
         override fun permitted() = true
+        /** A healthy platform: screen on, no system mute. */
+        override fun preflight(): RecordingIssue? = null
         override fun focus(lost: () -> Unit): Release? = Release {}
         override fun microphone(): Microphone = object : Microphone {
             override val ready = true
@@ -43,6 +46,8 @@ class SharedPathTest {
                 clock += 100
                 return buffer.size
             }
+            /** A known, healthy recording. */
+            override fun issue(): RecordingIssue? = null
             override fun stop() = Unit
             override fun release() = Unit
         }

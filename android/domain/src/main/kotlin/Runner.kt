@@ -21,8 +21,15 @@ interface Microphone {
     /** Returns false if the platform did not create a usable recorder. */
     val ready: Boolean
     fun start(): Boolean
-    /** Non-blocking read. Returns the sample count or a negative error. */
+    /** Non-blocking read of at most [buffer].size samples. Returns the sample count or a negative error. */
     fun read(buffer: ShortArray): Int
+    /**
+     * The platform health of this recording, or null while it is known and good. A SPEECH capture polls it once
+     * after the start, before the first read, and then after each read; the MIC probe does not call it. Polling only:
+     * it never names a mute from zero PCM. The default is [RecordingIssue.UNKNOWN], so a recorder without platform
+     * health never captures a command.
+     */
+    fun issue(): RecordingIssue? = RecordingIssue.UNKNOWN
     fun stop()
     fun release()
 }
@@ -36,6 +43,13 @@ interface Beeper {
 /** Platform calls. Every call may block. [AudioRunner] calls them only on its worker. */
 interface AudioDevice {
     fun permitted(): Boolean
+    /**
+     * A platform condition that forbids a command capture now (screen off, system microphone mute), or null.
+     * A SPEECH run checks it before the focus, before the recorder opens, and after the recorder exists, immediately
+     * before the start. The default is [RecordingIssue.UNKNOWN], so a device without this check never opens a
+     * recorder for a command.
+     */
+    fun preflight(): RecordingIssue? = RecordingIssue.UNKNOWN
     /** Requests transient focus. Returns null if denied. [lost] may run on any thread. */
     fun focus(lost: () -> Unit): Release?
     /** Returns null if the platform reports no usable buffer size. */
@@ -192,6 +206,28 @@ internal class Owned {
  * within [captureMillis], then stop and release the recorder, then decode with [speech], then clear
  * the PCM, then clarify with [clarifier], then release the focus. Capture and decode never overlap.
  * A cancellation does not interrupt a native call in progress; its late result is dropped.
+ *
+ * SPEECH recording health (strict): the permission and [AudioDevice.preflight] run before the focus, before the
+ * recorder opens, and again after the recorder exists, immediately before the start. So a mute, a screen-off or a
+ * permission loss during the creation starts no recording.
+ *
+ * SPEECH sample boundary: the platform gives no proof of which buffered samples it captured before a valid health
+ * report, and this run never discards samples to make one. So there is no settle wait: the first [Microphone.issue]
+ * after the start must report a known, good health ([RecordingIssue.UNKNOWN] is a refusal) and must return before
+ * [firstHealthMillis] after the start call. Otherwise the capture ends before any read. Then one poll follows each
+ * read: the health call, then the permission. Any issue ends the capture with [Result.ERROR]; a permission loss,
+ * also one that a poll with an issue finds, ends it with [Result.DENIED]. Such a capture never resumes, reaches no
+ * decode, and its PCM is zero-filled. Each decoded sample was read after a healthy poll and before a healthy poll.
+ * Only the samples captured between the start call and the first poll have no earlier poll; that interval is
+ * shorter than [firstHealthMillis], and the preflight immediately before the start covers screen and mute for it.
+ *
+ * SPEECH software bounds, on the clock of [AudioDevice.now]: the window starts immediately before the start call and
+ * lasts [captureMillis]. A read starts only after a healthy poll that returned inside the window; a late healthy
+ * answer authorizes no read. Each read asks for at most the remaining capacity of [SPEECH_SAMPLES]. A read that
+ * returns at or after the window end is discarded. The cancellation is checked before and after each health call
+ * and each read. These bounds limit which samples reach decode. They do not limit how long the microphone is open:
+ * a platform call that blocks keeps the recorder open until it returns, and stop and release take their own time.
+ * That lifetime is a device measurement and no claim of this class.
  * TEXT: validate and clarify on the worker with the same [clarifier]. TEXT holds no audio resource.
  *
  * TTS_CHECK and TTS_PLAY: one new instance of the default engine of [tts] per run, under the same gate and worker.
@@ -222,9 +258,17 @@ class AudioRunner(
     private val watchdog: ((Long, Runnable) -> AutoCloseable)? = null,
     private val ttsInitMillis: Long = TTS_INIT_MILLIS,
     private val ttsPlayMillis: Long = TTS_PLAY_MILLIS,
-    private val ttsReleaseMillis: Long = TTS_RELEASE_MILLIS
+    private val ttsReleaseMillis: Long = TTS_RELEASE_MILLIS,
+    /** The first health answer must return before this time after the start call. Capped at [captureMillis]. */
+    private val firstHealthMillis: Long = FIRST_HEALTH_MILLIS
 ) : ForegroundAudio {
     private var current: Run? = null
+
+    /**
+     * Allocates the PCM buffer of one SPEECH run. A test seam only: tests keep a reference to check that the buffer
+     * is zero on every exit. Set it before [start]; the worker reads it after the hand-off.
+     */
+    @Volatile internal var pcmBuffer: (Int) -> ShortArray = { ShortArray(it) }
 
     private class Run(val request: Request, val progress: (Phase) -> Unit, val report: (Completion) -> Unit) {
         private val stop = AtomicReference<Result?>(null)
@@ -553,12 +597,16 @@ class AudioRunner(
             }
         }
         if (!device.permitted()) return Outcome(Result.DENIED)
+        // Screen off, system mute or an unknown state: no focus and no recorder. The same result as [UNHEALTHY].
+        if (device.preflight() != null) return Outcome(Result.ERROR)
         run.ensureActive()
         // The focus stays through decode and clarification, so a focus loss cancels either phase.
         val focus = device.focus { run.cancel(Result.NO_FOCUS) } ?: return Outcome(Result.NO_FOCUS)
         owned.add(focus)
         val recorder = owned.depth
-        val pcm = ShortArray(SPEECH_SAMPLES)
+        val pcm = pcmBuffer(SPEECH_SAMPLES)
+        // A buffer of another size would break the sample cap. Fail closed.
+        check(pcm.size == SPEECH_SAMPLES)
         try {
             run.phase(Phase.CAPTURING)
             val meter = Meter()
@@ -599,39 +647,65 @@ class AudioRunner(
     }
 
     /**
-     * Copies at most [pcm].size samples into [pcm] until the cap, the deadline, or a stop condition.
-     * Returns the sample count, or a negative index into [CAPTURE_FAILURES].
+     * Copies at most [pcm].size samples into [pcm] until the cap, the window end, or a stop condition.
+     * Returns the sample count, or a negative index into [CAPTURE_FAILURES]. The sample boundary and the software
+     * bounds are in the class comment.
      */
     private fun capture(run: Run, owned: Owned, pcm: ShortArray, meter: Meter): Int {
         if (!device.permitted()) return DENIED
+        // The focus request can block. Check the platform again immediately before the recorder opens.
+        if (device.preflight() != null) return UNHEALTHY
         run.ensureActive()
         val input = device.microphone() ?: return FAILED
         owned.add(Release(input::release))
         if (!input.ready) return FAILED
+        // The recorder creation can block. Check everything again: a change during it starts no recording.
         if (!device.permitted()) return DENIED
-        run.ensureActive()
+        if (device.preflight() != null) return UNHEALTHY
         owned.add(Release(input::stop))
-        if (!input.start()) return FAILED
+        // The window starts before the start call, so a slow start uses up the window and never extends it.
+        val begin = device.now()
+        val until = begin + captureMillis
+        val firstBy = begin + minOf(firstHealthMillis, captureMillis)
         run.ensureActive()
-        val until = device.now() + captureMillis
-        val scratch = ShortArray(SCRATCH_SAMPLES)
+        if (!input.start()) return FAILED
+        var scratch = ShortArray(SCRATCH_SAMPLES)
         var count = 0
+        var first = true
         try {
-            while (count < pcm.size && device.now() < until) {
-                if (!device.permitted()) return DENIED
+            while (true) {
+                // One poll. It confirms the chunk before it and is the only way to admit the next read.
                 run.ensureActive()
-                // The permission check can block. Check the deadline again immediately before the read.
-                if (device.now() >= until) break
+                if (first && device.now() >= firstBy) return UNHEALTHY
+                val issue = input.issue()
+                run.ensureActive()
+                // A permission loss counts first, also when the health call found an issue.
+                if (!device.permitted()) return DENIED
+                // Also the first UNKNOWN: no wait for a later healthy answer. See the sample boundary.
+                if (issue != null) return UNHEALTHY
+                run.ensureActive()
+                val now = device.now()
+                if (first && now >= firstBy) return UNHEALTHY
+                first = false
+                // A late healthy answer authorizes no read.
+                if (count >= pcm.size || now >= until) return count
+                val room = pcm.size - count
+                if (room < scratch.size) {
+                    // Ask for no more than the remaining capacity.
+                    scratch.fill(0)
+                    scratch = ShortArray(room)
+                }
                 val read = input.read(scratch)
+                run.ensureActive()
                 if (read < 0 || read > scratch.size) return FAILED
-                val accepted = minOf(read, pcm.size - count)
-                scratch.copyInto(pcm, count, 0, accepted)
-                meter.accept(scratch, accepted)
-                count += accepted
+                // Discard a late chunk, then check terminal health and permission before returning earlier PCM.
+                if (device.now() >= until) continue
+                scratch.copyInto(pcm, count, 0, read)
+                meter.accept(scratch, read)
+                count += read
                 scratch.fill(0)
                 if (count < pcm.size && !run.pause(pollMillis)) throw Cancelled()
             }
-            return count
         } finally {
             scratch.fill(0)
         }
@@ -664,6 +738,9 @@ class AudioRunner(
         /** The recorder read buffer. A read count above it is a recorder failure. */
         const val SCRATCH_SAMPLES = 1024
 
+        /** The longest time from the recorder start call to the return of the first health answer. */
+        const val FIRST_HEALTH_MILLIS = 500L
+
         /** The budget of the engine init and the voice check. */
         const val TTS_INIT_MILLIS = 5_000L
 
@@ -678,6 +755,8 @@ class AudioRunner(
 
         private const val DENIED = -1
         private const val FAILED = -2
-        private val CAPTURE_FAILURES = arrayOf(Result.DENIED, Result.ERROR)
+        /** A recording health issue or an unknown health. [Result] has no own value for it yet; see [Result.ERROR]. */
+        private const val UNHEALTHY = -3
+        private val CAPTURE_FAILURES = arrayOf(Result.DENIED, Result.ERROR, Result.ERROR)
     }
 }

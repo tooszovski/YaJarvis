@@ -7,6 +7,7 @@ import local.yajarvis.session.Clarifier
 import local.yajarvis.session.CommandResult
 import local.yajarvis.session.Event
 import local.yajarvis.session.Microphone
+import local.yajarvis.session.RecordingIssue
 import local.yajarvis.session.Release
 import local.yajarvis.session.ReleaseGate
 import local.yajarvis.session.Result
@@ -38,6 +39,8 @@ class CommandRunnerPathTest {
         var failRelease = false
 
         override fun permitted() = true
+        /** A healthy platform: screen on, no system mute. */
+        override fun preflight(): RecordingIssue? = null
         override fun now() = clock
         override fun focus(lost: () -> Unit): Release =
             Release { if (failRelease) throw IllegalStateException("abandon") }
@@ -50,6 +53,8 @@ class CommandRunnerPathTest {
                 clock += 1_000
                 return count
             }
+            /** A known, healthy recording. */
+            override fun issue(): RecordingIssue? = null
             override fun stop() = Unit
             override fun release() = Unit
         }

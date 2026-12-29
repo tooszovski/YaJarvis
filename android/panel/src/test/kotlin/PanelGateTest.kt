@@ -86,6 +86,51 @@ class PanelGateTest {
     }
 
     @Test
+    fun openSettingsRefusesLikeTheWebViewGateAndCreatesNothing() {
+        val corrupt = PanelMemoryStore("garbage\n")
+        assertEquals(SettingsOpen.Refused(PanelRefusal.STORE_CORRUPT), PanelGate.openSettings(SettingsRepository(corrupt), one))
+        val unreadable = object : SettingsStore {
+            override fun read(): String? = throw java.io.IOException("read failure fixture")
+            override fun write(text: String): Boolean = throw AssertionError("no write expected")
+        }
+        assertEquals(SettingsOpen.Refused(PanelRefusal.STORE_UNREADABLE), PanelGate.openSettings(SettingsRepository(unreadable), one))
+        val empty = PanelMemoryStore()
+        assertEquals(SettingsOpen.Refused(PanelRefusal.NO_AVAILABLE_KEY), PanelGate.openSettings(SettingsRepository(empty), SettingsAvailability.NONE))
+        assertEquals("store refusal wins", SettingsOpen.Refused(PanelRefusal.STORE_CORRUPT), PanelGate.openSettings(SettingsRepository(corrupt), SettingsAvailability.NONE))
+        assertEquals(0, corrupt.writes)
+        assertEquals(0, empty.writes)
+        assertEquals("the corrupt file stays", "garbage\n", corrupt.text)
+    }
+
+    @Test
+    fun openSettingsCreatesOnlyAnIndependentSettingsSession() {
+        val store = PanelMemoryStore()
+        val repository = SettingsRepository(store)
+        val web = PanelGate.open(repository, one)
+        assertTrue(web.toString(), web is PanelOpen.Opened)
+        web as PanelOpen.Opened
+        val opened = PanelGate.openSettings(repository, one)
+        assertTrue(opened.toString(), opened is SettingsOpen.Opened)
+        opened as SettingsOpen.Opened
+        val read = opened.settings.read()
+        assertEquals(200, read.status)
+        assertEquals(web.api.stateJsonOrNull(), read.json)
+        assertEquals(200, opened.settings.update("{\"revision\":0,\"display.text_scale\":\"large\"}".toByteArray()).status)
+        val stale = web.bridge.onMessage("{\"type\":\"write\",\"id\":1,\"revision\":0,\"display.text_scale\":\"huge\"}")
+        assertTrue("one repository serializes both sessions", stale.startsWith("{\"type\":\"result\",\"id\":1,\"status\":409,"))
+        opened.settings.close()
+        assertTrue(opened.settings.isClosed)
+        assertFalse("closing the settings session leaves the WebView session open", web.api.isClosed)
+        assertEquals(200, web.api.intercept("GET", "${PanelApi.ORIGIN}/api/state").status)
+        val second = PanelGate.openSettings(repository, one) as SettingsOpen.Opened
+        web.bridge.close()
+        assertFalse("closing the WebView session leaves another settings session open", second.settings.isClosed)
+        assertEquals(200, second.settings.read().status)
+        second.settings.close()
+        assertEquals(1, store.writes)
+    }
+
+    @Test
     fun shippedAssetsPassThePreflight() {
         assertTrue(PanelGate.assetsReady())
     }

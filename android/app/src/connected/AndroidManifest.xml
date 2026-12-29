@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <!-- YJ-181 / C6: the overlay of the connected flavor (only with -Pyajarvis.connected=true). It adds exactly the
+         INTERNET permission, forbids cleartext traffic and sets the own label. No other permission, component,
+         query or networkSecurityConfig. app/panel_gate.py, ManifestPolicyTest and verify-apk check its exact shape. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:label="Джарвис · Сеть" android:usesCleartextTraffic="false" tools:replace="android:label">
+        <activity android:name=".MainActivity" android:label="Джарвис · Сеть" tools:replace="android:label"/>
+    </application>
+</manifest>

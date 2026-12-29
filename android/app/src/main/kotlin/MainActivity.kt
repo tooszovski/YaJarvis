@@ -180,6 +180,23 @@ class MainActivity : ComponentActivity() {
      */
     private val voiceLoop = VoiceLoop(commands, MonotonicClock { SystemClock.elapsedRealtime() })
 
+    /** YJ-181 / C6: what this Activity gives to [remote]. Main thread only; see RemoteFeatures.kt. */
+    private val remoteHost = object : RemoteFeaturesHost {
+        override fun remoteAdmitted(): Boolean = remoteEntryAdmitted()
+
+        override fun remoteChanged() {
+            if (destroyed) return
+            enforceSettings()
+            syncCommands()
+        }
+    }
+
+    /**
+     * YJ-181 / C6: the remote features of this build, selected at compile time (src/offline or src/connected). Created
+     * at construction, so before [session] and its first render. While it is busy, every local admission refuses.
+     */
+    private val remote: RemoteFeatures = remoteFeatures(remoteHost)
+
     /**
      * The binding of [voiceLoop] and its one reply runner on the process-wide audio worker and release gate. Created
      * in [onCreate] before [session], because the runner needs the main executor of this Activity.
@@ -227,7 +244,7 @@ class MainActivity : ComponentActivity() {
             settingsView = settingsRepository.current()
         }
 
-        override fun panelAdmitted(): Boolean = settingsAdmitted()
+        override fun panelAdmitted(): Boolean = remote.webPanel && settingsAdmitted()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -330,8 +347,8 @@ class MainActivity : ComponentActivity() {
                     PanelScreen(open, now, display) { closePanel(PanelEnd.USER) }
                 } else {
                     SettingsScreen(settingsView, WIRED_SETTINGS, settingsRepository.loadStatus,
-                        PanelGate.refusal(settingsRepository, WIRED_SETTINGS), settingsNotice, BuildConfig.VERSION_NAME,
-                        write = ::writeSetting, openPanel = ::openPanel, close = ::closeSettings)
+                        PanelGate.refusal(settingsRepository, WIRED_SETTINGS), remote.webPanel, settingsNotice,
+                        BuildConfig.VERSION_NAME, write = ::writeSetting, openPanel = ::openPanel, close = ::closeSettings)
                 }
                 return@setContent
             }
@@ -357,8 +374,8 @@ class MainActivity : ComponentActivity() {
 
     /** Navigation to the audio screen. It leaves the command screen: a local timer and a proposal end here. */
     private fun showAudio() {
-        // YJ-164: not while a voice capture or reply of this screen runs or still releases.
-        if (settingsScreen || voice.held) return
+        // YJ-164: not while a voice capture or reply of this screen runs or still releases. YJ-181: nor while remote is busy.
+        if (settingsScreen || voice.held || remote.busy) return
         command = ""
         dispatch(Event.Clear)
         audioScreen = true
@@ -374,20 +391,30 @@ class MainActivity : ComponentActivity() {
         syncCommands()
     }
 
-    /** The command screen is selected, resumed and focused, and no background probe is active. */
+    /**
+     * The command screen is selected, resumed and focused, and no background probe is active. YJ-181: a busy remote
+     * operation is not the command screen, so the coordinator and the voice loop leave while it holds.
+     */
     private fun commandScreenShown() =
         !destroyed && !audioScreen && !settingsScreen && resumed && focused && !probeState.active &&
-            !screenWakeState.active
+            !screenWakeState.active && !remote.busy
 
     /**
      * The settings admission, checked on each open, each native write, each panel open and each panel reply:
      * a resumed and focused Activity, not the audio screen, an idle session (no run, no release, no failed
      * release) and no background probe, active or unreleased. YJ-164: no voice capture or reply that runs, still
-     * releases or could not confirm its release; `Session` does not see a reply.
+     * releases or could not confirm its release; `Session` does not see a reply. YJ-181: no busy remote operation.
      */
     private fun settingsAdmitted() = !destroyed && visible() && focused && !audioScreen && state.idle &&
         !probeState.active && !probeState.blocked && !screenWakeState.active && !screenWakeState.blocked &&
-        !voice.held
+        !voice.held && !remote.busy
+
+    /**
+     * YJ-181 / C6: the admission of one remote entry, checked by [remote] on each enter. Only from the entered, idle
+     * command screen with the full settings admission, and never after an unconfirmed remote cleanup.
+     */
+    private fun remoteEntryAdmitted() =
+        commandScreenShown() && commandsEntered && settingsAdmitted() && !remote.blocked
 
     /**
      * An explicit tap on "Настройки". The command screen leaves the coordinator first, so a local timer and a
@@ -433,6 +460,11 @@ class MainActivity : ComponentActivity() {
     private fun openPanel() {
         if (!settingsScreen || panel != null) return
         if (!settingsAdmitted()) return closeSettings()
+        // YJ-181 / C6: the connected build refuses the panel before any WebView exists (F10); native settings stay.
+        if (!remote.webPanel) {
+            settingsNotice = WEB_PANEL_NOT_IN_BUILD
+            return
+        }
         when (val result = LocalPanel.open(this, settingsRepository, WIRED_SETTINGS, panelHost)) {
             is PanelOpen.Refused -> settingsNotice = panelOpenNotice(result.failure)
             is PanelOpen.Opened -> {
@@ -503,9 +535,9 @@ class MainActivity : ComponentActivity() {
      * Every command tap checks again, independent of the enabled state of its button: the screen is shown and
      * entered, the window has focus, and the last Session state admits an action (no run, no release, no failed
      * release). The coordinator then checks the token, the expiry and its own admission. YJ-164: also no held voice
-     * loop, independent of the action hold of the coordinator.
+     * loop, independent of the action hold of the coordinator. YJ-181: no busy remote operation.
      */
-    private fun commandAdmitted() = commandScreenShown() && commandsEntered && visible() && state.idle && !voice.held
+    private fun commandAdmitted() = commandScreenShown() && commandsEntered && visible() && state.idle && !voice.held && !remote.busy
 
     private fun confirmCommand(token: Long) {
         if (destroyed) return
@@ -527,7 +559,7 @@ class MainActivity : ComponentActivity() {
 
     /** Dry stage: the service and its notification, no microphone. Missing permissions are requested; a new tap is needed. */
     private fun startDry() {
-        if (!state.idle || voice.held) return
+        if (!state.idle || voice.held || remote.busy) return
         if (!allowed()) return request.launch(Manifest.permission.RECORD_AUDIO)
         if (!notificationsGranted()) return notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         val generation = probe.requestDry(visible(), allowed()) ?: return
@@ -541,7 +573,7 @@ class MainActivity : ComponentActivity() {
 
     /** A separate visible tap after the confirmation. The service opens the microphone only after its notification is posted. */
     private fun startCapture() {
-        if (!state.idle || voice.held) return
+        if (!state.idle || voice.held || remote.busy) return
         val generation = probe.requestCapture(visible(), allowed()) ?: return
         launchProbe(generation, BackgroundMicService.captureIntent(this, generation))
     }
@@ -558,7 +590,7 @@ class MainActivity : ComponentActivity() {
      * the gate is used; a new tap is needed. The gate is used once, also when the start then fails.
      */
     private fun startWake() {
-        if (!state.idle || voice.held) return
+        if (!state.idle || voice.held || remote.busy) return
         if (!allowed()) return request.launch(Manifest.permission.RECORD_AUDIO)
         if (!notificationsGranted()) return notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         val generation = probe.requestWake(visible(), allowed()) ?: return
@@ -572,7 +604,7 @@ class MainActivity : ComponentActivity() {
      * permission and no service: the check runs only while this screen is shown.
      */
     private fun startScreenWake() {
-        if (destroyed || !audioScreen || settingsScreen || !state.idle || probeState.active || voice.held) return
+        if (destroyed || !audioScreen || settingsScreen || !state.idle || probeState.active || voice.held || remote.busy) return
         if (!allowed()) return request.launch(Manifest.permission.RECORD_AUDIO)
         screenWake.start(visible() && focused, allowed())
     }
@@ -582,7 +614,7 @@ class MainActivity : ComponentActivity() {
      * its release; `Session` does not see that reply. A stop always passes.
      */
     private fun audioEvent(event: Event) {
-        if (voice.held && event !is Event.Interrupt) return
+        if ((voice.held || remote.busy) && event !is Event.Interrupt) return
         dispatch(event)
     }
 
@@ -603,6 +635,8 @@ class MainActivity : ComponentActivity() {
      * and a new process starts with a clear gate.
      */
     private fun closeProcess() {
+        // YJ-181: the remote features end first; nothing remote outlives the process close.
+        remote.close()
         // YJ-164: the voice loop leaves with its effect performed (the reply cancel), then closes.
         voice.close()
         // A local timer ends with the process; close it first, so nothing shows it as running.
@@ -618,7 +652,7 @@ class MainActivity : ComponentActivity() {
 
     /** A new edit removes the shown answer. YJ-164: it also ends the voice interaction and its follow-up. */
     private fun edit(text: String) {
-        if (!state.idle || settingsScreen || voice.held) return
+        if (!state.idle || settingsScreen || voice.held || remote.busy) return
         voice.edit()
         if (state.answer != null || state.result != Result.READY) dispatch(Event.Clear)
         command = text
@@ -629,7 +663,7 @@ class MainActivity : ComponentActivity() {
      * YJ-164: refused while a voice reply plays or releases; a typed command is never spoken.
      */
     private fun submit() {
-        if (!state.idle || settingsScreen || voice.held) return
+        if (!state.idle || settingsScreen || voice.held || remote.busy) return
         voice.edit()
         val text = command
         command = ""
@@ -714,6 +748,8 @@ class MainActivity : ComponentActivity() {
         }
         // YJ-150: any other window (shade, dialog, volume UI) ends the foreground wake check and drops a detection.
         screenWake.stop(ForegroundWakeStop.LEFT_SCREEN)
+        // YJ-181: any other window ends a remote operation, as it ends the settings.
+        remote.leave(RemoteLeave.WINDOW)
         // Any other window ends the settings and the panel; nothing of them is restored on return.
         closeSettings()
         // Any other window (shade, permission dialog, system UI) leaves the command screen first. YJ-164: a voice
@@ -729,6 +765,7 @@ class MainActivity : ComponentActivity() {
         // YJ-150: first, so no chunk after the pause reaches the recognizer.
         screenWake.stop(ForegroundWakeStop.LEFT_SCREEN)
         ticker.removeCallbacks(tick)
+        remote.leave(RemoteLeave.PAUSE)
         closeSettings()
         leaveCommands(Stop.PAUSE)
         probe.leaving()
@@ -745,6 +782,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         screenWake.stop(ForegroundWakeStop.LEFT_SCREEN)
+        remote.leave(RemoteLeave.BACKGROUND)
         closeSettings()
         leaveCommands(Stop.BACKGROUND)
         probe.leaving()
@@ -764,6 +802,8 @@ class MainActivity : ComponentActivity() {
 
     /** Scoped teardown: this Activity closes its own session and its own probe listener, never the process-wide probe. */
     override fun onDestroy() {
+        // YJ-181: terminal for the remote features of this instance; a recreated Activity creates its own, not entered.
+        remote.close()
         // The panel and its WebView end first; a recreated Activity starts without settings or panel.
         closeSettings()
         // YJ-164: the voice loop leaves with its effect performed (the reply cancel), then closes, before the

@@ -1,10 +1,15 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+# Usage: ./verify-apk offline | connected | --self-test
+# The variant is explicit (YJ-181 / C6), so one variant is never checked against the artifact of the other:
+#   offline    app/build/outputs/apk/catalog/app-catalog.apk (the default build), the unchanged 0.6 policy;
+#   connected  app/build/outputs/apk/connected/catalog/app-connected-catalog.apk (-Pyajarvis.connected=true):
+#              the same checks, plus exactly INTERNET, usesCleartextTraffic false, the .connected ID and own label.
 # The component policy of the merged manifest (aapt dump xmltree). Each call first runs synthetic red and
-# green cases of the parser; "--self-test" runs only those cases and needs no SDK and no APK.
+# green cases of the parser for both variants; "--self-test" runs only those cases and needs no SDK and no APK.
 manifest_policy() {
-python3 -I - "$1" <<'PY'
+python3 -I - "$1" "$2" <<'PY'
 import re
 import sys
 from pathlib import Path
@@ -16,6 +21,10 @@ STARTUP = 'androidx.startup.InitializationProvider'
 SERVICE_ATTRIBUTES = {'android:name', 'android:exported', 'android:foregroundServiceType'}
 FALSE = '(type 0x12)0x0'
 MICROPHONE = '(type 0x11)0x80'
+# YJ-181 / C6: the network attributes of the application element. Offline: neither attribute. Connected: exactly
+# usesCleartextTraffic false and no networkSecurityConfig.
+CLEARTEXT = 'android:usesCleartextTraffic'
+NETWORK_CONFIG = 'android:networkSecurityConfig'
 # The TTS diagnostic binds the default engine; target 35 needs exactly this one package visibility query.
 TTS_QUERY = 'android.intent.action.TTS_SERVICE'
 
@@ -89,8 +98,24 @@ def queries_policy(elements):
     return problems
 
 
-def policy(text):
+def network_policy(elements, variant):
+    applications = [element for element in elements if element['tag'] == 'application']
+    if len(applications) != 1:
+        return [f'Expected exactly one application element, found {len(applications)}']
+    attributes = applications[0]['attributes']
+    problems = []
+    if NETWORK_CONFIG in attributes:
+        problems.append('The application has a networkSecurityConfig')
+    if variant == 'offline' and CLEARTEXT in attributes:
+        problems.append('The offline application sets usesCleartextTraffic')
+    if variant == 'connected' and attributes.get(CLEARTEXT) != FALSE:
+        problems.append('The connected application must set usesCleartextTraffic to false')
+    return problems
+
+
+def policy(text, variant):
     elements, problems = parse(text)
+    problems += network_policy(elements, variant)
     problems += queries_policy(elements)
     tags = [element['tag'] for element in elements]
     for tag in ('receiver', 'activity-alias'):
@@ -194,25 +219,66 @@ RED = {
     'queries attribute': GREEN.replace('    E: queries (line=8)\n', '    E: queries (line=8)\n      A: android:x="y"\n'),
     'queries in application': GREEN.replace(QUERIES, '').replace(APPLICATION, APPLICATION + NESTED_QUERIES),
 }
-if policy(GREEN):
-    sys.exit('Verifier self-test: the green manifest fails: ' + '; '.join(policy(GREEN)))
-for case, text in RED.items():
-    if text == GREEN or not policy(text):
-        sys.exit('Verifier self-test: the red case passes: ' + case)
+CLEARTEXT_FALSE = '      A: android:usesCleartextTraffic(0x010104ec)=(type 0x12)0x0\n'
+LABEL = '      A: android:label(0x01010001)="x" (Raw: "x")\n'
+NETWORK_CONFIG_LINE = '      A: android:networkSecurityConfig(0x01010527)=@0x7f0f0000\n'
+GREEN_CONNECTED = GREEN.replace(LABEL, LABEL + CLEARTEXT_FALSE)
+# Each offline red case is also red with the connected network attributes: the component policy is the same.
+RED_CONNECTED = {case: text.replace(LABEL, LABEL + CLEARTEXT_FALSE) for case, text in RED.items()}
+RED_CONNECTED.update({
+    'no cleartext attribute': GREEN,
+    'cleartext true': GREEN.replace(LABEL, LABEL + CLEARTEXT_FALSE.replace('0x0\n', '0xffffffff\n')),
+    'network security config': GREEN_CONNECTED.replace(LABEL, LABEL + NETWORK_CONFIG_LINE),
+    'second application': GREEN_CONNECTED + APPLICATION,
+})
+RED_OFFLINE = dict(RED, **{
+    'offline cleartext attribute': GREEN_CONNECTED,
+    'offline network security config': GREEN.replace(LABEL, LABEL + NETWORK_CONFIG_LINE),
+})
+for variant, green, red in (('offline', GREEN, RED_OFFLINE), ('connected', GREEN_CONNECTED, RED_CONNECTED)):
+    if policy(green, variant):
+        sys.exit(f'Verifier self-test: the {variant} green manifest fails: ' + '; '.join(policy(green, variant)))
+    for case, text in red.items():
+        if text == green or not policy(text, variant):
+            sys.exit(f'Verifier self-test: the {variant} red case passes: ' + case)
 if sys.argv[1] == '--self-test':
-    print(f'manifest policy self-test: 1 green, {len(RED)} red cases')
+    print(f'manifest policy self-test: offline 1 green, {len(RED_OFFLINE)} red cases; '
+          f'connected 1 green, {len(RED_CONNECTED)} red cases')
     sys.exit(0)
-problems = policy(Path(sys.argv[1]).read_text())
+if sys.argv[2] not in ('offline', 'connected'):
+    sys.exit('Unknown variant ' + sys.argv[2])
+problems = policy(Path(sys.argv[1]).read_text(), sys.argv[2])
 if problems:
     sys.exit('\n'.join(problems))
 PY
 }
-if [ "${1:-}" = --self-test ]; then
-  manifest_policy --self-test
-  exit 0
-fi
+usage() {
+  echo "usage: ./verify-apk offline | connected | --self-test" >&2
+  exit 2
+}
+test $# = 1 || usage
+case "$1" in
+  --self-test)
+    manifest_policy --self-test -
+    python3 -I app/dex_gate.py --self-test
+    exit 0
+    ;;
+  offline)
+    variant=offline
+    apk=app/build/outputs/apk/catalog/app-catalog.apk
+    package=local.yajarvis.kotlin
+    label='Джарвис · Аудио'
+    ;;
+  connected)
+    variant=connected
+    apk=app/build/outputs/apk/connected/catalog/app-connected-catalog.apk
+    package=local.yajarvis.kotlin.connected
+    label='Джарвис · Сеть'
+    ;;
+  *) usage ;;
+esac
+echo "verify-apk: variant $variant, $apk"
 b="${ANDROID_HOME:?Set ANDROID_HOME}/build-tools/35.0.0"
-apk=app/build/outputs/apk/catalog/app-catalog.apk
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/verify-apk.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 # Re-validate the own-source native bundle against the reviewed lock, as the build does (speech/INTEGRATION.md).
@@ -244,34 +310,47 @@ PYTHONDONTWRITEBYTECODE=1 python3 -I app/reply_bank_apk.py "$apk" .
 "$b/zipalign" -c -P 16 4 "$apk"
 "$b/aapt" dump badging "$apk" > "$tmp/badging"
 "$b/aapt" dump xmltree "$apk" AndroidManifest.xml > "$tmp/manifest"
-# Version 0.6: offline local voice reply bank, foreground wake diagnostic and native settings.
-grep -F "package: name='local.yajarvis.kotlin' versionCode='6' versionName='0.6'" "$tmp/badging"
-# Exact app label of 0.6 (project ЯДжарвис). The previous label must not stay in the badging or the manifest.
-grep -Fx "application-label:'Джарвис · Аудио'" "$tmp/badging"
-grep -F "application: label='Джарвис · Аудио' icon=" "$tmp/badging"
+# Version 0.6: offline local voice reply bank, foreground wake diagnostic and native settings. The connected
+# variant has the same version and the application ID suffix .connected, so both can be installed side by side.
+grep -F "package: name='$package' versionCode='6' versionName='0.6'" "$tmp/badging"
+# Exact app label of 0.6 (project ЯДжарвис) for each variant. The previous label must not stay in the badging or
+# the manifest, and the label of the other variant must not appear.
+grep -Fx "application-label:'$label'" "$tmp/badging"
+grep -F "application: label='$label' icon=" "$tmp/badging"
 if grep -F 'Ярвис' "$tmp/badging" "$tmp/manifest"; then echo "Previous app label in the APK" >&2; exit 1; fi
+case "$variant" in
+  offline) other='Джарвис · Сеть' ;;
+  connected) other='Джарвис · Аудио' ;;
+esac
+if grep -F "$other" "$tmp/badging" "$tmp/manifest"; then echo "Label of the other variant in the APK" >&2; exit 1; fi
 grep -Fx "sdkVersion:'30'" "$tmp/badging"
 grep -Fx "targetSdkVersion:'35'" "$tmp/badging"
 grep -F "launchable-activity: name='local.yajarvis.kotlin.app.MainActivity'" "$tmp/badging"
-# Exact permission allowlist: the microphone, and the visible microphone foreground service of the probe.
+# Exact permission allowlist: the microphone, and the visible microphone foreground service of the probe. The
+# connected variant adds exactly INTERNET and nothing else (no network or Wi-Fi state).
 permissions=$(grep '^uses-permission' "$tmp/badging" | LC_ALL=C sort)
-expected=$(printf '%s\n' \
-  "uses-permission: name='android.permission.FOREGROUND_SERVICE'" \
-  "uses-permission: name='android.permission.FOREGROUND_SERVICE_MICROPHONE'" \
-  "uses-permission: name='android.permission.POST_NOTIFICATIONS'" \
-  "uses-permission: name='android.permission.RECORD_AUDIO'" | LC_ALL=C sort)
+expected=$( {
+  printf '%s\n' \
+    "uses-permission: name='android.permission.FOREGROUND_SERVICE'" \
+    "uses-permission: name='android.permission.FOREGROUND_SERVICE_MICROPHONE'" \
+    "uses-permission: name='android.permission.POST_NOTIFICATIONS'" \
+    "uses-permission: name='android.permission.RECORD_AUDIO'"
+  if [ "$variant" = connected ]; then printf '%s\n' "uses-permission: name='android.permission.INTERNET'"; fi
+} | LC_ALL=C sort)
 test "$permissions" = "$expected" || { echo "Unexpected permission set: $permissions" >&2; exit 1; }
 if grep -E 'E: receiver|android:debuggable|E: uses-permission-sdk' "$tmp/manifest"; then exit 1; fi
 # Exactly one service: the unexported microphone foreground service of the background probe, with exactly
 # name, exported and foregroundServiceType and no child element. Exactly one activity; no receiver or
 # activity-alias; providers only the unexported AndroidX startup provider. Exactly one queries element with one
 # intent and one action TTS_SERVICE, nothing else (the permission allowlist above already rejects
-# QUERY_ALL_PACKAGES and INTERNET).
-manifest_policy "$tmp/manifest"
+# QUERY_ALL_PACKAGES, and INTERNET in the offline variant). No networkSecurityConfig; usesCleartextTraffic absent in
+# the offline variant and exactly false in the connected variant.
+manifest_policy "$tmp/manifest" "$variant"
 icon=$(sed -n "s/^application-icon-160:'\(.*\)'/\1/p" "$tmp/badging")
 "$b/aapt" dump xmltree "$apk" "$icon" > "$tmp/icon"
 grep 'E: vector' "$tmp/icon"
-python3 -I - "$apk" core/target/jni/arm64-v8a/liblocal_command.so speech/model/vosk-model-small-ru-0.22.lock "$tmp" <<'PY'
+python3 -I - "$apk" core/target/jni/arm64-v8a/liblocal_command.so speech/model/vosk-model-small-ru-0.22.lock "$tmp" \
+  "$variant" <<'PY'
 from pathlib import Path
 from zipfile import ZipFile
 from hashlib import sha256
@@ -280,6 +359,9 @@ apk = Path(sys.argv[1])
 core = Path(sys.argv[2]).read_bytes()
 lock = Path(sys.argv[3]).read_text().splitlines()
 staged = Path(sys.argv[4])
+variant = sys.argv[5]
+if variant not in ('offline', 'connected'):
+    sys.exit('Unknown variant ' + variant)
 vosk_native = (staged / 'vosk-jni/arm64-v8a/libvosk.so').read_bytes()
 vosk_assets = {'assets/' + p.relative_to(staged / 'vosk-assets').as_posix(): p.read_bytes()
                for p in (staged / 'vosk-assets').rglob('*') if p.is_file()}
@@ -342,6 +424,11 @@ with ZipFile(apk) as app:
     # org.vosk.android exists only in the Maven AAR; the source build stages org.vosk only.
     if any(b'Lorg/vosk/android/' in d for d in dex):
         sys.exit('Maven Vosk class in the APK')
+    sys.path.insert(0, str(Path('app').resolve()))
+    from dex_gate import dex_problems
+    problems = dex_problems(dex, variant)
+    if problems:
+        sys.exit('; '.join(problems))
     # The own-source native notices and receipt, byte for byte, and nothing else under vosk-native.
     if {n: app.read(n) for n in app.namelist() if n.startswith('assets/vosk-native/')} != vosk_assets:
         sys.exit('Vosk native notices differ from the verified bundle')
@@ -397,6 +484,7 @@ with ZipFile(apk) as app:
         if not aligns or any(a != 16384 for a in aligns):
             sys.exit(f'{name} arm64-v8a is not ELF64 AArch64 with 16 KiB PT_LOAD alignment')
         print(f'{name} arm64-v8a PT_LOAD alignment', sorted(set(aligns)))
+print('variant', variant)
 print('APK bytes', apk.stat().st_size)
 print(sha256(apk.read_bytes()).hexdigest(), apk)
 PY

@@ -14,7 +14,11 @@ import org.junit.Test
  *  1. the `YaJarvisColors` darkColorScheme role mappings (background/surface/cards/on-roles);
  *  2. the executable `MaterialTheme(colorScheme = YaJarvisColors)` call in `YaJarvisTheme`;
  *  3. the root `Surface` mapping (`background` color, `onBackground` content color) inside that call;
- *  4. the WCAG contrast of every (content role, container role) pair, computed from the mapping, not from names.
+ *  4. the WCAG contrast of every (content role, container role) pair, computed from the mapping, not from names;
+ *  5. YJ-140: the one text scale. `YaJarvisTheme(display, content)` wraps the MaterialTheme call in one
+ *     CompositionLocalProvider of LocalDensity, whose font scale is the unscaled system font scale multiplied once
+ *     by `DisplayPreferences.fontScale`. No Typography copy and no style scaling exist (no second path), and every
+ *     screen passes the display of the current snapshot (`everyScreenUsesTheOneThemeTextScale`).
  *
  * Limits: this is a source check, not a Compose run. It does not see runtime overrides in screens (the screen scan
  * only rejects own schemes, `MaterialTheme(` and `Color(0x`), disabled-state alpha, or WebView content.
@@ -147,6 +151,43 @@ class AppThemeSourceTest {
         val surfaceLambda = if (surfaceLambdaOpen < 0) null else balanced(body, surfaceLambdaOpen, '{', '}')
         if (surfaceLambda == null || !Regex("""\bcontent\(\)""").containsMatchIn(surfaceLambda)) out += "the Surface lambda must call content()"
 
+        // 5. YJ-140: one text scale for every screen. The theme takes the display of the snapshot and multiplies
+        //    the unscaled system font scale once, through LocalDensity, around the MaterialTheme call.
+        val params = squash(balanced(code, functions[0].range.last, '(', ')').orEmpty())
+        if (params != "display: DisplayPreferences, content: @Composable () -> Unit") out += "YaJarvisTheme must take (display: DisplayPreferences, content), is: $params"
+        val flatBody = squash(body)
+        if (!flatBody.contains("val system = LocalSystemDensity.current ?: LocalDensity.current")) out += "the base density must be the unscaled system density (LocalSystemDensity, then LocalDensity)"
+        if (!flatBody.contains("val density = remember(system, display.textScale) { readableDensity(system, display) }")) out += "the theme density must be readableDensity(system, display)"
+        val providers = Regex("""\bCompositionLocalProvider\(""").findAll(body).toList()
+        if (providers.size != 1) {
+            out += "YaJarvisTheme must call CompositionLocalProvider( once, found ${providers.size}"
+        } else {
+            val providerOpen = providers[0].range.last
+            val providerArgs = balanced(body, providerOpen, '(', ')')
+            if (providerArgs == null) {
+                out += "CompositionLocalProvider( is not closed"
+            } else {
+                if (squash(providerArgs) != "LocalSystemDensity provides system, LocalDensity provides density") out += "the text scale provider must provide only LocalSystemDensity and LocalDensity: ${squash(providerArgs)}"
+                val providerLambdaOpen = body.indexOf('{', providerOpen + providerArgs.length + 1)
+                val providerLambda = if (providerLambdaOpen < 0) null else balanced(body, providerLambdaOpen, '{', '}')
+                if (providerLambda == null || themeOpen !in providerLambdaOpen..(providerLambdaOpen + providerLambda.length)) out += "MaterialTheme( is not inside the text scale provider"
+            }
+        }
+        val flatCode = squash(code)
+        val readable = Regex("""\bfun readableDensity\(system: Density, display: DisplayPreferences\): Density \{""").find(flatCode)
+        if (readable == null) {
+            out += "fun readableDensity(system: Density, display: DisplayPreferences): Density is missing"
+        } else {
+            val readableBody = balanced(flatCode, readable.range.last, '{', '}')?.let { squash(it) }
+            val expected = "val fontScale = DisplayPreferences.fontScale(system.fontScale, display.textScale) " +
+                "return if (fontScale == system.fontScale) system else Density(system.density, fontScale)"
+            if (readableBody != expected) out += "readableDensity must multiply the system font scale once: $readableBody"
+        }
+        if (Regex("""\bLocalDensity provides\b""").findAll(code).count() != 1) out += "LocalDensity must be provided exactly once"
+        for (word in listOf("Typography(", "typography =", "fontSize", ".scaled(", "TextStyle")) {
+            if (word in code) out += "AppTheme.kt has a second text scaling path: $word"
+        }
+
         // 4. Contrast of every content/container pair, resolved through the mapping.
         fun value(role: String): Long? = roles[role]?.let { consts[it] }
         fun check(name: String, fg: String, bg: String, min: Double) {
@@ -209,13 +250,75 @@ class AppThemeSourceTest {
     @Test fun fixtureSurfaceMappingChangesAreRejected() {
         assertRejected("surface color", mutated("color = MaterialTheme.colorScheme.background", "color = MaterialTheme.colorScheme.surface"), "Surface color")
         assertRejected("surface content color", mutated("contentColor = MaterialTheme.colorScheme.onBackground", "contentColor = MaterialTheme.colorScheme.onSurfaceVariant"), "Surface contentColor")
-        assertRejected("surface without content color", mutated(",\n            contentColor = MaterialTheme.colorScheme.onBackground", ""), "Surface contentColor")
+        assertRejected("surface without content color", mutated(",\n                contentColor = MaterialTheme.colorScheme.onBackground", ""), "Surface contentColor")
     }
 
     @Test fun fixtureSurfaceOutsideThemeIsRejected() {
+        val signature = "fun YaJarvisTheme(display: DisplayPreferences, content: @Composable () -> Unit) {"
+        assertTrue("fixture anchor not found: $signature", theme.contains(signature))
         val source = theme.replace(Regex("""MaterialTheme\(colorScheme = YaJarvisColors\) \{\s*Surface\("""), "Surface(")
-            .replace("fun YaJarvisTheme(content: @Composable () -> Unit) {", "fun YaJarvisTheme(content: @Composable () -> Unit) {\n    MaterialTheme(colorScheme = YaJarvisColors) {}")
+            .replace(signature, "$signature\n    MaterialTheme(colorScheme = YaJarvisColors) {}")
         assertRejected("surface outside theme", source, "Surface")
+    }
+
+    // YJ-140: each broken text scale binding must be rejected.
+
+    @Test fun fixtureThemeWithoutTextScaleIsRejected() {
+        assertRejected("no display", mutated("fun YaJarvisTheme(display: DisplayPreferences, content: @Composable () -> Unit)", "fun YaJarvisTheme(content: @Composable () -> Unit)"), "must take")
+        assertRejected("no provider", mutated("CompositionLocalProvider(LocalSystemDensity provides system, LocalDensity provides density) {", "run {"), "CompositionLocalProvider( once")
+        assertRejected("fixed scale", mutated("readableDensity(system, display) }", "Density(system.density, system.fontScale * 1.5f) }"), "readableDensity(system, display)")
+        val outside = theme.replace(Regex("""CompositionLocalProvider\(LocalSystemDensity provides system, LocalDensity provides density\) \{\s*MaterialTheme\("""), "MaterialTheme(")
+            .replace("        ) { content() }\n        }\n    }\n}", "        ) { content() }\n        }\n    CompositionLocalProvider(LocalSystemDensity provides system, LocalDensity provides density) {}\n}")
+        assertNotEquals("fixture changed the source", theme, outside)
+        assertRejected("provider outside", outside, "not inside the text scale provider")
+    }
+
+    @Test fun fixtureDoubleTextScaleIsRejected() {
+        assertRejected("factor twice", mutated("Density(system.density, fontScale)", "Density(system.density, fontScale * display.textScale)"), "multiply the system font scale once")
+        assertRejected("scaled base", mutated("val system = LocalSystemDensity.current ?: LocalDensity.current", "val system = LocalDensity.current"), "unscaled system density")
+        assertRejected("typography path", mutated("MaterialTheme(colorScheme = YaJarvisColors)", "MaterialTheme(colorScheme = YaJarvisColors, typography = Typography())"), "colorScheme = YaJarvisColors")
+        assertRejected("second provider", theme + "\n@Composable internal fun Other(c: @Composable () -> Unit) { CompositionLocalProvider(LocalDensity provides Density(2f, 2f)) { c() } }\n", "provided exactly once")
+    }
+
+    /**
+     * YJ-140: every screen gets the display of the current snapshot through [YaJarvisTheme], and no screen scales
+     * a text style or a density by itself. MainActivity reads the display once per composition from settingsView,
+     * which each native write, panel reply and panel close assigns again, so no screen keeps a stale size.
+     */
+    @Test fun everyScreenUsesTheOneThemeTextScale() {
+        val sources = directory.listFiles { f -> f.extension == "kt" }.orEmpty().filter { it.name != "AppTheme.kt" }
+        val allowed = Regex("""^YaJarvisTheme\((display|DisplayPreferences\.of\(snapshot\))\) \{""")
+        val calls = mutableMapOf<String, Int>()
+        for (file in sources) {
+            val text = stripComments(file.readText())
+            for (call in Regex("""\bYaJarvisTheme\b""").findAll(text)) {
+                val tail = text.substring(call.range.first, minOf(text.length, call.range.first + 64))
+                assertTrue("${file.name}: YaJarvisTheme must get the display of the current snapshot: $tail", allowed.containsMatchIn(tail))
+                calls[file.name] = (calls[file.name] ?: 0) + 1
+            }
+            assertFalse("${file.name} provides a density", Regex("""\bLocalDensity\s+provides\b""").containsMatchIn(text))
+            assertFalse("${file.name} builds a density", Regex("""\bDensity\(""").containsMatchIn(text))
+            for (word in listOf(".scaled(", "fun TextStyle.", "Typography(", "fontSize", "fontScale", "textScale", "LocalTextStyle")) {
+                assertFalse("${file.name} scales text by itself: $word", text.contains(word))
+            }
+        }
+        assertEquals("command and audio, settings and panel frame, remote screen",
+            mapOf("MainActivity.kt" to 2, "SettingsScreen.kt" to 2, "RemoteCapabilities.kt" to 1), calls)
+
+        val main = stripComments(File(directory, "MainActivity.kt").readText())
+        fun count(part: String) = Regex(Regex.escape(part)).findAll(main).count()
+        assertEquals("one display read for all screens", 1, count("CommandDisplay.of(settingsView)"))
+        val read = main.indexOf("val display = CommandDisplay.of(settingsView)")
+        assertTrue("the read is in the composition", read > main.indexOf("setContent {") && read < main.indexOf("if (settingsScreen) {", main.indexOf("setContent {")))
+        assertFalse("no remembered copy of the display", Regex("""remember\w*\s*\([^)]*\)\s*\{\s*CommandDisplay""").containsMatchIn(main))
+        assertTrue(main.contains("PanelScreen(open, now, display)"))
+        assertTrue(main.contains("display = display)"))
+        assertTrue(main.contains("::leaveAudio, display)"))
+        assertEquals("onCreate, panel reply, open, native write and panel close read the store again",
+            5, count("settingsView = settingsRepository.current()"))
+        val settings = stripComments(File(directory, "SettingsScreen.kt").readText())
+        assertTrue("the settings screen uses the size of the snapshot it shows", settings.contains("YaJarvisTheme(DisplayPreferences.of(snapshot)) {"))
+        assertTrue(settings.contains("internal fun PanelScreen(panel: LocalPanel, now: Long, display: CommandDisplay, close: () -> Unit)"))
     }
 
     @Test fun fixtureCardAndBackgroundMappingChangesAreRejected() {

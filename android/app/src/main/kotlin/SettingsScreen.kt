@@ -28,8 +28,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import local.yajarvis.panel.PanelRefusal
@@ -51,14 +51,17 @@ import local.yajarvis.settings.UpdateResult
  * - Only the keys of [WIRED_SETTINGS] are shown; each has a consumer on the command screen ([CommandDisplay]).
  * - The screen holds no copy of a value: it renders the snapshot that the Activity read from the one repository.
  * - CORRUPT or UNREADABLE: a fixed error, the defaults, disabled controls and no panel entry. The file stays.
- * - A setting only changes the look of the command screen. It starts and stops nothing.
+ * - A setting only changes the look of the screens. It starts and stops nothing.
  *
  * Device checklist (owner, YaOS Duo Max, API 30; no recordings, no screenshots, no raw logs):
  *  1. "Настройки" opens only from the idle command screen. During "Сказать"/"Спросить", a release, a failed
  *     release or an active background probe the button is disabled and a tap does nothing.
  *  2. Opening the settings ends a running local timer and a proposal ("экран команд был закрыт").
- *  3. "Размер текста": "Обычный" looks exactly as 0.4; "Крупный" and "Очень крупный" enlarge the status, the
- *     answer and the typed text. "Ряд цифр" off hides the digit row; on shows it again.
+ *  3. "Размер текста": "Обычный" looks exactly as 0.4; "Крупный" (x1.25) and "Очень крупный" (x1.5) enlarge all
+ *     text of every screen once (YJ-140): titles, descriptions, button labels, the keyboard, cards, the timer, the
+ *     answer, the settings, the panel frame and the panel page. The settings screen itself rescales right after
+ *     the tap. Text wraps and scrolls, nothing is cut, and touch targets keep their size. Check at system font size
+ *     default and largest. "Ряд цифр" off hides the digit row; on shows it again.
  *  4. Values survive an app restart. Back, Home, the notification shade, screen off and rotation close the
  *     settings and the panel; the return shows the command screen, never the settings or the panel.
  *  5. Corrupt store (owner puts a bad file by adb as the app user, then restarts): the error text shows, the
@@ -85,16 +88,11 @@ import local.yajarvis.settings.UpdateResult
  */
 
 /**
- * The look of the command screen from the settings. Computed from the snapshot on each composition by the pure
- * [DisplayPreferences.of] of `:domain`, which has the tests for each wired key and each text size option.
+ * The look of the app screens from the settings. Computed from the snapshot on each composition by the pure
+ * [DisplayPreferences.of] of `:domain`, which has the tests for each wired key and each text size option. The text
+ * scale applies to every screen through [YaJarvisTheme] (YJ-140); no screen scales a text style by itself.
  */
 internal typealias CommandDisplay = DisplayPreferences
-
-/** Scales the font size and the line height. Factor 1 returns the same style object. */
-internal fun TextStyle.scaled(factor: Float): TextStyle = if (factor == 1f) this else copy(
-    fontSize = if (fontSize.isSp) fontSize * factor else fontSize,
-    lineHeight = if (lineHeight.isSp) lineHeight * factor else lineHeight
-)
 
 /** The fixed text of a native write result, or null when nothing needs a note. */
 internal fun writeNotice(result: UpdateResult): String? = when (result) {
@@ -137,15 +135,12 @@ private fun refusalText(refusal: PanelRefusal): String = when (refusal) {
     PanelRefusal.ASSETS_UNAVAILABLE -> "Веб-панель недоступна: файлы страницы не загрузились. Настройки работают здесь."
 }
 
-private const val SETTINGS_SCOPE = "Настройки меняют только вид экрана команд. Они ничего не запускают и не " +
+private const val SETTINGS_SCOPE = "Настройки меняют только вид экранов приложения. Они ничего не запускают и не " +
     "останавливают. Хранятся в файле приложения на этом устройстве."
 
 private const val PANEL_INFO = "Та же страница настроек в окне приложения. Работает только на этом экране и без " +
     "сети: у приложения нет разрешения на сеть, с других устройств панель недоступна. Закрывается через 5 минут, " +
     "кнопкой, по Back и при уходе с экрана."
-
-@Composable
-private fun SettingsTheme(content: @Composable () -> Unit) = YaJarvisTheme(content)
 
 /**
  * The native settings. [write] and [openPanel] are checked again by the Activity; the enabled state of a control
@@ -164,7 +159,10 @@ internal fun SettingsScreen(
     close: () -> Unit
 ) {
     val writable = loadStatus.allowsWrites
-    SettingsTheme {
+    // The size comes from the same snapshot as the shown values, so a native write rescales this screen at once.
+    YaJarvisTheme(DisplayPreferences.of(snapshot)) {
+        // The note slot holds two lines of its style at the current text scale, so it still never grows (B3).
+        val noteSlot = with(LocalDensity.current) { (MaterialTheme.typography.titleMedium.lineHeight * 2).toDp() }
         Column(
             Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -188,11 +186,11 @@ internal fun SettingsScreen(
                     is ChoiceKey -> ChoiceRows(key, snapshot.choice(key), writable) { write(key, SettingValue.Choice(it)) }
                 }
             }
-            // A fixed slot under the controls (YJ-096 B3): a note that appears, changes or goes never moves a
-            // control, so a second tap at the same place hits the same option. Two lines fit without growth.
+            // Reserve a minimum slot for notices below the settings controls. Wrapped notices may grow
+            // at larger font scales without moving or clipping the controls above.
             Text(
                 notice ?: "",
-                Modifier.widthIn(max = 740.dp).fillMaxWidth().heightIn(min = 56.dp)
+                Modifier.widthIn(max = 740.dp).fillMaxWidth().heightIn(min = maxOf(56.dp, noteSlot))
                     .semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.titleMedium
             )
@@ -253,9 +251,10 @@ private fun ChoiceRows(key: ChoiceKey, selected: String, enabled: Boolean, choos
  * countdown reads [now] from the Activity ticker; the session closes itself at its deadline.
  */
 @Composable
-internal fun PanelScreen(panel: LocalPanel, now: Long, close: () -> Unit) {
+internal fun PanelScreen(panel: LocalPanel, now: Long, display: CommandDisplay, close: () -> Unit) {
     val left = panel.secondsLeft(now)
-    SettingsTheme {
+    // The frame text follows the same scale; the page inside sets its own size from the accepted state (panel.js).
+    YaJarvisTheme(display) {
         Column(Modifier.safeDrawingPadding().padding(8.dp)) {
             Row(
                 Modifier.fillMaxWidth(),

@@ -91,8 +91,10 @@ class ChoiceKey internal constructor(
  */
 object SettingsRegistry {
     /**
-     * Text size of the command screen. Wired: [DisplayPreferences.textScale] scales the body text; "normal" = 0.4
-     * size. A new option needs a scale in [DisplayPreferences] and a codec migration check.
+     * Text size of every app screen and of the local web panel (YJ-140). Wired: [DisplayPreferences.fontScale]
+     * multiplies the system font scale once in the app theme; the panel maps the same option id to its root font
+     * size. "normal" = 0.4 size. A new option needs a scale in [DisplayPreferences], a panel CSS rule and a codec
+     * migration check.
      */
     val TEXT_SCALE = ChoiceKey(
         "display.text_scale", SettingGroup.DISPLAY, "Размер текста",

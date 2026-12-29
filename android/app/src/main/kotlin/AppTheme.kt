@@ -5,8 +5,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import local.yajarvis.settings.DisplayPreferences
 
 /*
  * The one dark theme of every app screen (YJ-130).
@@ -59,18 +65,41 @@ internal val YaJarvisColors = darkColorScheme(
     error = Color(ERROR_TEXT)
 )
 
+/*
+ * One text scale for every screen (YJ-140). The owner choice "Размер текста" multiplies the system font scale once,
+ * through LocalDensity, around the MaterialTheme call. So every sp of every Material role (headings, body, labels
+ * of buttons, captions, large results) and every Text without a style grows by the same factor. The dp density
+ * stays the system value: touch targets, paddings and control sizes do not change. No screen scales a style by
+ * itself, and the theme copies no Typography, so there is no second scaling path.
+ *
+ * LocalSystemDensity keeps the unscaled density of the window. A nested YaJarvisTheme starts again from it, so
+ * nesting never multiplies the factor twice.
+ */
+private val LocalSystemDensity = staticCompositionLocalOf<Density?> { null }
+
+/** The density with the readable font scale. Factor 1 returns the same object, so "normal" keeps the 0.4 look. */
+internal fun readableDensity(system: Density, display: DisplayPreferences): Density {
+    val fontScale = DisplayPreferences.fontScale(system.fontScale, display.textScale)
+    return if (fontScale == system.fontScale) system else Density(system.density, fontScale)
+}
+
 /**
  * Theme and full-screen surface of a screen. The Surface content color is explicit white, so each [androidx.compose.material3.Text]
  * without its own color is white. Disabled controls keep the library default disabled styling, which this file does
  * not change, so they stay distinct from enabled ones; their exact contrast is not verified.
+ * [display] comes from the current settings snapshot of the Activity; its text scale applies to all text inside.
  */
 @Composable
-internal fun YaJarvisTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = YaJarvisColors) {
-        Surface(
-            Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background,
-            contentColor = MaterialTheme.colorScheme.onBackground
-        ) { content() }
+internal fun YaJarvisTheme(display: DisplayPreferences, content: @Composable () -> Unit) {
+    val system = LocalSystemDensity.current ?: LocalDensity.current
+    val density = remember(system, display.textScale) { readableDensity(system, display) }
+    CompositionLocalProvider(LocalSystemDensity provides system, LocalDensity provides density) {
+        MaterialTheme(colorScheme = YaJarvisColors) {
+            Surface(
+                Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background,
+                contentColor = MaterialTheme.colorScheme.onBackground
+            ) { content() }
+        }
     }
 }

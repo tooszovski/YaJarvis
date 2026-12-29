@@ -177,6 +177,27 @@
     });
   }
 
+  /*
+   * YJ-140: the page text size follows the accepted "Размер текста" value of the shown state. Only the three known
+   * option ids count; no state, a missing key or any other value gives 'normal'. render() is the only caller and
+   * runs after each adopted state (read, write reply, late reply), so the size never stays at an older value.
+   * The value goes only into one data attribute of the root element; panel.css maps it to the root font size.
+   */
+  var TEXT_SCALES = ['normal', 'large', 'huge'];
+
+  function textScale() {
+    var scale = 'normal';
+    if (state !== null) {
+      state.settings.forEach(function (item) {
+        if (item !== null && typeof item === 'object' && item.key === 'display.text_scale' && item.kind === 'choice' &&
+            TEXT_SCALES.indexOf(item.value) >= 0) {
+          scale = item.value;
+        }
+      });
+    }
+    return scale;
+  }
+
   function render() {
     var root = byId('settings');
     rememberFocus(root);
@@ -185,6 +206,7 @@
     }
     byId('link').textContent = port === null ? TEXT.noPort : (atLimit() ? TEXT.limit : TEXT.port);
     byId('diagnostics').hidden = !hasRestrictOnly();
+    document.documentElement.dataset.textScale = textScale();
     if (state === null) {
       return;
     }

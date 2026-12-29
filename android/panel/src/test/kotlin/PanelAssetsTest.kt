@@ -1,5 +1,7 @@
 package local.yajarvis.panel
 
+import local.yajarvis.settings.DisplayPreferences
+import local.yajarvis.settings.SettingsRegistry
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -34,8 +36,8 @@ class PanelAssetsTest {
      */
     private val pinnedSha256 = mapOf(
         "/index.html" to "3ae68374eec1222c945e47588680f36098788b11bc12f86698d4b81195767165",
-        "/panel.css" to "e9b582a028df7db5393e494222d73ecaf7e8be227d16459f8e7d4001882f3cdb",
-        "/panel.js" to "c92def53480751aa3e3cabfa785d01f3f68a1220a81fd1c47e5dac39cdb78e23"
+        "/panel.css" to "dbd6a48b355b1d150fb7b364431dd47e2739d3982c527cc07385fbbbe9052dca",
+        "/panel.js" to "5012121fc036658cca7c28a5aaed345fd2b6eba5d2e6aabe923b96dac5572d79"
     )
 
     @Test
@@ -327,6 +329,114 @@ class PanelAssetsTest {
         val render = js.substring(js.indexOf("function render() {"), js.indexOf("function send(key, value) {"))
         assertTrue("remember before the old nodes go", render.indexOf("rememberFocus(root);") < render.indexOf("root.removeChild("))
         assertTrue("restore after the new nodes exist", render.indexOf("section.appendChild(row(item));") < render.indexOf("restoreFocus();"))
+    }
+
+    // ---- YJ-140: one readable text scale, white descriptions ------------------------------------------------
+
+    private fun functionBody(name: String): String {
+        val start = js.indexOf("function $name {")
+        assertTrue("panel.js has function $name", start >= 0)
+        return js.substring(start, js.indexOf("\n  }\n", start))
+    }
+
+    private val optionIds get() = SettingsRegistry.TEXT_SCALE.options.map { it.id }
+
+    /** The CSS root percentage of one option, from the same scale as the native theme. */
+    private fun percent(id: String): Int = Math.round(DisplayPreferences.textScale(id) * 100)
+
+    @Test
+    fun scriptTextScaleComesOnlyFromTheAcceptedState() {
+        assertTrue("the known ids are the registry options", js.contains("var TEXT_SCALES = [${optionIds.joinToString(", ") { "'$it'" }}];"))
+        val body = functionBody("textScale()")
+        assertTrue("conservative default", body.contains("var scale = 'normal';"))
+        assertTrue("no state gives the default", body.contains("if (state !== null) {"))
+        assertTrue("only the text scale choice of the state counts", body.contains(
+            "if (item !== null && typeof item === 'object' && item.key === '${SettingsRegistry.TEXT_SCALE.id}' && item.kind === 'choice' &&\n" +
+                "            TEXT_SCALES.indexOf(item.value) >= 0) {\n          scale = item.value;\n        }"
+        ))
+        assertEquals("one definition and one call", 2, js.occurrences("textScale("))
+        assertEquals("one write of the size, only in render()", 1, js.occurrences("dataset"))
+        assertEquals(1, js.occurrences("documentElement"))
+        val render = js.substring(js.indexOf("function render() {"), js.indexOf("function send(key, value) {"))
+        val apply = render.indexOf("document.documentElement.dataset.textScale = textScale();")
+        assertTrue("render() applies the size", apply >= 0)
+        assertTrue("before the early return, so each render applies it", apply < render.indexOf("if (state === null) {"))
+        for (word in listOf(".style", "documentElement.className", "classList", "setProperty", "insertRule", "cssText")) {
+            assertFalse("panel.js has $word", js.contains(word))
+        }
+    }
+
+    /** Each path that adopts a state renders it after, so the size never stays at an older state (no stale size). */
+    @Test
+    fun everyAdoptedStateIsRenderedWithItsSize() {
+        for (name in listOf("lateReply(status, body)", "onPortMessage(event)")) {
+            val body = functionBody(name)
+            assertTrue("$name renders after its last adopt", body.lastIndexOf("render();") > body.lastIndexOf("adopt("))
+        }
+        val load = js.substring(js.indexOf("function load() {"), js.indexOf("function reload() {"))
+        assertTrue("load renders after its adopt", load.lastIndexOf("render();") > load.lastIndexOf("adopt("))
+    }
+
+    /** The accepted state of a read, a write reply and a stale reply carries the value that the script reads. */
+    @Test
+    fun acceptedStateFixturesCarryTheScaleTheScriptReads() {
+        val value = Regex("\"key\":\"${Regex.escape(SettingsRegistry.TEXT_SCALE.id)}\"[^{}]*?\"kind\":\"choice\",\"value\":\"([a-z]+)\"")
+        fun shown(json: String): String = requireNotNull(value.find(json)) { json }.groupValues[1]
+        val fixture = PanelFixture()
+        assertEquals("normal", shown(fixture.bridge.onMessage("{\"type\":\"state\",\"id\":1}")))
+        var revision = 0L
+        for ((index, id) in (optionIds.reversed() + optionIds).withIndex()) {
+            val reply = fixture.bridge.onMessage("{\"type\":\"write\",\"id\":${index + 2},\"revision\":$revision,\"${SettingsRegistry.TEXT_SCALE.id}\":\"$id\"}")
+            revision = fixture.repository.current().revision
+            if (reply.contains("\"status\":200,")) {
+                assertEquals(id, shown(reply))
+            } else {
+                // A write of the shown value changes nothing; the store keeps the same value.
+                assertEquals(id, fixture.repository.current().choice(SettingsRegistry.TEXT_SCALE))
+            }
+            assertEquals(id, shown(fixture.bridge.onMessage("{\"type\":\"state\",\"id\":99}")))
+            assertTrue("the script knows $id", js.contains("'$id'"))
+        }
+        // A stale write gets 409 with the current state; the script adopts that state and shows its size.
+        val stale = fixture.bridge.onMessage("{\"type\":\"write\",\"id\":100,\"revision\":0,\"${SettingsRegistry.TEXT_SCALE.id}\":\"huge\"}")
+        assertTrue(stale, stale.contains("\"status\":409,"))
+        assertEquals(fixture.repository.current().choice(SettingsRegistry.TEXT_SCALE), shown(stale))
+    }
+
+    @Test
+    fun cssScalesAllTextThroughOneRootAttribute() {
+        val sizes = Regex("font-size:\\s*([^;]+);").findAll(css).map { it.groupValues[1].trim() }.toList()
+        val roots = setOf("100%") + optionIds.filter { percent(it) != 100 }.map { "${percent(it)}%" }
+        assertEquals("normal is the browser default", 100, percent("normal"))
+        for (size in sizes) {
+            assertTrue("font-size $size is rem or a root rule", size in roots || Regex("^\\d+(\\.\\d+)?rem$").matches(size))
+        }
+        assertEquals("one root size rule per option, normal at the root", roots.size, sizes.count { it in roots })
+        assertTrue(css.contains(":root {\n  color-scheme: dark;"))
+        assertTrue(css.contains("  font-size: 100%;\n}"))
+        for (id in optionIds.filter { percent(it) != 100 }) {
+            assertTrue("rule of $id", css.contains(":root[data-text-scale=\"$id\"] { font-size: ${percent(id)}%; }"))
+        }
+        assertEquals(optionIds.size - 1, css.occurrences("data-text-scale"))
+        assertTrue("the 0.4 body size stays at normal", css.contains("font-size: 1.25rem;"))
+        // Touch targets and controls keep their px size at every scale.
+        assertTrue(css.contains("input[type=\"checkbox\"] { width: 32px; height: 32px; margin: 8px; accent-color: var(--accent); }"))
+        assertTrue(css.contains("min-height: 48px;\n  margin-top: 20px;\n  font-size: 1.125rem;"))
+        assertFalse("no px text size", Regex("font-size:\\s*[0-9.]+px").containsMatchIn(css))
+        assertFalse("no compounding em text size", Regex("font-size:\\s*[0-9.]+em").containsMatchIn(css))
+    }
+
+    @Test
+    fun cssDescriptionsAreWhiteAndTheAccentStays() {
+        assertTrue(css.contains("--fg: #ffffff;"))
+        assertFalse("no muted gray text", css.contains("--muted"))
+        assertTrue(css.contains(".note { color: var(--fg);"))
+        assertTrue(css.contains(".hint { flex: 1 1 100%; margin: 0; color: var(--fg);"))
+        assertTrue("accent unchanged", css.contains("--accent: #7cc4ff;"))
+        assertTrue(css.contains("h2 { font-size: 1.375rem; margin: 24px 0 8px; color: var(--accent); }"))
+        assertTrue("disabled affordance unchanged", css.contains("input:disabled, button:disabled { opacity: 0.5; }"))
+        val colors = Regex("(?<![-\\w])color:\\s*([^;]+);").findAll(css).map { it.groupValues[1].trim() }.toSet()
+        assertEquals("text is white or accent only", setOf("var(--fg)", "var(--accent)"), colors)
     }
 
     @Test

@@ -113,7 +113,10 @@ class VoiceReplySourceTest {
         assertTrue(body("override fun onStop()").contains("leaveCommands(Stop.BACKGROUND)"))
         val focus = body("override fun onWindowFocusChanged(")
         assertTrue(focus.indexOf("leaveCommands(Stop.WINDOW)") > focus.indexOf("return"))
+        assertTrue(main.contains("BackHandler(enabled = audioScreen || state.operation != null || state.releasing || voice.held)"))
         assertTrue(main.contains("if (!audioScreen) leaveCommands(Stop.BACK)"))
+        assertTrue(main.contains("if (state.operation != null || voiceHeld) interrupt(Stop.BACK)"))
+        assertTrue(main.contains("else if (!state.releasing && !voiceHeld) leaveAudio()"))
         // Close only after the leave effect: VoiceBinding.close performs the leave first, and it comes first here.
         val destroy = body("override fun onDestroy()")
         assertBefore(destroy, "voice.close()", "commands.close()")
@@ -143,6 +146,7 @@ class VoiceReplySourceTest {
     @Test fun stopEndsAVoiceReplyAndTheScreenShowsTheLoop() {
         assertTrue(main.contains("stop = ::stopCommand"))
         assertBefore(body("private fun stopCommand()"), "voice.stop()", "interrupt(Stop.USER)")
+        assertTrue(body("private fun stopCommand()").contains("\n        interrupt(Stop.USER)"))
         val screen = body("private fun CommandScreen(")
         assertTrue(screen.contains("val idle = state.idle && !voice.held"))
         assertTrue(screen.contains("if (running || voice.speaking) {"))

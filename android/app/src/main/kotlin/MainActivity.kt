@@ -303,11 +303,12 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            BackHandler(enabled = audioScreen || state.operation != null || state.releasing) {
+            BackHandler(enabled = audioScreen || state.operation != null || state.releasing || voice.held) {
+                val voiceHeld = voice.held
                 // Back on the command screen ends the local timer and the proposal, also when it only stops a run.
                 if (!audioScreen) leaveCommands(Stop.BACK)
                 // Back stops a run. During a release it does nothing, so the release status stays on the screen.
-                if (state.operation != null) interrupt(Stop.BACK) else if (!state.releasing) leaveAudio()
+                if (state.operation != null || voiceHeld) interrupt(Stop.BACK) else if (!state.releasing && !voiceHeld) leaveAudio()
             }
             // Composed later, so it wins: Back stops an active background probe first. During its release it does
             // nothing. After an unconfirmed release it ends the process, as the watchdog would.
@@ -668,7 +669,7 @@ class MainActivity : ComponentActivity() {
     private fun stopCommand() {
         if (destroyed) return
         voice.stop()
-        if (state.operation != null) interrupt(Stop.USER)
+        interrupt(Stop.USER)
         refreshCommands()
     }
 

@@ -250,6 +250,41 @@ class VoiceBindingTest {
         assertNull(commands.view().notice)
     }
 
+    @Test fun backDuringReplyAndReleaseKeepsTheGateUntilReleased() {
+        binding.replies(true)
+        say("который час")
+        assertEquals(VoicePhase.SPEAKING, binding.view().phase)
+        assertTrue(binding.held)
+        assertNotNull(last.answer)
+        binding.leave(Stop.BACK)
+        session.dispatch(Event.Interrupt(Stop.BACK))
+        assertNull(last.answer)
+        assertEquals(VoicePhase.STOPPING, binding.view().phase)
+        assertTrue(binding.held)
+        binding.leave(Stop.BACK)
+        session.dispatch(Event.Interrupt(Stop.BACK))
+        assertNull(last.answer)
+        drain()
+        assertNull(last.answer)
+        assertFalse(binding.held)
+        assertNull(binding.view().followUp)
+        assertFalse(binding.view().replies)
+    }
+
+    @Test fun stopReplyAndInterruptClearsSessionAnswer() {
+        binding.replies(true)
+        say("который час")
+        assertNotNull(last.answer)
+        assertNull(last.operation)
+        binding.stop()
+        session.dispatch(Event.Interrupt(Stop.USER))
+        assertNull(last.answer)
+        assertTrue(binding.held)
+        drain()
+        assertNull(last.answer)
+        assertFalse(binding.held)
+    }
+
     @Test fun withdrawingTheOptInDuringTheReplyCancelsIt() {
         binding.replies(true)
         say("который час")

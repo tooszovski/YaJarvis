@@ -175,10 +175,11 @@ class ExternalAiCoordinator(
         try {
             val request = AiCodecs.of(ask.provider).request(ask.model, ask.text, ask.credentialGeneration)
             // The scope check does not trust the codec table: provider host, own namespace, approved generation.
+            // Nothing was sent, so it is a "not sent" failure (YJ-173 M3). ProtocolFailure means "an answer came".
             if (request.host != ask.provider.host || request.credential != ask.provider.credential ||
                 request.credential.namespace != CredentialNamespace.EXTERNAL_AI ||
                 request.credentialGeneration != ask.credentialGeneration
-            ) return AiOutcome.ProtocolFailure
+            ) return AiOutcome.TransportFailure(mayHaveReachedProvider = false)
             // The last check before the send; it gives the refusal reason. The gate version decides, also for an
             // invalidation after this check, and the transport repeats the key generation check atomically.
             readmit(ask, signal)?.let { return it }
@@ -199,7 +200,7 @@ class ExternalAiCoordinator(
                     result.error == TransportError.CANCELLED -> AiOutcome.Cancelled(reached)
                     // PROTOCOL, ROUTE_REFUSED and the rest (YJ-123 M1). Before the boundary nothing left the device;
                     // after it the text may have, and the provider may charge. ProtocolFailure has no reach flag
-                    // (the scope check above also returns it), so a malformed HTTP answer must not map to it.
+                    // and is kept for a decoded answer, so a transport failure must not map to it.
                     else -> AiOutcome.TransportFailure(reached)
                 }
                 is TransportResult.Response -> {

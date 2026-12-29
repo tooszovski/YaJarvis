@@ -32,11 +32,12 @@ object AiText {
     /** The text to show. For [AiOutcome.Text] it is the answer itself, as plain text. */
     fun outcome(outcome: AiOutcome): String = when (outcome) {
         is AiOutcome.Text -> outcome.value
-        AiOutcome.Refused -> "Провайдер отказался отвечать"
-        AiOutcome.Incomplete -> "Ответ неполный и не показан"
+        // YJ-173 M3: these three come only from an answer after the send. The provider had the text and may charge.
+        AiOutcome.Refused -> "Провайдер отказался отвечать; провайдер мог начислить оплату"
+        AiOutcome.Incomplete -> "Ответ неполный и не показан; провайдер мог начислить оплату"
         AiOutcome.AuthenticationRejected -> "Провайдер отклонил ключ. Отправка заблокирована до замены ключа"
         AiOutcome.RateLimited -> "Провайдер ограничил частоту запросов. Повторите позже вручную"
-        AiOutcome.ProtocolFailure -> "Ответ провайдера не распознан и не показан"
+        AiOutcome.ProtocolFailure -> "Ответ провайдера не распознан и не показан; провайдер мог начислить оплату"
         is AiOutcome.TransportFailure ->
             if (outcome.mayHaveReachedProvider) "Связь прервана; провайдер мог получить текст и начислить оплату"
             else "Не удалось связаться с провайдером. Текст не отправлен"

@@ -151,10 +151,18 @@ sealed interface AiOutcome {
         override fun toString() = "Text(length=${value.length})"
     }
 
+    /** An answer after the send (HTTP 200 refusal or safety stop). The provider had the text and may charge. */
     data object Refused : AiOutcome
+
+    /** An answer after the send (length stop or text above the display limit). The provider may charge. */
     data object Incomplete : AiOutcome
     data object AuthenticationRejected : AiOutcome
     data object RateLimited : AiOutcome
+
+    /**
+     * An answer came after the send, but it is not plain assistant text or has an unexpected status (YJ-173 M3).
+     * The provider had the text and may charge. Never a failure before the send: that is `TransportFailure(false)`.
+     */
     data object ProtocolFailure : AiOutcome
 
     /** No usable answer. [mayHaveReachedProvider]: the provider may have received the text and charged for it. */

@@ -20,4 +20,7 @@ tasks.test {
     val appSources = rootProject.file("app/src/main/kotlin")
     inputs.dir(appSources).withPropertyName("appSources").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("yajarvis.appSources", appSources.path)
+    val audioRuntime = rootProject.file("audio/src/main/kotlin/AudioRuntime.kt")
+    inputs.file(audioRuntime).withPropertyName("audioRuntimeSource").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("yajarvis.audioRuntimeSource", audioRuntime.path)
 }

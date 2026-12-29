@@ -137,7 +137,7 @@ SOURCES = {
     'domain/src/main/kotlin/settings/Settings.kt': 'package local.yajarvis.settings\nobject SettingsRegistry\n',
     'panel/src/main/kotlin/PanelAssets.kt': ASSETS,
 }
-for _name in ('SpeechRecognition.kt', 'WakeRecognition.kt', 'WakeRunner.kt', 'Runner.kt', 'Session.kt',
+for _name in ('SpeechRecognition.kt', 'WakeRecognition.kt', 'WakeRunner.kt', 'ForegroundWake.kt', 'Runner.kt', 'Session.kt',
               'BackgroundMicRunner.kt', 'BackgroundMicSession.kt', 'TtsProbe.kt'):
     SOURCES['domain/src/main/kotlin/' + _name] = 'package local.yajarvis.session\n// A settings screen is never started.\n'
 

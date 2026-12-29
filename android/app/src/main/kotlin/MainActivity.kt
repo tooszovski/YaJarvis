@@ -28,7 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.time.ZonedDateTime
 import local.yajarvis.audio.AudioRuntime
+import local.yajarvis.audio.ReplyBankAudio
 import local.yajarvis.audio.androidAudio
+import local.yajarvis.audio.androidReplyAudio
 import local.yajarvis.command.CommandCoordinator
 import local.yajarvis.command.CommandView
 import local.yajarvis.command.MonotonicClock
@@ -65,6 +67,9 @@ import local.yajarvis.speech.SpeechRecognizer
 import local.yajarvis.speech.WakeRecognition
 import local.yajarvis.speech.vosk.VoskSpeech
 import local.yajarvis.speech.vosk.VoskWake
+import local.yajarvis.voice.ReplyAudioBackend
+import local.yajarvis.voice.VoiceBinding
+import local.yajarvis.voice.VoiceLoop
 
 /**
  * One recognizer for the process: after a failed native release it refuses all later work.
@@ -169,6 +174,25 @@ class MainActivity : ComponentActivity() {
         MonotonicClock { SystemClock.elapsedRealtime() }
     )
 
+    /**
+     * YJ-164: the foreground voice loop of this Activity instance, after [commands] and before [session]. The reply
+     * opt-in lives only here, in memory: off at the start and after each departure from the command screen.
+     */
+    private val voiceLoop = VoiceLoop(commands, MonotonicClock { SystemClock.elapsedRealtime() })
+
+    /**
+     * The binding of [voiceLoop] and its one reply runner on the process-wide audio worker and release gate. Created
+     * in [onCreate] before [session], because the runner needs the main executor of this Activity.
+     */
+    private lateinit var voice: VoiceBinding
+
+    /** False if the reply bank could not be created: no opt-in, answers stay text only. */
+    private var voiceAvailable by mutableStateOf(false)
+
+    /** The last read of the voice loop and the monotonic clock at that read. Compose shows only these. */
+    private var voiceView by mutableStateOf(voiceLoop.view())
+    private var voiceNow by mutableStateOf(0L)
+
     /** The coordinator called [CommandCoordinator.enter] and no [CommandCoordinator.leave] since then. */
     private var commandsEntered = false
 
@@ -213,6 +237,24 @@ class MainActivity : ComponentActivity() {
         // One bounded private file read, once per process. CORRUPT or UNREADABLE give the defaults and no writes.
         settingsRepository = AppSettings.repository(this)
         settingsView = settingsRepository.current()
+        // YJ-164: one reply runner for the one voice loop, on the shared audio worker and release gate. A bank that
+        // cannot be created gives null: every reply then reports unavailable and the answer stays text only.
+        val replyBackend: ReplyAudioBackend? = try {
+            ReplyBankAudio.backend(this)
+        } catch (_: RuntimeException) {
+            null
+        }
+        voiceAvailable = replyBackend != null
+        voice = VoiceBinding(
+            voiceLoop, androidReplyAudio(this, replyBackend),
+            // The only Speech dispatch: the binding calls it for an admitted tap of the loop only.
+            speech = { dispatch(Event.Speech(true)) },
+            // No permission: the existing launcher, as the Session request did. A new tap starts the capture.
+            permission = { if (visible()) request.launch(Manifest.permission.RECORD_AUDIO) },
+            interrupt = { if (::session.isInitialized) interrupt(it) },
+            unreleased = { dispatch(Event.Unreleased) },
+            changed = { refreshCommands() }
+        )
         // The session reads the process-wide release gate, so a recreated Activity shows a retained failure.
         session = Session(
             audio = androidAudio(this, recognizer(this), NativeClarifier),
@@ -223,6 +265,8 @@ class MainActivity : ComponentActivity() {
                 granted = allowed()
                 // Every render, also the first one from the Session constructor, synchronously and in order.
                 commands.observe(it)
+                // YJ-164: the voice loop after the coordinator, in the same render. Its effect runs here, once.
+                voice.observe(it)
                 refreshCommands()
                 // A run or a release ends the settings and the panel at once.
                 enforceSettings()
@@ -259,11 +303,12 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            BackHandler(enabled = audioScreen || state.operation != null || state.releasing) {
+            BackHandler(enabled = audioScreen || state.operation != null || state.releasing || voice.held) {
+                val voiceHeld = voice.held
                 // Back on the command screen ends the local timer and the proposal, also when it only stops a run.
-                if (!audioScreen) leaveCommands()
+                if (!audioScreen) leaveCommands(Stop.BACK)
                 // Back stops a run. During a release it does nothing, so the release status stays on the screen.
-                if (state.operation != null) interrupt(Stop.BACK) else if (!state.releasing) leaveAudio()
+                if (state.operation != null || voiceHeld) interrupt(Stop.BACK) else if (!state.releasing && !voiceHeld) leaveAudio()
             }
             // Composed later, so it wins: Back stops an active background probe first. During its release it does
             // nothing. After an unconfirmed release it ends the process, as the watchdog would.
@@ -292,15 +337,16 @@ class MainActivity : ComponentActivity() {
             }
             if (!audioScreen) {
                 CommandScreen(state, command, granted, BuildConfig.VERSION_NAME, commandView,
-                    CommandActions(::confirmCommand, ::dismissCommand, ::cancelCommandTimer), edit = ::edit,
-                    submit = ::submit, speak = ::speak, stop = { interrupt(Stop.USER) },
+                    CommandActions(::confirmCommand, ::dismissCommand, ::cancelCommandTimer),
+                    VoiceScreen(voiceView, voiceNow, voiceAvailable, ::voiceReplies, ::followUp), edit = ::edit,
+                    submit = ::submit, speak = ::speak, stop = ::stopCommand,
                     exit = ::closeProcess, probe = ::showAudio, settings = ::openSettings,
                     display = display)
                 return@setContent
             }
             val actions = ProbeActions(::startDry, ::confirmProbe, ::startCapture, ::stopProbe, ::attestProbe, ::startWake)
             val wake = ScreenWakeView(screenWakeState, screenWake.available, ::startScreenWake, ::stopScreenWake)
-            AudioScreen(state, granted, BuildConfig.VERSION_NAME, probeState, wake, now, actions, ::dispatch, ::closeProcess,
+            AudioScreen(state, granted, BuildConfig.VERSION_NAME, probeState, wake, now, actions, ::audioEvent, ::closeProcess,
                 ::leaveAudio, display) {
                 getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("YaJarvis", state.summary(BuildConfig.VERSION_NAME)))
@@ -311,7 +357,8 @@ class MainActivity : ComponentActivity() {
 
     /** Navigation to the audio screen. It leaves the command screen: a local timer and a proposal end here. */
     private fun showAudio() {
-        if (settingsScreen) return
+        // YJ-164: not while a voice capture or reply of this screen runs or still releases.
+        if (settingsScreen || voice.held) return
         command = ""
         dispatch(Event.Clear)
         audioScreen = true
@@ -335,10 +382,12 @@ class MainActivity : ComponentActivity() {
     /**
      * The settings admission, checked on each open, each native write, each panel open and each panel reply:
      * a resumed and focused Activity, not the audio screen, an idle session (no run, no release, no failed
-     * release) and no background probe, active or unreleased.
+     * release) and no background probe, active or unreleased. YJ-164: no voice capture or reply that runs, still
+     * releases or could not confirm its release; `Session` does not see a reply.
      */
     private fun settingsAdmitted() = !destroyed && visible() && focused && !audioScreen && state.idle &&
-        !probeState.active && !probeState.blocked && !screenWakeState.active && !screenWakeState.blocked
+        !probeState.active && !probeState.blocked && !screenWakeState.active && !screenWakeState.blocked &&
+        !voice.held
 
     /**
      * An explicit tap on "Настройки". The command screen leaves the coordinator first, so a local timer and a
@@ -410,28 +459,42 @@ class MainActivity : ComponentActivity() {
         val shown = commandScreenShown()
         if (shown && !commandsEntered) {
             commands.enter()
+            voice.enter()
             commandsEntered = true
         } else if (!shown && commandsEntered) {
+            // YJ-164: the voice loop leaves first, so its reply is cancelled before anything else can start.
+            voice.leave(Stop.USER)
             commands.leave()
             commandsEntered = false
         }
         refreshCommands()
     }
 
-    /** An explicit leave (Back, pause, stop, focus loss). Enters again only if the screen still counts as shown. */
-    private fun leaveCommands() {
+    /**
+     * An explicit leave (Back, pause, stop, focus loss) for [reason]. The voice loop leaves first: its reply opt-in
+     * turns off, a voice capture stops with [reason], and its reply is cancelled. Enters again only if the screen
+     * still counts as shown; the opt-in then stays off.
+     */
+    private fun leaveCommands(reason: Stop) {
         if (destroyed) return
+        voice.leave(reason)
         commands.leave()
         commandsEntered = false
         syncCommands()
     }
 
-    /** One clock read of the coordinator. Repeats every [COMMAND_FRAME_MILLIS] only while a timer runs or a proposal waits. */
+    /**
+     * One clock read of the coordinator and the voice loop. Repeats every [COMMAND_FRAME_MILLIS] only while a timer
+     * runs, a proposal waits or a follow-up ticket counts down.
+     */
     private fun refreshCommands() {
         ticker.removeCallbacks(commandFrame)
         val view = commands.view()
         commandView = view
-        if (!destroyed && (view.timer.running || view.proposal != null)) {
+        val loop = voice.view()
+        voiceView = loop
+        voiceNow = SystemClock.elapsedRealtime()
+        if (!destroyed && (view.timer.running || view.proposal != null || loop.followUp != null)) {
             ticker.postDelayed(commandFrame, COMMAND_FRAME_MILLIS)
         }
     }
@@ -439,9 +502,10 @@ class MainActivity : ComponentActivity() {
     /**
      * Every command tap checks again, independent of the enabled state of its button: the screen is shown and
      * entered, the window has focus, and the last Session state admits an action (no run, no release, no failed
-     * release). The coordinator then checks the token, the expiry and its own admission.
+     * release). The coordinator then checks the token, the expiry and its own admission. YJ-164: also no held voice
+     * loop, independent of the action hold of the coordinator.
      */
-    private fun commandAdmitted() = commandScreenShown() && commandsEntered && visible() && state.idle
+    private fun commandAdmitted() = commandScreenShown() && commandsEntered && visible() && state.idle && !voice.held
 
     private fun confirmCommand(token: Long) {
         if (destroyed) return
@@ -463,7 +527,7 @@ class MainActivity : ComponentActivity() {
 
     /** Dry stage: the service and its notification, no microphone. Missing permissions are requested; a new tap is needed. */
     private fun startDry() {
-        if (!state.idle) return
+        if (!state.idle || voice.held) return
         if (!allowed()) return request.launch(Manifest.permission.RECORD_AUDIO)
         if (!notificationsGranted()) return notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         val generation = probe.requestDry(visible(), allowed()) ?: return
@@ -477,7 +541,7 @@ class MainActivity : ComponentActivity() {
 
     /** A separate visible tap after the confirmation. The service opens the microphone only after its notification is posted. */
     private fun startCapture() {
-        if (!state.idle) return
+        if (!state.idle || voice.held) return
         val generation = probe.requestCapture(visible(), allowed()) ?: return
         launchProbe(generation, BackgroundMicService.captureIntent(this, generation))
     }
@@ -494,7 +558,7 @@ class MainActivity : ComponentActivity() {
      * the gate is used; a new tap is needed. The gate is used once, also when the start then fails.
      */
     private fun startWake() {
-        if (!state.idle) return
+        if (!state.idle || voice.held) return
         if (!allowed()) return request.launch(Manifest.permission.RECORD_AUDIO)
         if (!notificationsGranted()) return notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         val generation = probe.requestWake(visible(), allowed()) ?: return
@@ -508,9 +572,18 @@ class MainActivity : ComponentActivity() {
      * permission and no service: the check runs only while this screen is shown.
      */
     private fun startScreenWake() {
-        if (destroyed || !audioScreen || settingsScreen || !state.idle || probeState.active) return
+        if (destroyed || !audioScreen || settingsScreen || !state.idle || probeState.active || voice.held) return
         if (!allowed()) return request.launch(Manifest.permission.RECORD_AUDIO)
         screenWake.start(visible() && focused, allowed())
+    }
+
+    /**
+     * YJ-164: the taps of the audio screen. A start waits until a cancelled voice reply of the command screen reported
+     * its release; `Session` does not see that reply. A stop always passes.
+     */
+    private fun audioEvent(event: Event) {
+        if (voice.held && event !is Event.Interrupt) return
+        dispatch(event)
     }
 
     private fun stopScreenWake() = screenWake.stop(ForegroundWakeStop.USER)
@@ -530,6 +603,8 @@ class MainActivity : ComponentActivity() {
      * and a new process starts with a clear gate.
      */
     private fun closeProcess() {
+        // YJ-164: the voice loop leaves with its effect performed (the reply cancel), then closes.
+        voice.close()
         // A local timer ends with the process; close it first, so nothing shows it as running.
         commands.close()
         commandsEntered = false
@@ -541,25 +616,61 @@ class MainActivity : ComponentActivity() {
         Process.killProcess(Process.myPid())
     }
 
-    /** A new edit removes the shown answer. */
+    /** A new edit removes the shown answer. YJ-164: it also ends the voice interaction and its follow-up. */
     private fun edit(text: String) {
-        if (!state.idle || settingsScreen) return
+        if (!state.idle || settingsScreen || voice.held) return
+        voice.edit()
         if (state.answer != null || state.result != Result.READY) dispatch(Event.Clear)
         command = text
     }
 
-    /** One typed request. The session refuses it while any operation runs or releases. Nothing waits in a queue. */
+    /**
+     * One typed request. The session refuses it while any operation runs or releases. Nothing waits in a queue.
+     * YJ-164: refused while a voice reply plays or releases; a typed command is never spoken.
+     */
     private fun submit() {
-        if (!state.idle || settingsScreen) return
+        if (!state.idle || settingsScreen || voice.held) return
+        voice.edit()
         val text = command
         command = ""
         dispatch(Event.Text(text))
     }
 
-    /** One voice request from the command screen. Never while the settings or the panel are shown. */
+    /**
+     * One voice request from the command screen. Never while the settings or the panel are shown. YJ-164: the voice
+     * loop admits the tap first; only an admitted tap dispatches `Event.Speech`. Without the permission the existing
+     * launcher asks for it, and a new tap is needed.
+     */
     private fun speak() {
-        if (settingsScreen) return
-        dispatch(Event.Speech(allowed()))
+        if (destroyed || settingsScreen || !commandScreenShown()) return
+        voice.speak(allowed())
+        refreshCommands()
+    }
+
+    /** YJ-164: one fresh tap on "Спросить ещё" with the shown follow-up ticket. Nothing starts without it. */
+    private fun followUp(ticket: Long) {
+        if (destroyed || settingsScreen || !commandScreenShown()) return
+        voice.followUp(ticket, allowed())
+        refreshCommands()
+    }
+
+    /** YJ-164: the visible reply opt-in. An opt-in needs the shown screen and the bank; a withdrawal always counts. */
+    private fun voiceReplies(enabled: Boolean) {
+        if (destroyed) return
+        if (enabled && (!voiceAvailable || !commandScreenShown() || !commandsEntered)) return
+        voice.replies(enabled)
+        refreshCommands()
+    }
+
+    /**
+     * Stop on the command screen: ends the voice interaction (capture or reply) and clears the transient content; a
+     * running timer continues. A run that the loop does not own (typed text) stops through `Session` as before.
+     */
+    private fun stopCommand() {
+        if (destroyed) return
+        voice.stop()
+        interrupt(Stop.USER)
+        refreshCommands()
     }
 
     private fun dispatch(event: Event): Unit = session.dispatch(event)
@@ -605,8 +716,9 @@ class MainActivity : ComponentActivity() {
         screenWake.stop(ForegroundWakeStop.LEFT_SCREEN)
         // Any other window ends the settings and the panel; nothing of them is restored on return.
         closeSettings()
-        // Any other window (shade, permission dialog, system UI) leaves the command screen first.
-        leaveCommands()
+        // Any other window (shade, permission dialog, system UI) leaves the command screen first. YJ-164: a voice
+        // reply stops here too, and the reply opt-in turns off.
+        leaveCommands(Stop.WINDOW)
         // A start that the service did not yet confirm ends: nothing opens after the owner lost the screen.
         probe.leaving()
         interrupt(Stop.WINDOW)
@@ -618,7 +730,7 @@ class MainActivity : ComponentActivity() {
         screenWake.stop(ForegroundWakeStop.LEFT_SCREEN)
         ticker.removeCallbacks(tick)
         closeSettings()
-        leaveCommands()
+        leaveCommands(Stop.PAUSE)
         probe.leaving()
         interrupt(Stop.PAUSE)
         ticker.removeCallbacks(commandFrame)
@@ -634,7 +746,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         screenWake.stop(ForegroundWakeStop.LEFT_SCREEN)
         closeSettings()
-        leaveCommands()
+        leaveCommands(Stop.BACKGROUND)
         probe.leaving()
         // Only a user gesture with the screen on counts as Home: not a recreation, a finish or a screen off.
         // During the dry stage it completes the first half of the handshake; during a capture it starts the
@@ -654,6 +766,9 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         // The panel and its WebView end first; a recreated Activity starts without settings or panel.
         closeSettings()
+        // YJ-164: the voice loop leaves with its effect performed (the reply cancel), then closes, before the
+        // coordinator closes. A late reply report finds a closed binding and changes nothing.
+        voice.close()
         ticker.removeCallbacks(tick)
         ticker.removeCallbacks(commandFrame)
         // Terminal for this instance, also for a recreation: the new instance has its own idle coordinator.
@@ -1079,6 +1194,7 @@ private fun CommandScreen(
     version: String,
     local: CommandView?,
     actions: CommandActions,
+    voice: VoiceScreen,
     edit: (String) -> Unit,
     submit: () -> Unit,
     speak: () -> Unit,
@@ -1088,7 +1204,8 @@ private fun CommandScreen(
     settings: () -> Unit,
     display: CommandDisplay
 ) {
-    val idle = state.idle
+    // YJ-164: `Session` does not see a voice reply, so a held voice loop also disables every action of this screen.
+    val idle = state.idle && !voice.held
     val running = state.operation != null
     val shown = state.answer
     val notice = local?.notice
@@ -1131,13 +1248,15 @@ private fun CommandScreen(
                     Button(exit, Modifier.heightIn(min = 56.dp)) { Text("Закрыть приложение") }
                 }
                 if (local != null) CommandCards(local, admitted, actions)
-                if (running) {
+                // YJ-164: Stop also ends a voice reply that plays.
+                if (running || voice.speaking) {
                     Button(stop, Modifier.heightIn(min = 56.dp)) { Text("Стоп") }
                 } else {
                     Button(speak, Modifier.heightIn(min = 56.dp), enabled = idle) {
                         Text(if (granted) "Сказать · до 3 с" else "Разрешить микрофон")
                     }
                 }
+                VoiceReplyPanel(voice, idle)
                 if (idle && input.isNotEmpty()) {
                     Text(input, Modifier.padding(vertical = 6.dp))
                 }
@@ -1169,7 +1288,9 @@ private fun CommandScreen(
                 Text(LOCAL_SCOPE, Modifier.widthIn(max = 740.dp).padding(vertical = 6.dp))
                 Text("Речь распознаётся офлайн только по нажатию. Звук и текст не сохраняются.")
                 // During a run or a release the navigation stays disabled, so the status stays visible.
-                TextButton(probe, enabled = !running && !state.releasing) { Text("Проверить звук и микрофон · без распознавания") }
+                TextButton(probe, enabled = !running && !state.releasing && !voice.held) {
+                    Text("Проверить звук и микрофон · без распознавания")
+                }
                 // A hint only: the Activity checks the full admission on the tap.
                 TextButton(settings, enabled = idle) { Text("Настройки") }
             }

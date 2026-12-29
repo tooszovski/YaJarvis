@@ -109,9 +109,13 @@ There is no `User-Agent`, `Transfer-Encoding`, `Expect`, `TE`, `Upgrade`, `Keep-
 
 YJ-123 (M1 of YJ-121): the AI mapping of `PROTOCOL` was `ProtocolFailure`. That outcome has no reach flag, because the scope check before the send also returns it, so its text «Ответ провайдера не распознан и не показан» cannot carry the charge warning. A malformed HTTP answer after the send boundary now gives `TransportFailure(true)`.
 
+### YJ-173 M3: an unusable HTTP answer may still be billable
+
+`Refused`, `Incomplete` and `ProtocolFailure` come only from an HTTP answer after the send boundary: an HTTP 200 refusal, safety stop or length stop, a malformed body, or an unexpected status. The provider had the text and may charge. Their texts now end with «провайдер мог начислить оплату». The scope check before the send, which returned `ProtocolFailure`, now returns `TransportFailure(mayHaveReachedProvider = false)` («Текст не отправлен»). So `ProtocolFailure` always means "an answer came". `aSemanticFailureInAnHttp200KeepsTheChargeWarning` and `noOutcomeWithoutAReachFlagClaimsThatNothingWasSent` pin this.
+
 ## Known gaps, stated on purpose
 
-- **No transport.** `RemoteTransport` is a documented port. The HTTPS client, single send, redirect refusal, streamed body limit, cancellation, the atomic credential binding and the `SendPermit.consume()` send boundary are untested until a dependency review picks a client.
+- **No transport in this module.** `RemoteTransport` is a documented port. The source-only implementation is `:connected-transport` (YJ-173). Its synthetic tests cover the send order; the loopback, emulator and device gates are still open, and no app module uses it.
 - **No announcing writer.** The allowlist repository and the credential store that must call the change methods (see "The exact bound") do not exist yet. Nothing reads `rejectedGeneration()` yet; the session controller (YJ-111 C5) must do it.
 - **No credential store.** `CredentialStatusSource` exposes only status and generation. Keystore storage, provisioning and the atomic "value if generation" read that the transport needs belong to a separate connected module.
 - **No reviewed model.** `ModelRegistry.REVIEWED` is empty, so even a connected binding answers `MODEL_UNREVIEWED`. Adding a profile is a reviewed patch with the documentation date.

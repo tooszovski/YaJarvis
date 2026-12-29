@@ -11,6 +11,7 @@ import local.yajarvis.remote.RemoteTransport
 import local.yajarvis.remote.Revocation
 import local.yajarvis.remote.TransportError
 import local.yajarvis.remote.TransportResult
+import local.yajarvis.remote.USER_CANARY
 import local.yajarvis.remote.WireRequest
 import local.yajarvis.remote.response
 import org.junit.Assert.assertEquals
@@ -759,6 +760,45 @@ class ExternalAiCoordinatorTest {
         rig.coordinator.invalidate()
         assertNull(rig.preview().blocked)
         assertEquals(1, rig.transport.requests.size)
+    }
+
+    // YJ-173 M3: an HTTP answer that is not usable text still came after the send, so it may be billable.
+
+    @Test
+    fun aSemanticFailureInAnHttp200KeepsTheChargeWarning() {
+        val refusal = """{"status":"completed","error":null,"output":[{"type":"message","role":"assistant",""" +
+            """"content":[{"type":"refusal","refusal":"$USER_CANARY"}]}]}"""
+        val cases: List<Pair<TransportResult, AiOutcome>> = listOf(
+            response(200, """{"status":"incomplete","error":null,"output":[]}""") to AiOutcome.Incomplete,
+            response(200, refusal) to AiOutcome.Refused,
+            response(200, "not json") to AiOutcome.ProtocolFailure,
+            response(200, """{"status":"failed","error":{"message":"$USER_CANARY"},"output":[]}""") to AiOutcome.ProtocolFailure,
+            response(400, """{"error":{"message":"$USER_CANARY"}}""") to AiOutcome.ProtocolFailure,
+            response(302, "{}") to AiOutcome.ProtocolFailure
+        )
+        for ((reply, expected) in cases) {
+            val rig = Rig()
+            rig.reply = { reply }
+            val outcome = rig.coordinator.send(rig.approve())
+            assertSame("$reply", expected, outcome)
+            val text = AiText.outcome(outcome)
+            assertTrue(text, text.endsWith("провайдер мог начислить оплату"))
+            // The provider body is never shown, also not its error text.
+            assertFalse(text, text.contains(USER_CANARY))
+            assertEquals(1, rig.sent.size)
+            assertNull(rig.coordinator.rejectedGeneration(AiProvider.OPENAI))
+            assertFalse(rig.admission.active)
+        }
+    }
+
+    @Test
+    fun noOutcomeWithoutAReachFlagClaimsThatNothingWasSent() {
+        // Each text of an outcome that only an answer produces carries the charge warning and never "not sent".
+        for (outcome in listOf(AiOutcome.Refused, AiOutcome.Incomplete, AiOutcome.ProtocolFailure)) {
+            val text = AiText.outcome(outcome)
+            assertTrue(text, text.contains("начислить оплату"))
+            assertFalse(text, text.contains("не отправлен"))
+        }
     }
 
     private var outcomeInside: AiOutcome? = null

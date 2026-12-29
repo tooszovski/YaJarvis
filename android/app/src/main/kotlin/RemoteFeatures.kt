@@ -1,5 +1,9 @@
 package local.yajarvis.kotlin.app
 
+import android.content.Context
+import androidx.compose.runtime.Composable
+import local.yajarvis.settings.DisplayPreferences
+
 /*
  * YJ-181 / C6: the one seam between MainActivity and the remote features of the connected 0.6 plan (architecture D4).
  *
@@ -38,6 +42,8 @@ internal interface RemoteFeatures {
     /** This build may open the local web panel. False in the connected build (F10): native settings stay. */
     val webPanel: Boolean
 
+    @Composable fun Content(display: DisplayPreferences, onLeave: () -> Unit)
+
     /** One explicit owner tap. Checks [RemoteFeaturesHost.remoteAdmitted] itself; a refusal changes nothing. */
     fun enter(): RemoteEntry
 
@@ -50,6 +56,7 @@ internal interface RemoteFeatures {
 
 /** What the Activity gives to the remote features. Both calls run on the main thread. */
 internal interface RemoteFeaturesHost {
+    val context: Context
     /** The idle, visible, focused command screen with the settings admission: the only place of a remote entry. */
     fun remoteAdmitted(): Boolean
 

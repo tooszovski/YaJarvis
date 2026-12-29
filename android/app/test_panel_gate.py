@@ -134,6 +134,7 @@ MAIN_ACTIVITY = ('package local.yajarvis.kotlin.app\nimport local.yajarvis.panel
                  '    fun onWindowFocusChanged() = remote.leave(RemoteLeave.WINDOW)\n'
                  '    fun onPause() = remote.leave(RemoteLeave.PAUSE)\n'
                  '    fun onStop() = remote.leave(RemoteLeave.BACKGROUND)\n'
+                 '    fun onUserLeaveHint() = remote.leave(RemoteLeave.BACKGROUND)\n'
                  '    fun onDestroy() = remote.close()\n'
                  '}\n')
 
@@ -156,10 +157,9 @@ CONNECTED_STUB = ('package local.yajarvis.kotlin.app\n'
                   '// RemoteEntry.ENTERED, java.net.Socket, Dialog and window.clearFlags( in a comment are not code.\n'
                   'internal fun remoteFeatures(host: RemoteFeaturesHost): RemoteFeatures = ConnectedRemoteFeatures(host)\n'
                   'private class ConnectedRemoteFeatures(private val host: RemoteFeaturesHost) : RemoteFeatures {\n'
-                  '    override val busy: Boolean get() = false\n'
+                  '    override val busy: Boolean get() = processOwner != null\n'
                   '    override val webPanel: Boolean get() = false\n'
-                  '    override fun enter(): RemoteEntry =\n'
-                  '        if (host.remoteAdmitted()) RemoteEntry.UNAVAILABLE_IN_BUILD else RemoteEntry.NOT_ADMITTED\n'
+                  '    override fun enter(): RemoteEntry { return RemoteEntry.ENTERED }\n'
                   '}\n')
 
 CONNECTED_ACTIVITY = '<activity android:name=".MainActivity" android:label="Джарвис · Сеть" tools:replace="android:label"/>'
@@ -550,15 +550,14 @@ class VariantTest(FixtureCase):
         extra = gate.CONNECTED_DIR + '/kotlin/platform/Extra.kt'
         pkg = 'package local.yajarvis.kotlin.app\n'
         cases = {
-            'connected enters': (connected, 'replace', ('RemoteEntry.UNAVAILABLE_IN_BUILD', 'RemoteEntry.ENTERED'),
-                                 'must stay closed'),
+            'connected enters twice': (connected, 'append', 'val extra = RemoteEntry.ENTERED\n', 'expected exactly one'),
             'connected enters in another file': (extra, 'write', pkg + 'val e = RemoteEntry.ENTERED\n', 'must stay closed'),
             'offline enters': (offline, 'replace', ('RemoteEntry.UNAVAILABLE_IN_BUILD', 'RemoteEntry.ENTERED'),
                                'must stay closed'),
             'connected keeps the panel': (connected, 'replace', ('webPanel: Boolean get() = false',
                                                                  'webPanel: Boolean get() = true'),
                                           "expected exactly one 'override val webPanel: Boolean get() = false'"),
-            'connected busy': (connected, 'replace', ('busy: Boolean get() = false', 'busy: Boolean get() = true'),
+            'connected busy': (connected, 'replace', ('busy: Boolean get() = processOwner != null', 'busy: Boolean get() = true'),
                                "expected exactly one 'override val busy"),
             'offline drops the panel': (offline, 'replace', ('webPanel: Boolean get() = true',
                                                              'webPanel: Boolean get() = false'),
@@ -569,6 +568,18 @@ class VariantTest(FixtureCase):
                                          'connected source set: expected 1 remoteFeatures factory, found 2'),
             'no offline factory': (offline, 'replace', ('internal fun remoteFeatures(', 'internal fun other('),
                                    'offline source set: expected 1 remoteFeatures factory, found 0'),
+            'verifier outside composition': (extra, 'write', pkg + 'val v = HttpsURLConnection.getDefaultHostnameVerifier()\n',
+                                             'network API'),
+            'other verifier call in composition': (gate.CONNECTED_DIR + '/kotlin/ConnectedComposition.kt', 'write',
+                                                     pkg + 'val verifier = HttpsURLConnection.getDefaultHostnameVerifier()\nval x = HttpsURLConnection.getDefaultHostnameVerifier()\n',
+                                                     'network API'),
+            'aliased tls import': (gate.CONNECTED_DIR + '/kotlin/ConnectedComposition.kt', 'write',
+                                   pkg + 'import javax.net.ssl.HttpsURLConnection as Net\n', 'network API'),
+            'tls member import': (gate.CONNECTED_DIR + '/kotlin/ConnectedComposition.kt', 'write',
+                                  pkg + 'import javax.net.ssl.HttpsURLConnection.setDefaultHostnameVerifier\n', 'network API'),
+            'extended verifier call': (gate.CONNECTED_DIR + '/kotlin/ConnectedComposition.kt', 'write',
+                                       pkg + 'val verifier = HttpsURLConnection.getDefaultHostnameVerifier().verify(x, y)\n',
+                                       'network API'),
             'socket in connected': (extra, 'write', pkg + 'val s = javax.net.ssl.SSLSocketFactory.getDefault()\n',
                                     'network API'),
             'url in offline': (offline, 'append', 'val u = java.net.URL("https://x")\n', 'network API'),
@@ -632,7 +643,7 @@ class VariantTest(FixtureCase):
         }
         for reason in ('WINDOW', 'PAUSE', 'BACKGROUND'):
             cases[f'no leave {reason}'] = (activity, 'replace', (f'remote.leave(RemoteLeave.{reason})', 'Unit'),
-                                           f"expected 1 of 'remote.leave(RemoteLeave.{reason})', found 0")
+                                           f"expected {2 if reason == 'BACKGROUND' else 1} of 'remote.leave(RemoteLeave.{reason})', found 0")
         for name in gate.ADMISSIONS:
             body = ADMISSION.format(name=name)
             cases[f'{name} ignores remote'] = (activity, 'replace', (body, body.replace('remote.busy', 'busy')),

@@ -106,10 +106,10 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.material3:material3:1.3.2")
     implementation("androidx.compose.ui:ui:1.7.8")
-    // YJ-181 / C6: no connected dependency yet. C7 adds the reviewed modules (credential-vault,
-    // credential-vault-android, connected-transport, connected-state) only inside `if (connectedBuild)` as
-    // "connectedImplementation"(project(...)), in the same change that adds them to connectedProjects below. A plain
-    // implementation line would reach the offline APK; verifyClasspathIsolation then fails.
+    if (connectedBuild) {
+        "connectedImplementation"(project(":connected-session"))
+        "connectedImplementation"(project(":credential-vault-android"))
+    }
 }
 tasks.named("preBuild") { dependsOn(":native-integration:buildNative") }
 
@@ -119,7 +119,7 @@ tasks.named("preBuild") { dependsOn(":native-integration:buildNative") }
  * classpaths of its variants before compilation; an unresolved dependency also fails.
  */
 val offlineProjects = setOf(":audio", ":domain", ":native-integration", ":panel", ":remote-contract", ":speech")
-val connectedProjects = offlineProjects
+val connectedProjects = offlineProjects + setOf(":connected-session", ":connected-state", ":connected-transport", ":credential-vault", ":credential-vault-android")
 
 data class ClasspathInventory(
     val projects: Set<String>, val modules: Set<String>, val other: Set<String>, val failures: Set<String>
@@ -242,7 +242,19 @@ val testPanelGate = tasks.register<Exec>("testPanelGate") {
     commandLine("python3", "-I", file("test_panel_gate.py").path)
     outputs.upToDateWhen { false }
 }
-tasks.named("check") { dependsOn(verifyPanelIsolation, testPanelGate) }
+val testConnectedCleanupPolicy = tasks.register<Exec>("testConnectedCleanupPolicy") {
+    inputs.files("test_connected_cleanup_policy.py", "src/connected/kotlin/ConnectedRemoteFeatures.kt")
+    environment("PYTHONDONTWRITEBYTECODE", "1")
+    commandLine("python3", "-I", file("test_connected_cleanup_policy.py").path)
+    outputs.upToDateWhen { false }
+}
+val testConnectedPagePolicy = tasks.register<Exec>("testConnectedPagePolicy") {
+    inputs.files("panel_gate.py", "test_connected_session_page_policy.py", "src/connected/kotlin/ConnectedSessionPage.kt")
+    environment("PYTHONDONTWRITEBYTECODE", "1")
+    commandLine("python3", "-I", file("test_connected_session_page_policy.py").path)
+    outputs.upToDateWhen { false }
+}
+tasks.named("check") { dependsOn(verifyPanelIsolation, testPanelGate, testConnectedCleanupPolicy, testConnectedPagePolicy) }
 
 // Final package verification is also run by verify-apk against the real catalog artifact.
 val testReplyBankApkGate = tasks.register<Exec>("testReplyBankApkGate") {

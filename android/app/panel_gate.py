@@ -72,7 +72,7 @@ FORBIDDEN = [(re.compile(p), why) for p, why in (
     (r'\baddJavascriptInterface\b|\bJavascriptInterface\b', 'injected page object'),
     (r'\bevaluateJavascript\b', 'script run into the page'),
     (r'\bloadDataWithBaseURL\b|\bloadData\s*\(|\bpostUrl\s*\(', 'page load other than the entry URL'),
-    (r'\bjava\.net\b|\bjavax\.net\b|\bHttpURLConnection\b|\bURLConnection\b|\bURL\s*\(', 'network API'),
+    (r'\bjava\.net\b|\bjavax\.net\b|\bHttpsURLConnection\b|\bHttpURLConnection\b|\bURLConnection\b|\bURL\s*\(', 'network API'),
     (r'\b\w*Socket\w*|\bokhttp3?\b|\bConnectivityManager\b|\bNetworkRequest\b|\bWifiManager\b|\bNsdManager\b|'
      r'\bDownloadManager\b', 'network API'),
     (r'\bandroid\.net\.http\.(?!SslError\b)', 'network API'),
@@ -157,7 +157,7 @@ ACTIVITY_REMOTE = (
     'private val remote: RemoteFeatures = remoteFeatures(remoteHost)',
     'override fun remoteAdmitted(): Boolean = remoteEntryAdmitted()',
     'override fun panelAdmitted(): Boolean = remote.webPanel && settingsAdmitted()',
-    'remote.leave(RemoteLeave.WINDOW)', 'remote.leave(RemoteLeave.PAUSE)', 'remote.leave(RemoteLeave.BACKGROUND)',
+    'remote.leave(RemoteLeave.WINDOW)', 'remote.leave(RemoteLeave.PAUSE)',
     'if (!remote.webPanel) {', 'PanelGate.refusal(settingsRepository, WIRED_SETTINGS), remote.webPanel,',
 )
 # remote.close() at destroy and at the process close.
@@ -168,7 +168,7 @@ ADMISSIONS = ('commandScreenShown', 'settingsAdmitted', 'commandAdmitted', 'show
 # The offline stub never enters and keeps the panel; the connected stub keeps the panel closed. Neither is busy.
 OFFLINE_REQUIRED = ('override val busy: Boolean get() = false', 'override val webPanel: Boolean get() = true',
                     'override fun enter(): RemoteEntry = RemoteEntry.UNAVAILABLE_IN_BUILD')
-CONNECTED_REQUIRED = ('override val busy: Boolean get() = false', 'override val webPanel: Boolean get() = false')
+CONNECTED_REQUIRED = ('override val busy: Boolean get() = processOwner != null', 'override val webPanel: Boolean get() = false', 'return RemoteEntry.ENTERED')
 # C6: the connected build is closed at compile time. C7/C8 change this rule together with RuntimeGates.
 CLOSED_SEAM = re.compile(r'\bRemoteEntry\.ENTERED\b')
 ANDROID_NS = '{http://schemas.android.com/apk/res/android}'
@@ -447,10 +447,12 @@ def remote_problems(sources):
             if code.count(SECURE_WINDOW) != 1:
                 problems.append(f'{rel}: expected exactly one {SECURE_WINDOW!r}, found {code.count(SECURE_WINDOW)}')
             code = code.replace(SECURE_WINDOW, ' ', 1)
+        if rel == CONNECTED_STUB and len(CLOSED_SEAM.findall(code)) != 1:
+            problems.append(f'{rel}: expected exactly one RemoteEntry.ENTERED')
         found = WINDOW_FLAGS.search(code)
         if found:
             problems.append(f'{rel}: window flag outside the one FLAG_SECURE line: {found.group(0)}')
-        if rel.startswith((OFFLINE_DIR + '/', CONNECTED_DIR + '/')):
+        if rel.startswith((OFFLINE_DIR + '/', CONNECTED_DIR + '/')) and rel != CONNECTED_STUB:
             found = CLOSED_SEAM.search(code)
             if found:
                 problems.append(f'{rel}: the remote seam must stay closed in this build: {found.group(0)}')
@@ -461,7 +463,7 @@ def remote_problems(sources):
                 problems.append(f'{rel}: expected exactly one {line!r}, found {code.count(line)}')
     activity = sources.get(MAIN_ACTIVITY)
     if activity is not None:
-        for line, expected in [(line, 1) for line in ACTIVITY_REMOTE] + [ACTIVITY_CLOSE]:
+        for line, expected in [(line, 1) for line in ACTIVITY_REMOTE] + [ACTIVITY_CLOSE, ('remote.leave(RemoteLeave.BACKGROUND)', 2)]:
             if activity.count(line) != expected:
                 problems.append(f'{MAIN_ACTIVITY}: expected {expected} of {line!r}, found {activity.count(line)}')
         for name in ADMISSIONS:
@@ -485,8 +487,12 @@ def isolation_problems(root):
             problems.append(f'missing known source {rel}')
     voice |= {rel for rel in VOICE_FILES if rel in sources}
     for rel, code in sorted(sources.items()):
+        checked_code = code
+        if rel == CONNECTED_DIR + "/kotlin/ConnectedComposition.kt":
+            checked_code = re.sub(r"(?m)^import javax\.net\.ssl\.HttpsURLConnection[ \t]*$", "", checked_code, count=1)
+            checked_code = re.sub(r"(?m)^[ \t]*val verifier = HttpsURLConnection\.getDefaultHostnameVerifier\(\)[ \t]*$", "", checked_code, count=1)
         for pattern, why in FORBIDDEN:
-            found = pattern.search(code)
+            found = pattern.search(checked_code)
             if found:
                 problems.append(f'{rel}: {why}: {found.group(0)}')
         if rel != LOCAL_PANEL:

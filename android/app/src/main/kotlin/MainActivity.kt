@@ -25,6 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import java.time.ZonedDateTime
 import local.yajarvis.audio.AudioRuntime
@@ -181,11 +182,14 @@ class MainActivity : ComponentActivity() {
     private val voiceLoop = VoiceLoop(commands, MonotonicClock { SystemClock.elapsedRealtime() })
 
     /** YJ-181 / C6: what this Activity gives to [remote]. Main thread only; see RemoteFeatures.kt. */
+    private var remoteRevision by mutableIntStateOf(0)
     private val remoteHost = object : RemoteFeaturesHost {
+        override val context: Context get() = this@MainActivity
         override fun remoteAdmitted(): Boolean = remoteEntryAdmitted()
 
         override fun remoteChanged() {
             if (destroyed) return
+            remoteRevision++
             enforceSettings()
             syncCommands()
         }
@@ -338,9 +342,15 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = settingsScreen) {
                 if (panel != null) closePanel(PanelEnd.BACK) else closeSettings()
             }
+            BackHandler(enabled = remote.busy) { remote.leave(RemoteLeave.BACK) }
+            @Suppress("UNUSED_VARIABLE") val revision = remoteRevision
             // YJ-140: one read of the display settings for every screen, from the current snapshot. A native write,
             // a panel reply and a panel close assign settingsView, so the visible screen takes the new size at once.
             val display = CommandDisplay.of(settingsView)
+            if (remote.busy) {
+                remote.Content(display) { remote.leave(RemoteLeave.USER) }
+                return@setContent
+            }
             if (settingsScreen) {
                 val open = panel
                 if (open != null) {
@@ -358,6 +368,7 @@ class MainActivity : ComponentActivity() {
                     VoiceScreen(voiceView, voiceNow, voiceAvailable, ::voiceReplies, ::followUp), edit = ::edit,
                     submit = ::submit, speak = ::speak, stop = ::stopCommand,
                     exit = ::closeProcess, probe = ::showAudio, settings = ::openSettings,
+                    connected = { remote.enter() }, connectedAvailable = !remote.webPanel && !remote.blocked,
                     display = display)
                 return@setContent
             }
@@ -736,6 +747,7 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         leaveHint = true
+        remote.leave(RemoteLeave.BACKGROUND)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1158,6 +1170,8 @@ private fun AudioScreen(
     display: CommandDisplay,
     copy: () -> Unit
 ) {
+    val context = LocalContext.current
+    var visibleTtsServices by remember { mutableStateOf<Int?>(null) }
     val idle = state.idle
     val waking = wake.state.active
     val caption = if (waking) screenWakeCaption(wake.state.stage) else when (state.operation) {
@@ -1194,6 +1208,15 @@ private fun AudioScreen(
                         // Two explicit taps: the silent capability check, then the fixed phrase only after an eligible check.
                         // No microphone permission is requested for TTS; nothing plays by itself.
                         OutlinedButton({ send(Event.TtsCheck) }) { Text("Проверить TTS · без звука") }
+                        OutlinedButton({
+                            @Suppress("DEPRECATION")
+                            visibleTtsServices = context.packageManager.queryIntentServices(
+                                Intent("android.intent.action.TTS_SERVICE"), 0
+                            ).size
+                        }) { Text("Показать число доступных TTS-служб") }
+                        visibleTtsServices?.let {
+                            Text("Видимых TTS-служб: $it · наличие службы не подтверждает работу голоса")
+                        }
                         OutlinedButton({ send(Event.TtsPlay) }, enabled = state.ttsEligible) {
                             Text("Произнести тестовую фразу")
                         }
@@ -1242,6 +1265,8 @@ private fun CommandScreen(
     exit: () -> Unit,
     probe: () -> Unit,
     settings: () -> Unit,
+    connected: () -> Unit,
+    connectedAvailable: Boolean,
     display: CommandDisplay
 ) {
     // YJ-164: `Session` does not see a voice reply, so a held voice loop also disables every action of this screen.
@@ -1333,6 +1358,7 @@ private fun CommandScreen(
                 }
                 // A hint only: the Activity checks the full admission on the tap.
                 TextButton(settings, enabled = idle) { Text("Настройки") }
+                if (connectedAvailable) TextButton(connected, enabled = admitted) { Text("Подключённые функции") }
             }
         }
     }

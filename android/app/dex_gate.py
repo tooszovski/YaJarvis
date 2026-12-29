@@ -4,7 +4,17 @@ import sys
 SEAM = {'offline': b'Llocal/yajarvis/kotlin/app/OfflineRemoteFeatures;',
         'connected': b'Llocal/yajarvis/kotlin/app/ConnectedRemoteFeatures;'}
 INTERFACE = b'Llocal/yajarvis/kotlin/app/RemoteFeatures;'
-CONNECTED_MODULES = b'Llocal/yajarvis/connected/'
+OFFLINE_FORBIDDEN = (b'Llocal/yajarvis/connected/', b'Llocal/yajarvis/credential/vault/',
+                     b'Llocal/yajarvis/kotlin/app/remoteui/', b'Llocal/yajarvis/kotlin/app/ConnectedComposition')
+REQUIRED_CONNECTED = tuple(x.encode() for x in (
+    'Llocal/yajarvis/connected/session/ConnectedSession;',
+    'Llocal/yajarvis/connected/state/ConnectedStateRepository;',
+    'Llocal/yajarvis/connected/transport/BoundedTlsTransport;',
+    'Llocal/yajarvis/credential/vault/CredentialVault;',
+    'Llocal/yajarvis/credential/vault/platform/AndroidCredentialVault;',
+    'Llocal/yajarvis/kotlin/app/ConnectedComposition;',
+    'Llocal/yajarvis/kotlin/app/remoteui/ConnectedSessionPageKt;',
+))
 
 
 def dex_problems(dex, variant):
@@ -16,8 +26,12 @@ def dex_problems(dex, variant):
         problems.append(f'Missing the {variant} remote seam class')
     if any(SEAM[other] in d for d in dex):
         problems.append(f'The {other} remote seam class is in the {variant} APK')
-    if any(CONNECTED_MODULES in d for d in dex):
+    if variant == 'offline' and any(prefix in d for prefix in OFFLINE_FORBIDDEN for d in dex):
         problems.append('A connected module class is in the APK')
+    if variant == 'connected':
+        for required in REQUIRED_CONNECTED:
+            if not any(required in d for d in dex):
+                problems.append(f'Missing connected class {required.decode()}')
     if not any(INTERFACE in d for d in dex):
         problems.append('Missing the remote seam interface')
     return problems
@@ -32,10 +46,14 @@ def self_test():
     }
     for variant, (expected, forbidden) in fixtures.items():
         interface = b'Llocal/yajarvis/kotlin/app/RemoteFeatures;'
-        good = [interface, expected]
+        good = [interface, expected] + (list(REQUIRED_CONNECTED) if variant == "connected" else [])
         assert not dex_problems(good, variant)
-        for bad in ([expected], [interface], good + [forbidden],
-                    good + [b'Llocal/yajarvis/connected/Injected;']):
+        bad_cases = [[expected], [interface], good + [forbidden]]
+        if variant == 'offline':
+            bad_cases += [good + [prefix + b'Injected;'] for prefix in OFFLINE_FORBIDDEN]
+        else:
+            bad_cases += [[x for x in good if x != required] for required in REQUIRED_CONNECTED]
+        for bad in bad_cases:
             assert dex_problems(bad, variant)
     print('DEX policy self-test: both variants passed')
 

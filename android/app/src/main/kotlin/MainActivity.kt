@@ -25,7 +25,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import java.time.ZonedDateTime
 import local.yajarvis.audio.AudioRuntime
@@ -861,8 +860,8 @@ private fun AudioScreen(
             else if (state.result == Result.READY && granted) "Готов к проверке"
             else outcome(state.result, granted)
     }
-    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF68E3C6), background = Color(0xFF102231))) {
-        Surface(Modifier.fillMaxSize()) {
+    YaJarvisTheme {
+        run {
             Column(
                 Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -932,8 +931,8 @@ private fun CommandScreen(
     val scale = display.textScale
     // A hint for the buttons only; each tap is checked again by the Activity and the coordinator.
     val admitted = local != null && local.active && idle
-    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF68E3C6))) {
-        Surface(Modifier.fillMaxSize(), color = Color(0xFF102231)) {
+    YaJarvisTheme {
+        run {
             Column(
                 Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally

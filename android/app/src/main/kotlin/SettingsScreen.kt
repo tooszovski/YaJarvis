@@ -28,18 +28,22 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import local.yajarvis.panel.PanelRefusal
 import local.yajarvis.settings.ChoiceKey
+import local.yajarvis.settings.DisplayPreferences
 import local.yajarvis.settings.FlagKey
 import local.yajarvis.settings.LoadStatus
 import local.yajarvis.settings.SettingKey
 import local.yajarvis.settings.SettingValue
 import local.yajarvis.settings.SettingsAvailability
-import local.yajarvis.settings.SettingsRegistry
 import local.yajarvis.settings.SettingsSnapshot
 import local.yajarvis.settings.UpdateResult
 
@@ -63,31 +67,26 @@ import local.yajarvis.settings.UpdateResult
  *     controls are disabled, the panel entry is absent, the command screen uses the defaults, and the file bytes
  *     stay unchanged.
  *  6. "Открыть веб-панель": the page loads, the countdown runs from 5:00, "Закрыть панель" and Back close it,
- *     and at 0:00 it closes by itself. A change on the page shows on the native screen after the close, and the
- *     page shows a native change after "Обновить".
+ *     and at 0:00 it closes by itself. A change on the page shows on the native screen after the close. While
+ *     the panel is open, the native screen is hidden and writes nothing, so the page is the only writer then.
+ *     "Обновить" reads the stored values again (for example after a lost reply) and sends no write.
  *  7. Without a working WebView the native screen stays and shows "Веб-панель недоступна …".
  *  8. "Размер текста" in the panel is a group of radio buttons (no HTML select, so no system popup window). A
  *     tap on an option saves it and the panel stays open. Record that no focus loss closes the panel here, and
- *     that the keyboard (Tab, arrows) moves between the options with a visible focus.
+ *     that the keyboard (Tab, arrows) moves between the options with a visible focus. Each option row is at
+ *     least 48 px high and the whole row is the touch target. The note about diagnostic entries is absent while
+ *     no diagnostic setting is on the page.
  *  9. No network: in airplane mode and with network on, the page behaves the same; no traffic of the app.
+ * 10. The native note ("Сохранено." and the other notes) is in a fixed slot under the controls: a tap on an
+ *     option never moves the options. TalkBack reads a new note without a focus change,
+ *     reads the title and the group names as headings, and reads "Размер текста" with its radio group.
  */
 
-/** The look of the command screen from the settings. Computed from the snapshot on each composition. */
-internal class CommandDisplay(val textScale: Float, val digitsRow: Boolean) {
-    companion object {
-        fun of(snapshot: SettingsSnapshot) = CommandDisplay(
-            textScale(snapshot.choice(SettingsRegistry.TEXT_SCALE)),
-            snapshot.flag(SettingsRegistry.DIGITS_ROW)
-        )
-    }
-}
-
-/** "normal" is exactly 1: the 0.4 size. */
-internal fun textScale(optionId: String): Float = when (optionId) {
-    "large" -> 1.25f
-    "huge" -> 1.5f
-    else -> 1f
-}
+/**
+ * The look of the command screen from the settings. Computed from the snapshot on each composition by the pure
+ * [DisplayPreferences.of] of `:domain`, which has the tests for each wired key and each text size option.
+ */
+internal typealias CommandDisplay = DisplayPreferences
 
 /** Scales the font size and the line height. Factor 1 returns the same style object. */
 internal fun TextStyle.scaled(factor: Float): TextStyle = if (factor == 1f) this else copy(
@@ -112,8 +111,8 @@ internal fun panelEndNotice(reason: PanelEnd): String = when (reason) {
 }
 
 internal fun panelOpenNotice(failure: PanelOpenFailure): String = when (failure) {
-    PanelOpenFailure.STORE_CORRUPT, PanelOpenFailure.STORE_UNREADABLE -> "Веб-панель закрыта: файл настроек не читается."
-    PanelOpenFailure.NO_AVAILABLE_KEY -> "Веб-панель закрыта: нет доступных настроек."
+    PanelOpenFailure.STORE_CORRUPT, PanelOpenFailure.STORE_UNREADABLE -> "Веб-панель недоступна: файл настроек не читается."
+    PanelOpenFailure.NO_AVAILABLE_KEY -> "Веб-панель недоступна: нет доступных настроек."
     PanelOpenFailure.ASSETS -> "Веб-панель недоступна: файлы страницы не загрузились. Настройки работают здесь."
     PanelOpenFailure.WEBVIEW_MISSING ->
         "Веб-панель недоступна: на устройстве нет рабочего системного WebView. Настройки работают здесь."
@@ -131,8 +130,8 @@ private fun storeError(status: LoadStatus): String? = when (status) {
 
 /** Exhaustive: a new core refusal is a compile error here. The text matches [panelOpenNotice] for each case. */
 private fun refusalText(refusal: PanelRefusal): String = when (refusal) {
-    PanelRefusal.STORE_CORRUPT, PanelRefusal.STORE_UNREADABLE -> "Веб-панель закрыта: файл настроек не читается."
-    PanelRefusal.NO_AVAILABLE_KEY -> "Веб-панель закрыта: нет доступных настроек."
+    PanelRefusal.STORE_CORRUPT, PanelRefusal.STORE_UNREADABLE -> "Веб-панель недоступна: файл настроек не читается."
+    PanelRefusal.NO_AVAILABLE_KEY -> "Веб-панель недоступна: нет доступных настроек."
     PanelRefusal.ASSETS_UNAVAILABLE -> "Веб-панель недоступна: файлы страницы не загрузились. Настройки работают здесь."
 }
 
@@ -173,14 +172,17 @@ internal fun SettingsScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Джарвис  /  $version   ·   Настройки", color = MaterialTheme.colorScheme.primary)
+            Text(
+                "Джарвис  /  $version   ·   Настройки",
+                Modifier.semantics { heading() },
+                color = MaterialTheme.colorScheme.primary
+            )
             storeError(loadStatus)?.let { Text(it, Modifier.widthIn(max = 740.dp), color = MaterialTheme.colorScheme.error) }
-            if (notice != null) Text(notice, Modifier.widthIn(max = 740.dp), style = MaterialTheme.typography.titleMedium)
             var group: Any? = null
             for (key in available.keys) {
                 if (key.group != group) {
                     group = key.group
-                    Text(key.group.label, Modifier.widthIn(max = 740.dp).fillMaxWidth().padding(top = 8.dp),
+                    Text(key.group.label, Modifier.widthIn(max = 740.dp).fillMaxWidth().padding(top = 8.dp).semantics { heading() },
                         color = MaterialTheme.colorScheme.primary)
                 }
                 when (key) {
@@ -188,6 +190,14 @@ internal fun SettingsScreen(
                     is ChoiceKey -> ChoiceRows(key, snapshot.choice(key), writable) { write(key, SettingValue.Choice(it)) }
                 }
             }
+            // A fixed slot under the controls (YJ-096 B3): a note that appears, changes or goes never moves a
+            // control, so a second tap at the same place hits the same option. Two lines fit without growth.
+            Text(
+                notice ?: "",
+                Modifier.widthIn(max = 740.dp).fillMaxWidth().heightIn(min = 56.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.titleMedium
+            )
             Text(SETTINGS_SCOPE, Modifier.widthIn(max = 740.dp).padding(vertical = 6.dp))
             if (panelRefusal == null) {
                 Text(PANEL_INFO, Modifier.widthIn(max = 740.dp))
@@ -216,8 +226,9 @@ private fun FlagRow(key: FlagKey, on: Boolean, enabled: Boolean, change: (Boolea
 
 @Composable
 private fun ChoiceRows(key: ChoiceKey, selected: String, enabled: Boolean, choose: (String) -> Unit) {
-    Text(key.label, Modifier.widthIn(max = 740.dp).fillMaxWidth().padding(horizontal = 8.dp))
+    // The label is inside the selectable group, so TalkBack reads it with the group (YJ-096 N4).
     Column(Modifier.widthIn(max = 740.dp).fillMaxWidth().selectableGroup()) {
+        Text(key.label, Modifier.fillMaxWidth().padding(horizontal = 8.dp))
         for (option in key.options) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp)

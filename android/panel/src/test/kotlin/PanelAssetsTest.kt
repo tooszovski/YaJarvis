@@ -73,10 +73,76 @@ class PanelAssetsTest {
         assertTrue(start >= 0)
         val body = js.substring(start, js.indexOf("\n  }\n", start))
         assertEquals("function reload() {\n    recoverId = pendingId;\n    load();", body)
-        assertTrue(js.contains("if (pendingId === 0 || pendingId === recoverId) {\n          pendingId = 0;\n          state = body;\n        }"))
+        assertTrue(js.contains(
+            "if (pendingId !== 0 && pendingId === recoverId) {\n          pendingId = 0;\n          adopt(body);\n" +
+                "          setStatus(TEXT.ready);\n        } else if (pendingId === 0 && adopt(body)) {\n          setStatus(TEXT.ready);\n        }"
+        ))
         assertEquals("one write post only, in send()", 1, js.occurrences("postMessage("))
         assertEquals("send(): one definition and one call in each of the two controls", 3, js.occurrences("send("))
-        assertTrue("a reply for a dropped write is ignored", js.contains("if (reply.id !== pendingId && reply.id !== 0) {"))
+        assertTrue("a reply for a dropped write goes to lateReply",
+            js.contains("if (pendingId === 0 || (reply.id !== pendingId && reply.id !== 0)) {\n      lateReply(reply.status, body);\n      return;\n    }"))
+    }
+
+    /** YJ-096 M1: the page keeps the newest state; an older read or reply never replaces it. */
+    @Test
+    fun everyStateGoesThroughMonotonicAdopt() {
+        assertEquals(1, js.occurrences("function adopt(next) {"))
+        assertTrue(js.contains("if (state === null || next.revision >= state.revision) {\n      state = next;\n      return true;\n    }\n    return false;"))
+        assertEquals("the only state assignment is in adopt()", 1, Regex("(?<!var )\\bstate = ").findAll(js).count())
+        assertTrue(js.contains("var state = null;"))
+        assertEquals("adopt: one definition and five calls", 6, js.occurrences("adopt("))
+    }
+
+    /** YJ-096 M1: a late reply never sends, takes only a newer state and says saved only when no write waits. */
+    @Test
+    fun lateReplyAdoptsOnlyANewerStateWithoutAWrite() {
+        val start = js.indexOf("function lateReply(status, body) {")
+        assertTrue(start >= 0)
+        val body = js.substring(start, js.indexOf("\n  }\n", start))
+        assertTrue(body.contains("var next = status === 200 ? body : (status === 409 ? body.state : null);"))
+        assertTrue(body.contains("if (!validState(next) || !adopt(next)) {\n      return;\n    }"))
+        assertTrue(body.contains("if (status === 200 && pendingId === 0) {\n      setStatus(TEXT.saved);\n    }"))
+        assertFalse("no write from a late reply", body.contains("send(") || body.contains("postMessage("))
+        assertFalse("a late reply does not end the wait of another write", body.contains("pendingId = 0"))
+        assertEquals("one definition and one call", 2, js.occurrences("lateReply("))
+    }
+
+    /**
+     * YJ-096: a JavaScript number is exact only up to 2^53 - 1. The page refuses a larger revision and sends no
+     * write at that value, so the reply revision is exact. The store ceiling stays higher (codec limit).
+     */
+    @Test
+    fun revisionStaysAnExactJavaScriptInteger() {
+        val limit = (1L shl 53) - 1
+        assertTrue(js.contains("var MAX_REVISION = $limit;"))
+        assertTrue(limit < local.yajarvis.settings.SettingsSnapshot.MAX_REVISION)
+        assertTrue(js.contains("Number.isSafeInteger(value.revision) &&\n      value.revision >= 0 && value.revision <= MAX_REVISION && Array.isArray(value.settings);"))
+        assertTrue(js.contains("return state !== null && state.revision >= MAX_REVISION;"))
+        assertTrue("no write at the limit", js.contains("return port !== null && pendingId === 0 && state !== null && !atLimit();"))
+        assertTrue(js.contains("byId('link').textContent = port === null ? TEXT.noPort : (atLimit() ? TEXT.limit : TEXT.port);"))
+    }
+
+    /** YJ-096 B2: the radio rows are 48px touch targets with a visible keyboard focus; no select rule is left. */
+    @Test
+    fun choiceRowsAreLargeTargetsWithVisibleFocus() {
+        assertTrue(css.contains("fieldset.choices { flex: 1 1 100%; min-width: 0; margin: 0; padding: 0; border: 0; }"))
+        val choice = css.substring(css.indexOf(".choice {"), css.indexOf("}", css.indexOf(".choice {")))
+        assertTrue(choice.contains("min-height: 48px;"))
+        assertTrue(choice.contains("display: flex;"))
+        assertTrue(css.contains("input[type=\"radio\"] { flex: 0 0 auto; width: 28px; height: 28px; margin: 0; accent-color: var(--accent); }"))
+        assertTrue(css.contains(":focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }"))
+        assertTrue(css.contains("min-height: 48px;\n  margin-top: 20px;"))
+        assertFalse(css.contains("select"))
+    }
+
+    /** YJ-096 N1: the footer about diagnostic entries shows only with a restrict-only setting on the page. */
+    @Test
+    fun diagnosticsFooterOnlyWithARestrictOnlySetting() {
+        assertTrue(html.contains("<p id=\"diagnostics\" class=\"note\" hidden>"))
+        assertTrue(js.contains("byId('diagnostics').hidden = !hasRestrictOnly();"))
+        assertTrue(js.contains("return item !== null && typeof item === 'object' && item.web === 'restrict_only';"))
+        val render = js.substring(js.indexOf("function render() {"), js.indexOf("function send(key, value) {"))
+        assertTrue("before the early return, so a null state hides it", render.indexOf("hasRestrictOnly()") < render.indexOf("if (state === null) {"))
     }
 
     @Test
@@ -191,7 +257,7 @@ class PanelAssetsTest {
             assertFalse("$name says turn off", content.contains("выключ", ignoreCase = true))
             assertFalse("$name says turn on", content.contains("включ", ignoreCase = true))
         }
-        assertTrue(html.contains("<p class=\"note\">Пункты диагностики Джарвиса здесь можно только скрыть. Скрытие не останавливает уже запущенную проверку. Показать пункты снова можно только в настройках приложения.</p>"))
+        assertTrue(html.contains("<p id=\"diagnostics\" class=\"note\" hidden>Пункты диагностики Джарвиса здесь можно только скрыть. Скрытие не останавливает уже запущенную проверку. Показать пункты снова можно только в настройках приложения.</p>"))
         assertTrue(js.contains("restrictOn: 'Пункт показан. Здесь его можно только скрыть. Скрытие не останавливает уже запущенную проверку.',"))
         assertTrue(js.contains("restrictOff: 'Пункт скрыт. Показать его снова можно только в настройках приложения ЯДжарвис.'"))
     }

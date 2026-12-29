@@ -2,10 +2,17 @@
 (function () {
   var HANDSHAKE = 'yajarvis-panel-port-v1';
   var MAX_ID = 1000000000;
+  /*
+   * 2^53 - 1, the largest integer that a JavaScript number holds exactly. The page refuses a state with a larger
+   * revision (the number may be rounded) and sends no write at this revision, so the reply revision stays exact.
+   * The native store allows more; at this limit only the native settings can change values.
+   */
+  var MAX_REVISION = 9007199254740991;
   var TEXT = {
     ready: 'Настройки ЯДжарвис загружены.',
     noPort: 'Связь с приложением не установлена: здесь изменения недоступны. Изменить настройки можно в настройках приложения ЯДжарвис.',
     port: 'Связь с приложением установлена.',
+    limit: 'Здесь изменения недоступны: номер версии настроек слишком большой. Изменить настройки можно в настройках приложения ЯДжарвис.',
     saving: 'Сохранение…',
     saved: 'Сохранено.',
     stale: 'Настройки изменились в приложении. Показаны текущие значения, повторите изменение.',
@@ -44,13 +51,30 @@
     byId('status').textContent = text;
   }
 
+  function atLimit() {
+    return state !== null && state.revision >= MAX_REVISION;
+  }
+
   function canWrite() {
-    return port !== null && pendingId === 0 && state !== null;
+    return port !== null && pendingId === 0 && state !== null && !atLimit();
   }
 
   function validState(value) {
-    return value !== null && typeof value === 'object' &&
-      typeof value.revision === 'number' && Array.isArray(value.settings);
+    return value !== null && typeof value === 'object' && Number.isSafeInteger(value.revision) &&
+      value.revision >= 0 && value.revision <= MAX_REVISION && Array.isArray(value.settings);
+  }
+
+  /*
+   * The page keeps the newest state only: a state with a lower revision than the shown one never replaces it.
+   * The store gives each change a new, higher revision, so an equal revision is the same state.
+   * Returns true when the state was taken.
+   */
+  function adopt(next) {
+    if (state === null || next.revision >= state.revision) {
+      state = next;
+      return true;
+    }
+    return false;
   }
 
   function safeId(value) {
@@ -146,13 +170,21 @@
     }
   }
 
+  /* The footer about hidden diagnostic entries shows only when the page has a restrict-only setting. */
+  function hasRestrictOnly() {
+    return state !== null && state.settings.some(function (item) {
+      return item !== null && typeof item === 'object' && item.web === 'restrict_only';
+    });
+  }
+
   function render() {
     var root = byId('settings');
     rememberFocus(root);
     while (root.firstChild) {
       root.removeChild(root.firstChild);
     }
-    byId('link').textContent = port === null ? TEXT.noPort : TEXT.port;
+    byId('link').textContent = port === null ? TEXT.noPort : (atLimit() ? TEXT.limit : TEXT.port);
+    byId('diagnostics').hidden = !hasRestrictOnly();
     if (state === null) {
       return;
     }
@@ -184,8 +216,24 @@
     port.postMessage(JSON.stringify(message));
   }
 
+  /*
+   * A reply for a write that the page no longer waits for: "Обновить" dropped the wait, and the write applied
+   * later. The page takes only a newer state from it and never sends again. "Сохранено." shows only when no
+   * other write waits; that write gets its own status.
+   */
+  function lateReply(status, body) {
+    var next = status === 200 ? body : (status === 409 ? body.state : null);
+    if (!validState(next) || !adopt(next)) {
+      return;
+    }
+    if (status === 200 && pendingId === 0) {
+      setStatus(TEXT.saved);
+    }
+    render();
+  }
+
   function onPortMessage(event) {
-    if (pendingId === 0 || typeof event.data !== 'string' || event.data.length > 65536) {
+    if (typeof event.data !== 'string' || event.data.length > 65536) {
       return;
     }
     var reply;
@@ -197,16 +245,17 @@
     if (reply === null || typeof reply !== 'object' || reply.type !== 'result') {
       return;
     }
-    if (reply.id !== pendingId && reply.id !== 0) {
+    var body = reply.body !== null && typeof reply.body === 'object' ? reply.body : {};
+    if (pendingId === 0 || (reply.id !== pendingId && reply.id !== 0)) {
+      lateReply(reply.status, body);
       return;
     }
     pendingId = 0;
-    var body = reply.body !== null && typeof reply.body === 'object' ? reply.body : {};
     if (reply.status === 200 && validState(body)) {
-      state = body;
+      adopt(body);
       setStatus(TEXT.saved);
     } else if (reply.status === 409 && validState(body.state)) {
-      state = body.state;
+      adopt(body.state);
       setStatus(TEXT.stale);
     } else if (reply.status === 422) {
       setStatus(TEXT.rejected);
@@ -231,12 +280,14 @@
         if (!validState(body)) {
           throw new Error('shape');
         }
-        if (pendingId === 0 || pendingId === recoverId) {
+        if (pendingId !== 0 && pendingId === recoverId) {
           pendingId = 0;
-          state = body;
+          adopt(body);
+          setStatus(TEXT.ready);
+        } else if (pendingId === 0 && adopt(body)) {
+          setStatus(TEXT.ready);
         }
         recoverId = 0;
-        setStatus(TEXT.ready);
         render();
       })
       .catch(function () {
@@ -249,8 +300,9 @@
    * A lost reply leaves pendingId set and keeps the controls disabled. The reload button stays enabled: it reads
    * the stored state and then drops the wait for that write. It never sends the write again. The app answers a
    * read only after an admitted write ended, so the state shows the result of that write. If the write was not
-   * yet admitted, it can apply later; the next change then gets 409 with the current state. A late reply for the
-   * dropped write does not match pendingId and is ignored.
+   * yet admitted, it can apply later. Its late reply goes to lateReply: the page takes its state only when it
+   * is newer, so the page does not keep the old value. If that reply is lost too, the next change gets 409 with
+   * the current state. Each state goes through adopt, so a slow read never brings back an older revision.
    */
   function reload() {
     recoverId = pendingId;

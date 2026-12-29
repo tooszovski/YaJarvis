@@ -11,8 +11,9 @@ package local.yajarvis.settings
  *   flag does not stop, pause or change it. The diagnostic gate stays as it is. Texts must say "hide the
  *   entry", never "turn off the diagnostic".
  * - The registry below is the single source for the native screen, the local panel page and the validation.
- * - No key is wired to the app yet. The app exposes a key (native screen or panel) only through
- *   [SettingsAvailability], and only after the consumer of that key and its test exist.
+ * - The app exposes a key (native screen or panel) only through [SettingsAvailability], and only after the
+ *   consumer of that key and its test exist. Wired now: [SettingsRegistry.TEXT_SCALE] and
+ *   [SettingsRegistry.DIGITS_ROW], read by [DisplayPreferences] (YJ-086, YJ-096). The other keys are not wired.
  * - This package has no platform, file, network or text-format dependency. Adapters live in other modules.
  * - Never remove or rename a key or an option without a codec migration. Decode rejects an unknown key or
  *   option, so a reduced registry (also a downgrade) reads the stored file as CORRUPT and the settings become
@@ -85,11 +86,14 @@ class ChoiceKey internal constructor(
 
 /**
  * The nine keys of the 0.5 registry (YJ-053). The defaults keep the 0.4 behaviour where 0.4 has the feature.
- * No key is wired to the app yet; each key documents the behaviour that the UI integration must implement.
- * Until a key is wired, keep it out of [SettingsAvailability] so that no screen shows a control without effect.
+ * Each key documents the behaviour that its UI integration must implement. Until a key is wired, keep it out of
+ * [SettingsAvailability] so that no screen shows a control without effect.
  */
 object SettingsRegistry {
-    /** Text size of the command screen. Not wired yet. Integration: scale the body text; "normal" = 0.4 size. */
+    /**
+     * Text size of the command screen. Wired: [DisplayPreferences.textScale] scales the body text; "normal" = 0.4
+     * size. A new option needs a scale in [DisplayPreferences] and a codec migration check.
+     */
     val TEXT_SCALE = ChoiceKey(
         "display.text_scale", SettingGroup.DISPLAY, "Размер текста",
         listOf(
@@ -100,7 +104,7 @@ object SettingsRegistry {
         "normal"
     )
 
-    /** Show the row of digit buttons on the command screen. Not wired yet. Default true. */
+    /** Show the row of digit buttons on the command screen. Wired: [DisplayPreferences.digitsRow]. Default true. */
     val DIGITS_ROW = FlagKey("display.digits_row", SettingGroup.DISPLAY, WebAccess.READ_WRITE, "Ряд цифр на экране команд", true)
 
     /**
@@ -249,6 +253,11 @@ class SettingsSnapshot internal constructor(val revision: Long, values: Map<Stri
          * The revision ceiling: 18 decimal digits, the codec limit. A repository at this revision refuses each
          * change with [UpdateResult.StoreFailed] and writes nothing, so it never stores a revision that decode
          * rejects. Only a hand-made file can reach it.
+         *
+         * The local panel page has a lower limit: a JavaScript number is exact only up to 2^53 - 1. The page
+         * refuses a state above that value and sends no write at that value, so its next revision stays exact.
+         * The native screen keeps this ceiling. Do not lower it here without a codec migration: a stored
+         * revision above a new ceiling would no longer decode.
          */
         const val MAX_REVISION: Long = 999_999_999_999_999_999L
 

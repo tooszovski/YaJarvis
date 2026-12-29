@@ -235,6 +235,10 @@ fi
 # Supplemental notices (libffi, OpenBLAS file headers, model Apache-2.0 text, GCC runtime, LLVM
 # libunwind, Kaldi basic-filebuf.h), each exactly once with its pinned SHA-256.
 PYTHONDONTWRITEBYTECODE=1 python3 -I app/third_party_notices.py check-apk "$apk"
+# The local settings page (YJ-097): exactly panel/index.html, panel/panel.css and panel/panel.js, each once and
+# 1..65536 bytes, with the literal SHA-256 pins of app/panel_gate.py. The same run checks that the reviewed source
+# files and the PanelAssetsTest pins equal those pins, and repeats the source isolation scan.
+PYTHONDONTWRITEBYTECODE=1 python3 -I app/panel_gate.py check-apk "$apk" .
 "$b/zipalign" -c -P 16 4 "$apk"
 "$b/aapt" dump badging "$apk" > "$tmp/badging"
 "$b/aapt" dump xmltree "$apk" AndroidManifest.xml > "$tmp/manifest"

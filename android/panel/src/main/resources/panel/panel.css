@@ -1,0 +1,73 @@
+:root {
+  color-scheme: dark;
+  --bg: #101418;
+  --fg: #eef2f5;
+  --muted: #a7b1ba;
+  --line: #2a323a;
+  --accent: #7cc4ff;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 16px 20px 32px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: system-ui, sans-serif;
+  font-size: 20px;
+  line-height: 1.4;
+}
+
+h1 { font-size: 28px; margin: 0 0 8px; }
+h2 { font-size: 22px; margin: 24px 0 8px; color: var(--accent); }
+
+.note { color: var(--muted); font-size: 16px; margin: 4px 0; }
+.status { font-weight: 600; margin: 12px 0 4px; }
+
+.group { border-top: 1px solid var(--line); }
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.name { flex: 1 1 60%; }
+
+.hint { flex: 1 1 100%; margin: 0; color: var(--muted); font-size: 15px; }
+
+input[type="checkbox"] { width: 32px; height: 32px; margin: 8px; accent-color: var(--accent); }
+
+/* A choice: a radio group without the default fieldset frame. Each option row is a 48px touch target. */
+fieldset.choices { flex: 1 1 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
+legend.name { padding: 0; margin: 0 0 4px; }
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 8px;
+  border-radius: 8px;
+}
+
+input[type="radio"] { flex: 0 0 auto; width: 28px; height: 28px; margin: 0; accent-color: var(--accent); }
+
+button {
+  min-height: 48px;
+  margin-top: 20px;
+  font-size: 18px;
+  color: var(--fg);
+  background: #1b2229;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px 16px;
+}
+
+input:disabled, button:disabled { opacity: 0.5; }
+
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }

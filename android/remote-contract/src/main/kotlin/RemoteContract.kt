@@ -150,7 +150,26 @@ class WireRequest internal constructor(
 
     val contentType: String? get() = if (bodySize > 0) "application/json" else null
 
-    /** Every header except the credential header. No cookies, no compression. */
+    /**
+     * The HTTP/1.1 framing headers (YJ-111 F8), exactly these, in this order:
+     * - `Host`: [RemoteHost.authority], without a port (443 is the https default);
+     * - `Content-Length`: [bodySize] in decimal, for each POST only (`0` for the scenario launch), never for GET;
+     * - `Connection: close`: one request per connection, no keep-alive, no reuse.
+     *
+     * There is no `User-Agent`, `Transfer-Encoding`, `Expect`, `TE`, `Upgrade`, `Keep-Alive`, `Cookie` or `Proxy-*`
+     * header. See [RemoteTransport] for the order of the full head.
+     */
+    val framingHeaders: List<Pair<String, String>>
+        get() = buildList {
+            add("Host" to host.authority)
+            if (method == HttpMethod.POST) add("Content-Length" to bodySize.toString())
+            add("Connection" to "close")
+        }
+
+    /**
+     * The content headers. Not the framing headers ([framingHeaders]) and not the credential header. No cookies, no
+     * compression.
+     */
     val fixedHeaders: List<Pair<String, String>>
         get() = buildList {
             add("Accept" to "application/json")
@@ -281,12 +300,29 @@ internal class SendGate {
 
 /**
  * The transport port. This module has no production implementation. A future connected implementation must:
- * use https to [WireRequest.host] on port 443 with the platform hostname and trust checks; send the method, path
- * and [WireRequest.fixedHeaders] as given; add the credential of [WireRequest.credential] only, under
+ * use https to [WireRequest.host] on port 443 with the platform hostname and trust checks; speak HTTP/1.1 only;
+ * write exactly the head below; add the credential of [WireRequest.credential] only, under
  * [AuthScheme.headerName], as the last step; send at most once (no retry of any kind, no redirect, no cookie, no
  * cache, no proxy override); keep the connect time under [RemoteBudget.connectMillis] and the full attempt under
  * [remainingMillis]; read the body as a stream and stop above [RemoteBudget.maxResponseBytes]; refuse a compressed
  * body; abort when [cancel] turns true; and report [TransportResult.Failure.mayHaveBeenSent] truthfully.
+ *
+ * The request head (YJ-111 F8), each line ended by CR LF, in this order and nothing else:
+ * 1. the request line `<method> <path> HTTP/1.1` with [WireRequest.method] and [WireRequest.path];
+ * 2. each pair of [WireRequest.framingHeaders] as `Name: value`, in the given order: `Host`, `Content-Length`
+ *    (POST only), `Connection: close`;
+ * 3. each pair of [WireRequest.fixedHeaders] as `Name: value`, in the given order;
+ * 4. the credential header, last: [AuthScheme.headerName], `: `, [AuthScheme.valuePrefix], then the value;
+ * 5. one empty line, then exactly [WireRequest.bodySize] bytes of [WireRequest.body] (none for GET).
+ *
+ * The transport adds no other header: no `User-Agent`, no `Transfer-Encoding`, no `Expect`, no `Keep-Alive`, no
+ * `Cookie`. The credential value occurs once in the head.
+ *
+ * Before step 1 of the send order, the transport compares the request with its closed route table (host, method,
+ * path, auth scheme, slot and body form). On a mismatch it sends nothing and returns
+ * `Failure(ROUTE_REFUSED, mayHaveBeenSent = false)`. An answer that is not valid HTTP/1.1 for the framing rules
+ * of the transport is `Failure(PROTOCOL, mayHaveBeenSent = true)`; the coordinators keep the may-have-sent warning
+ * for it (see [TransportError.PROTOCOL]).
  *
  * Send order (required), for each request:
  * 1. Credential binding, atomic: read the value of [WireRequest.credential] through one store operation that also
@@ -337,7 +373,30 @@ enum class TransportError {
      * Set by [exchange], never by a transport: the transport returned an answer without a successful
      * [SendPermit.consume]. It broke the send order, so the request may have been sent and its answer is not used.
      */
-    ADMISSION_NOT_CONSUMED
+    ADMISSION_NOT_CONSUMED,
+
+    /**
+     * The request does not match the closed route table of the transport (host, method, path, auth scheme, slot or
+     * body form). Nothing was written and no credential was read. Valid only with `mayHaveBeenSent = false`. A
+     * transport that breaks this rule is believed where it is worse: after a successful [SendPermit.consume], or
+     * with `mayHaveBeenSent = true` without a consume, [exchange] reports `mayHaveBeenSent = true`, and the
+     * coordinators treat it as a possible send (scenario `Unknown`, AI `TransportFailure(true)`).
+     */
+    ROUTE_REFUSED,
+
+    /**
+     * The answer is not valid HTTP/1.1 for the framing rules of the transport, for example a bad status line, an
+     * interim 1xx answer, conflicting or absent length fields, or a head above its limit. An answer started, so the
+     * request may have been sent: normally `mayHaveBeenSent = true`. It is never a success and never retried:
+     * - scenario launch POST: `Unknown` (the scenario may have run);
+     * - scenario check GET or catalog GET: `MALFORMED_RESPONSE` (a GET has no side effect);
+     * - AI ask: `TransportFailure(mayHaveReachedProvider = true)`, which keeps the warning that the provider may have
+     *   the text and may charge. Not `ProtocolFailure`: that outcome has no reach flag.
+     *
+     * With `mayHaveBeenSent = false` and no successful consume (a failure before the send boundary) it is a plain
+     * "not sent" failure: scenario `NotSent(TRANSPORT)` or `TRANSPORT`, AI `TransportFailure(false)`.
+     */
+    PROTOCOL
 }
 
 sealed interface TransportResult {

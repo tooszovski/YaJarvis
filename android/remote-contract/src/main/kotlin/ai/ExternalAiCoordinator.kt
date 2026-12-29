@@ -69,6 +69,37 @@ class ExternalAiCoordinator(
      */
     fun invalidate(): Revocation = drop(leaving = false)
 
+    /**
+     * The key generation of [provider] that the provider refused with 401 or 403, or null (YJ-111 F3). A number only,
+     * never a key. It lives in RAM only, and it stays until a later rejection of the same slot replaces it.
+     *
+     * It is set only by a 401 or 403 that [local.yajarvis.remote.exchange] passes on as a usable answer, with the
+     * generation of the approved ask (the slot of `ask.provider`, also when the configuration moved to another
+     * provider during the request). It is also set when that answer arrives after [stopWaiting], [invalidate] or
+     * [leave]. It is not set when:
+     * - the transport answered without a successful permit consume (`ADMISSION_NOT_CONSUMED`);
+     * - the request stopped before its send boundary (`CREDENTIAL_CHANGED`, `ADMISSION_REVOKED`, a cancel);
+     * - the 401 or 403 arrived after the deadline, above the size limit or compressed: [exchange] turns it into
+     *   `TIMEOUT`, `BODY_TOO_LARGE` or `COMPRESSED_REFUSED` first.
+     *
+     * Rules for the caller (the session controller):
+     * 1. Read it after each return of [send], whatever the outcome, also [AiOutcome.Cancelled] and
+     *    [AiOutcome.TransportFailure]. Read it on the same worker.
+     * 2. Give the value to the credential writer, for example `rejectCredential(provider.credential, generation)`.
+     *    The writer marks the slot REJECTED only while the slot still holds this generation, then calls [invalidate].
+     *    A newer key is never marked.
+     * 3. Complete this report before the next operation is admitted. The [invalidate] of the writer increments the
+     *    epoch and cancels a request in flight, also a send to another provider.
+     * 4. Do not report from inside [send] or the transport: the [invalidate] of the writer then turns
+     *    [AiOutcome.AuthenticationRejected] into [AiOutcome.Cancelled].
+     * 5. The writer never uses a generation value of a slot again in one process. This value stays, so a new key
+     *    with a used value is blocked as rejected.
+     *
+     * It holds the coordinator lock only for the read, and no lock is held across the transport call, so it never
+     * waits for a request in flight. Any thread may call it.
+     */
+    fun rejectedGeneration(provider: AiProvider): Long? = synchronized(lock) { rejected[provider.credential] }
+
     /** "Остановить ожидание". Before the send boundary nothing is written; after it the provider may have the text. */
     fun stopWaiting() {
         val signal = synchronized(lock) { inFlight }
@@ -166,6 +197,9 @@ class ExternalAiCoordinator(
                         if (abandoned(ask, signal)) AiOutcome.Cancelled(mayHaveReachedProvider = false)
                         else AiOutcome.Blocked(AiBlock.STALE)
                     result.error == TransportError.CANCELLED -> AiOutcome.Cancelled(reached)
+                    // PROTOCOL, ROUTE_REFUSED and the rest (YJ-123 M1). Before the boundary nothing left the device;
+                    // after it the text may have, and the provider may charge. ProtocolFailure has no reach flag
+                    // (the scope check above also returns it), so a malformed HTTP answer must not map to it.
                     else -> AiOutcome.TransportFailure(reached)
                 }
                 is TransportResult.Response -> {

@@ -8,7 +8,7 @@ Pure JVM contracts for two remote features of YaJarvis 0.5: launching an owner-a
 
 | Package | File | Content |
 |---|---|---|
-| `local.yajarvis.remote` | `RemoteContract.kt` | `MonotonicClock`, `CancelSignal`, `RemoteBinding`, `RemoteAdmission`, `CredentialSlot`/`CredentialStatus`/`CredentialState`/`CredentialStatusSource`, `RemoteBudget`, `RemoteHost`, `AuthScheme`, `WireRequest` (internal constructor; slot and approved credential generation, no value), `RemoteTransport` (port only, atomic credential binding and permit consume required), `SendPermit`, `SendGate` (internal), `Revocation`, `TransportResult`, `TransportError.CREDENTIAL_CHANGED`/`ADMISSION_REVOKED`/`ADMISSION_NOT_CONSUMED` |
+| `local.yajarvis.remote` | `RemoteContract.kt` | `MonotonicClock`, `CancelSignal`, `RemoteBinding`, `RemoteAdmission`, `CredentialSlot`/`CredentialStatus`/`CredentialState`/`CredentialStatusSource`, `RemoteBudget`, `RemoteHost`, `AuthScheme`, `WireRequest` (internal constructor; slot and approved credential generation, no value; `framingHeaders`, `fixedHeaders`), `RemoteTransport` (port only, exact request head, atomic credential binding and permit consume required), `SendPermit`, `SendGate` (internal), `Revocation`, `TransportResult`, `TransportError.CREDENTIAL_CHANGED`/`ADMISSION_REVOKED`/`ADMISSION_NOT_CONSUMED`/`ROUTE_REFUSED`/`PROTOCOL` |
 | | `StrictJson.kt` | Strict bounded RFC 8259 parser and string quoting |
 | | `PlainText.kt` | Bounds and hidden-character checks |
 | `local.yajarvis.remote.scenario` | `Scenario.kt` | `ScenarioId`, `ScenarioSlot`, `CatalogEntry`, `ScenarioCatalog`, `ScenarioAllowlist`, `AllowlistSource` |
@@ -48,7 +48,7 @@ Contract code and tests with test-only transports. This is not a connected imple
 - **One linearization point.** Each coordinator owns a `SendGate`: one `AtomicReference` holds the admission version, the current `SendPermit` and its phase (`IDLE`, `ARMED`, `REVOKED`, `SENDING`). Arm, consume, invalidate and release are each one compare-and-set. A consume and an invalidation are ordered by their successful compare-and-set. There is no lock, nothing waits, and nothing is held across a transport call. A test calls `leave()` and the change method from a second thread while the first thread is inside the transport.
 - **Coordinator side.** `launch`, `loadCatalog` and `send` read the gate version *before* they read the credential state, the allowlist, the configuration or the lifecycle state. `exchange()` arms one permit with that version immediately before it calls the transport. If any invalidation came after the read, no permit is armed and the transport is not called. Both requests of one scenario attempt (check GET and POST) use the same version.
 - **Invalidation.** Scenario: `leave()` and `allowlistOrCredentialChanged()`. AI: `leave()`, `invalidate()` and `stopWaiting()`. An armed permit becomes revoked. A consumed permit stays committed; the call returns `Revocation.ALREADY_SENDING`, so the UI can say that one request under the old state may have reached the provider.
-- **Transport side.** `RemoteTransport.execute` now receives the `SendPermit`. Required order: (1) atomic `valueIfGeneration` credential read; (2) connect and TLS, no request byte; (3) `permit.consume()` immediately before the first request byte, and on `false` write nothing and return `Failure(ADMISSION_REVOKED, mayHaveBeenSent = false)`; (4) write. Only `exchange()` calls a transport (source policy test).
+- **Transport side.** `RemoteTransport.execute` now receives the `SendPermit`. Before step 1 the transport checks its route table (`ROUTE_REFUSED`, see YJ-115). Required order: (1) atomic `valueIfGeneration` credential read; (2) connect and TLS, no request byte; (3) `permit.consume()` immediately before the first request byte, and on `false` write nothing and return `Failure(ADMISSION_REVOKED, mayHaveBeenSent = false)`; (4) write. Only `exchange()` calls a transport (source policy test).
 - **May-have-been-sent stays truthful.** `exchange()` treats the permit, not the transport, as the authority. It never downgrades a "may have been sent". It upgrades each failure after a successful consume to `mayHaveBeenSent = true`. A `Response` without a successful consume becomes `Failure(ADMISSION_NOT_CONSUMED, mayHaveBeenSent = true)`: the answer is not used (scenario `Unknown`, AI `TransportFailure(true)`), because the request may have left anyway. A revoked permit maps to `Refused(CANCELLED)` after `leave()`, otherwise `Refused(STALE)` (AI: `Cancelled(false)` or `Blocked(STALE)`).
 - **Catalog after leave.** `loadCatalog()` makes its final check after the decode: first the deadline (the attempt budget covers the decode), then the lifecycle state. A catalog never returns to a screen that the owner left during the request or the decode. The test uses the clock read of that final check as the seam and pins the read count.
 
@@ -63,10 +63,56 @@ The gate orders a change against a send only when the writer announces the chang
 
 `anUnannouncedChangeAtTheSendBoundaryIsNotSeen` documents item 1: an unannounced unbind after the recheck is not seen and the POST goes. That is the bound, not a wanted behavior.
 
+## Contract hardening (YJ-115, fixes F3, F8, F9 of YJ-111)
+
+Contract code and tests with test-only transports. All runtime gates stay closed: the default build is still `UnavailableInBuild`, `CredentialStatusSource.NONE` and an empty `ModelRegistry.REVIEWED`. Routes, hosts and budgets do not change.
+
+### F3: the rejected generation reaches the writer
+
+- `ScenarioCoordinator.rejectedGeneration(): Long?` and `ExternalAiCoordinator.rejectedGeneration(provider): Long?` return the credential generation that the provider refused with 401 or 403, or `null`. They return a number only, never a credential. The value lives in RAM and stays until a later rejection of the same slot replaces it.
+- A rejection is recorded for each route: scenario catalog GET, check GET and launch POST; AI POST of each provider. The recorded value is the generation that the request carried (AI: the slot of `ask.provider`, also when the configuration moved to another provider during the request). It is also recorded when the answer arrives after `leave()`, `stopWaiting()`, `invalidate()` or an announced credential replacement, although that answer is not shown.
+- Nothing is recorded for:
+  - a response without a successful permit consume (`ADMISSION_NOT_CONSUMED`), also a 401 or 403: the transport broke the send order, so its answer is not evidence;
+  - a stopped request (`CREDENTIAL_CHANGED`, `ADMISSION_REVOKED`, a cancel before the send boundary);
+  - a 401 or 403 after the deadline, above the size limit or compressed: `exchange()` turns it into `TIMEOUT`, `BODY_TOO_LARGE` or `COMPRESSED_REFUSED` before the decode.
+- Required wiring for the session controller:
+  1. Read the accessor **after each return** of `launch`, `loadCatalog` or `send`, whatever the outcome: also `Cancelled`, `Unknown`, `Refused`, `TransportFailure` and `VerificationFailed(CANCELLED)`. Read it on the same worker.
+  2. Give the value to the writer, for example `rejectCredential(slot, generation)`. The writer marks the slot `REJECTED` only while the slot still holds that generation. A newer credential is never marked.
+  3. The writer then announces the change: `allowlistOrCredentialChanged()` (scenario) or `invalidate()` (AI).
+  4. Complete the report before the next operation is admitted. The AI `invalidate()` increments the epoch and cancels a request in flight, so a late report for one provider cancels a send to another provider.
+  5. Never report from inside the call or the transport: the announcement then turns `AuthenticationRejected` into `Cancelled`.
+  6. **No re-use of a generation value.** The writer never gives a slot a generation value that the slot had before in the same process. The accessor value stays, so a new credential with a used value is blocked as rejected (`aReusedGenerationValueBlocksANewKey`/`…NewToken` pin this bound).
+- After a restart the coordinator holds nothing; the stored `REJECTED` status blocks the slot. The tests model the store with a map.
+
+### F8: the exact HTTP/1.1 request head
+
+`WireRequest.framingHeaders` defines the framing headers. The transport writes this head and nothing else, each line ended by CR LF:
+
+1. `<METHOD> <path> HTTP/1.1`
+2. `Host: <authority>` (no port; 443 is the https default)
+3. `Content-Length: <bodySize>` for each POST only (`0` for the scenario launch), never for GET
+4. `Connection: close`
+5. `WireRequest.fixedHeaders` in order: `Accept: application/json`, `Accept-Encoding: identity`, and `Content-Type: application/json` when the body is not empty
+6. the credential header, last: `AuthScheme.headerName`, `: `, `AuthScheme.valuePrefix`, value
+7. an empty line, then exactly `bodySize` body bytes
+
+There is no `User-Agent`, `Transfer-Encoding`, `Expect`, `TE`, `Upgrade`, `Keep-Alive`, `Cookie` or `Proxy-*` header. The credential value occurs once. `WireFramingTest` holds golden heads (without the credential) for the five routes.
+
+### F9: two added transport errors
+
+| Error | When | `mayHaveBeenSent` | Scenario outcome | AI outcome |
+|---|---|---|---|---|
+| `ROUTE_REFUSED` | The request does not match the closed route table of the transport. Checked before the credential read. | `false` only | `NotSent(TRANSPORT)`; check GET or catalog: `TRANSPORT` | `TransportFailure(false)` |
+| `PROTOCOL` | The answer is not valid HTTP/1.1 for the framing rules of the transport. | normally `true` | POST: `Unknown`; check GET or catalog: `MALFORMED_RESPONSE` | `TransportFailure(true)` («Связь прервана; провайдер мог получить текст и начислить оплату») |
+
+`exchange()` keeps its rules: a failure after a successful consume is `mayHaveBeenSent = true`, and a `mayHaveBeenSent = true` is never downgraded. So `ROUTE_REFUSED` after a consume, or with `mayHaveBeenSent = true` without a consume, is a broken transport, and the coordinators treat it as a possible send (scenario `Unknown`, AI `TransportFailure(true)`). `PROTOCOL` before the consume is a plain "not sent" failure (scenario `NotSent(TRANSPORT)` or `TRANSPORT`, AI `TransportFailure(false)`). A late result after leaving the screen stays `Unknown` (scenario POST), `CANCELLED` (scenario check GET and catalog) or `Cancelled(true)` (AI). Each `PROTOCOL` case is one request: no retry.
+
+YJ-123 (M1 of YJ-121): the AI mapping of `PROTOCOL` was `ProtocolFailure`. That outcome has no reach flag, because the scope check before the send also returns it, so its text «Ответ провайдера не распознан и не показан» cannot carry the charge warning. A malformed HTTP answer after the send boundary now gives `TransportFailure(true)`.
+
 ## Known gaps, stated on purpose
 
 - **No transport.** `RemoteTransport` is a documented port. The HTTPS client, single send, redirect refusal, streamed body limit, cancellation, the atomic credential binding and the `SendPermit.consume()` send boundary are untested until a dependency review picks a client.
-- **No announcing writer.** The allowlist repository and the credential store that must call the change methods (see "The exact bound") do not exist yet.
+- **No announcing writer.** The allowlist repository and the credential store that must call the change methods (see "The exact bound") do not exist yet. Nothing reads `rejectedGeneration()` yet; the session controller (YJ-111 C5) must do it.
 - **No credential store.** `CredentialStatusSource` exposes only status and generation. Keystore storage, provisioning and the atomic "value if generation" read that the transport needs belong to a separate connected module.
 - **No reviewed model.** `ModelRegistry.REVIEWED` is empty, so even a connected binding answers `MODEL_UNREVIEWED`. Adding a profile is a reviewed patch with the documentation date.
 - **No allowlist persistence.** `ScenarioAllowlist` is in memory. The connected repository restores it and clears it when the credential generation changes.

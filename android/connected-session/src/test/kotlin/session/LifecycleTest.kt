@@ -2,6 +2,7 @@ package local.yajarvis.connected.session
 
 import local.yajarvis.connected.state.ConnectedStateRepository
 import local.yajarvis.credential.vault.CredentialVault
+import local.yajarvis.remote.HttpMethod
 import local.yajarvis.remote.RemoteBinding
 import local.yajarvis.remote.ai.DraftResult
 import local.yajarvis.remote.ai.TypedDraft
@@ -120,6 +121,97 @@ class LifecycleTest {
         assertEquals(SessionText.HIDDEN_RESULT, rig.projection().warning)
         rig.session.dismissNotices()
         assertNull(rig.projection().warning)
+    }
+
+    @Test
+    fun lateCompletionLatchesTimeoutWithoutTick() {
+        val rig = Rig()
+        rig.saveCredential(YANDEX, TOKEN_CANARY)
+        rig.session.enter(SessionScreen.SCENARIOS)
+        accepted(rig.session.requestCatalogLoad())
+        accepted(rig.session.confirmCatalogLoad(checkNotNull(rig.projection().scenarios.catalogNotice).serial))
+        rig.session.leave()
+        rig.clock.now += ConnectedSession.CLEANUP_MILLIS
+        rig.remote.runAll()
+        rig.writer.runAll()
+        assertTrue(rig.session.isRemoteClosed())
+    }
+
+    @Test
+    fun editOrCancellationAfterRemoteReturnHidesAnswer() {
+        for (cancel in listOf(false, true)) {
+            val rig = Rig()
+            rig.readyAi()
+            accepted(rig.session.previewAi(draft(PROMPT)))
+            val ticket = (rig.session.sendAi(checkNotNull(rig.projection().ai.preview).serial) as ActionAck.Accepted).ticket!!
+            rig.remote.runAll()
+            if (cancel) accepted(rig.session.cancelOperation(ticket)) else rig.session.aiDraftChanged()
+            rig.writer.runAll()
+            assertNull(rig.projection().ai.result)
+            assertEquals(SessionText.HIDDEN_RESULT, rig.projection().warning)
+        }
+    }
+
+    @Test
+    fun leaveAndReentryAfterTheCatalogAdmissionDecisionSendNothingUntilANewConfirmation() {
+        val rig = Rig()
+        rig.saveCredential(YANDEX, TOKEN_CANARY)
+        rig.session.enter(SessionScreen.SCENARIOS)
+        rig.writer.runAll()
+        accepted(rig.session.requestCatalogLoad())
+        accepted(rig.session.confirmCatalogLoad(checkNotNull(rig.projection().scenarios.catalogNotice).serial))
+        // The remote worker decided go=true; before its work the owner leaves and enters the same screen again.
+        var paused = 0
+        rig.session.afterRemoteAdmissionHook = {
+            paused += 1
+            rig.session.leave()
+            rig.session.enter(SessionScreen.SCENARIOS)
+        }
+        rig.remote.runAll()
+        rig.session.afterRemoteAdmissionHook = null
+        assertEquals(1, paused)
+        assertTrue(rig.transport.calls.isEmpty())
+        // The old operation is still active until the writer completes it: nothing new is admitted.
+        assertTrue(rig.session.isRemoteBusy())
+        assertRefused(ActionRefusal.BUSY, rig.session.requestCatalogLoad())
+        rig.writer.runAll()
+        assertFalse(rig.session.isRemoteBusy())
+        assertNull(rig.projection().scenarios.catalog)
+        assertNull(rig.projection().warning)
+        assertTrue(rig.transport.calls.isEmpty())
+        // Only a new explicit confirmation sends, and exactly one GET.
+        accepted(rig.session.requestCatalogLoad())
+        accepted(rig.session.confirmCatalogLoad(checkNotNull(rig.projection().scenarios.catalogNotice).serial))
+        rig.remote.runAll()
+        rig.writer.runAll()
+        assertEquals(1, rig.transport.sent.size)
+        assertEquals(HttpMethod.GET, rig.transport.sent.single().method)
+        assertTrue(rig.projection().scenarios.catalog != null)
+    }
+
+    @Test
+    fun aNewPreviewBetweenRemoteReturnAndPublicationHidesTheOldAnswerAndKeepsTheNewPreview() {
+        val rig = Rig()
+        rig.readyAi()
+        accepted(rig.session.previewAi(draft(PROMPT)))
+        accepted(rig.session.sendAi(checkNotNull(rig.projection().ai.preview).serial))
+        rig.remote.runAll()
+        assertEquals(1, rig.transport.sent.size)
+        // The remote returned the answer; the writer has not published it yet. The owner previews a new text.
+        val newText = "Сколько будет три плюс три"
+        accepted(rig.session.previewAi(draft(newText)))
+        val fresh = checkNotNull(rig.projection().ai.preview)
+        rig.writer.runAll()
+        val p = rig.projection()
+        assertNull(p.ai.result)
+        assertEquals(fresh.serial, p.ai.preview?.serial)
+        assertEquals(newText, p.ai.preview?.exactText)
+        assertEquals(SessionText.HIDDEN_RESULT, p.warning)
+        assertTrue(texts(p).none { it.contains(ANSWER) })
+        // No additional request.
+        rig.remote.runAll()
+        rig.writer.runAll()
+        assertEquals(1, rig.transport.sent.size)
     }
 
     @Test

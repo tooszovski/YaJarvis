@@ -63,24 +63,35 @@ const val LAUNCH_JSON = """{"status":"ok","request_id":"req-1"}"""
 val AI_ANSWER_JSON = """{"status":"completed","output":[{"type":"message","role":"assistant",""" +
     """"content":[{"type":"output_text","text":"$ANSWER"}]}]}"""
 
-class FakeClock(var now: Long = 100_000L) : MonotonicClock {
+class FakeClock(start: Long = 100_000L) : MonotonicClock {
+    /** Volatile: a race test moves the time on another thread. */
+    @Volatile
+    var now: Long = start
+
     override fun nowMillis(): Long = now
 }
 
-/** A serial worker that runs only when the test asks. Never runs a task on [submit]. */
+/**
+ * A serial worker that runs only when the test asks. Never runs a task on [submit]. The queue is thread-safe, so a
+ * race test can run one task on its own thread while the main thread queues more; it never runs two tasks at once.
+ */
 class ManualRunner : SerialRunner {
     private val queue = ArrayDeque<Runnable>()
+
+    @Volatile
     var accepting = true
-    val pending: Int get() = queue.size
+    val pending: Int get() = synchronized(queue) { queue.size }
 
     override fun submit(task: Runnable): Boolean {
-        if (!accepting) return false
-        queue.addLast(task)
-        return true
+        synchronized(queue) {
+            if (!accepting) return false
+            queue.addLast(task)
+            return true
+        }
     }
 
     fun runNext(): Boolean {
-        val task = queue.removeFirstOrNull() ?: return false
+        val task = synchronized(queue) { queue.removeFirstOrNull() } ?: return false
         task.run()
         return true
     }
@@ -216,10 +227,23 @@ class ToyCipher : SlotCipher {
 internal class RoleRecordingStore(private val inner: CredentialStore) : CredentialStore {
     val calls: MutableList<Pair<String, Role?>> = java.util.Collections.synchronizedList(ArrayList())
 
+    /** A race test pauses here: the first store mutation after the commit admission. */
+    @Volatile
+    var beforeFence: (() -> Unit)? = null
+
+    /** The number of recorded calls named [what]. */
+    fun count(what: String): Int = synchronized(calls) { calls.count { it.first == what } }
+
+    /** Every call of the repository after the load (a read of a stage, a fence, a commit or a discard). */
+    fun repositoryCalls(): Int = synchronized(calls) { calls.count { it.first != "load" } }
+
     override fun loadStatus(): Map<CredentialSlot, CredentialState> = record("load") { inner.loadStatus() }
 
     override fun reserveFloor(slot: CredentialSlot, generation: Long): FloorReservation =
-        record("fence") { inner.reserveFloor(slot, generation) }
+        record("fence") {
+            beforeFence?.invoke()
+            inner.reserveFloor(slot, generation)
+        }
 
     override fun holdsStage(stage: StageId): Boolean = record("holds") { inner.holdsStage(stage) }
 
@@ -244,19 +268,32 @@ internal class RecordingProvisioning(private val inner: CredentialProvisioning) 
     val secrets: MutableList<CharArray> = java.util.Collections.synchronizedList(ArrayList())
     val stages: MutableList<StageId> = java.util.Collections.synchronizedList(ArrayList())
     var refuseStage = false
+
+    @Volatile
     var discards = 0
     var retries = 0
+
+    /** A synthetic vault failure: each discard call throws after it is counted. */
+    @Volatile
+    var discardThrows = false
+
+    /** A race test pauses here: the vault holds the stage, and the stage call has not returned yet. */
+    @Volatile
+    var afterStage: (() -> Unit)? = null
 
     override fun stage(slot: CredentialSlot, secret: CharArray): StageId? {
         roles += SessionThreads.current()
         secrets += secret
         if (refuseStage) return null
-        return inner.stage(slot, secret)?.also { stages += it }
+        val stage = inner.stage(slot, secret)?.also { stages += it }
+        afterStage?.invoke()
+        return stage
     }
 
     override fun discardAllStages() {
         roles += SessionThreads.current()
         discards += 1
+        if (discardThrows) throw IllegalStateException("synthetic discard failure")
         inner.discardAllStages()
     }
 

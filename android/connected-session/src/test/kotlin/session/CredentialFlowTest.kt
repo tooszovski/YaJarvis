@@ -46,6 +46,26 @@ class CredentialFlowTest {
     }
 
     @Test
+    fun queuedSaveIsCancelledByLeaveShutdownOrIdleTimeout() {
+        for (mode in 0..2) {
+            val rig = Rig()
+            rig.session.enter(SessionScreen.CREDENTIALS)
+            accepted(rig.session.beginCredentialEntry(YANDEX))
+            accepted(rig.session.acceptEntryNotice())
+            for (c in TOKEN_CANARY) accepted(rig.session.typeCredentialChar(c))
+            accepted(rig.session.saveCredentialEntry())
+            when (mode) {
+                0 -> rig.session.leave()
+                1 -> rig.session.shutdown()
+                else -> { rig.clock.now += CredentialEntry.IDLE_MILLIS; rig.session.tick() }
+            }
+            rig.writer.runAll()
+            assertEquals(CredentialStatus.MISSING, rig.state(YANDEX).status)
+            assertTrue(rig.provisioning.secrets.isEmpty())
+        }
+    }
+
+    @Test
     fun onlyTheEmbeddedAlphabetAndAtMost512CharactersAreAccepted() {
         val rig = Rig()
         rig.session.enter(SessionScreen.CREDENTIALS)

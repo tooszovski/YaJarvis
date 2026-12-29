@@ -48,6 +48,11 @@ import local.yajarvis.remote.scenario.ScenarioText
  *   each write is queued to the [writer] (`state-writer`, YJ-111 F7), each remote operation to the [remote] worker.
  * - Every repository write and every vault call runs on the writer. Every coordinator send runs on the remote worker.
  *   [SessionThreads] checks the role, so a mutation on another thread fails at once.
+ * - No worker holds the session lock during a vault or repository call (YJ-224). A credential save is one
+ *   [PendingSave]: QUEUED, STAGING, COMMITTING, DONE. The writer checks it under a short lock before the stage and
+ *   again before the commit; the transition to COMMITTING is the commit admission. Lifecycle erases a QUEUED buffer at
+ *   once, marks a STAGING save cancelled (the writer erases the buffer when the stage call returns, discards the stage
+ *   and never commits), and does not undo an admitted commit: it ends with its real receipt.
  * - A 401/403 rejection is read on the remote worker after the coordinator returned, whatever the outcome, and
  *   reported to the writer with exactly the generation that the request carried (YJ-111 F3). The operation stays
  *   active until that report is complete, so the next operation is admitted only after it.
@@ -113,6 +118,30 @@ class ConnectedSession(
     private class ActiveOp(val ticket: OperationTicket) {
         var started = false
         var cancelRequested = false
+        var contentChanged = false
+    }
+
+    /** The steps of one credential save (YJ-224). */
+    private enum class SaveStep { QUEUED, STAGING, COMMITTING, DONE }
+
+    /**
+     * One credential save. Its fields are guarded by [lock]. The writer task holds this object, never a separate copy
+     * of the value: [buffer] is the only plaintext copy. QUEUED: lifecycle may erase [buffer]. STAGING: the writer owns
+     * the array it took and erases it after the stage call; lifecycle only sets [cancelled]. COMMITTING: admitted.
+     */
+    private class PendingSave(
+        val slot: CredentialSlot,
+        val epoch: Long,
+        val deadline: Long,
+        var buffer: CharArray?
+    ) {
+        var step = SaveStep.QUEUED
+        var cancelled = false
+
+        /** The notice of a timeout that cancelled a STAGING save. Shown only in the same epoch. */
+        var cancelNotice: String? = null
+
+        override fun toString() = "PendingSave($slot, $step)"
     }
 
     /** What a remote operation returned, for the writer and the projection. No secret, no request. */
@@ -130,12 +159,25 @@ class ConnectedSession(
     @Volatile
     private var listener: SessionListener? = null
 
+    /**
+     * Test hooks only (YJ-224): deterministic pause points on a worker, always outside the session lock. Null in
+     * production. [afterRemoteAdmissionHook] runs after the remote worker admitted an operation and before its work;
+     * [beforeCommitAdmissionHook] runs after the stage call returned and before the commit admission check.
+     */
+    @Volatile
+    internal var afterRemoteAdmissionHook: (() -> Unit)? = null
+
+    @Volatile
+    internal var beforeCommitAdmissionHook: (() -> Unit)? = null
+
     // Guarded by lock.
     private var phase = SessionPhase.NEW
     private var screen: SessionScreen? = null
     private var epoch = 0L
     private var version = 0L
     private var serial = 0L
+    /** The current save. A save that lifecycle cancelled or detached is no longer here; its writer task still ends it. */
+    private var pendingSave: PendingSave? = null
     private var entry: CredentialEntry? = null
     private var removal: CredentialSlot? = null
     private var notice: String? = null
@@ -151,6 +193,7 @@ class ConnectedSession(
     private var active: ActiveOp? = null
     private var cleanupDeadline: Long? = null
     private var remoteClosed = false
+    private var cleanupFailed = false
     private var pendingWrites = 0
 
     // Writer worker only.
@@ -197,7 +240,7 @@ class ConnectedSession(
                 }
                 screen = target
                 epoch += 1
-                reenterLocked(target)
+                if (active == null) reenterLocked(target)
                 ActionAck.Accepted(null)
             }
         }
@@ -236,6 +279,13 @@ class ConnectedSession(
             val held = entry
             if (held != null && held.idle(now)) {
                 eraseEntryLocked(SessionText.IDLE_ERASED)
+                dirty = true
+            }
+            val save = pendingSave
+            if (save != null && now >= save.deadline &&
+                (save.step == SaveStep.QUEUED || save.step == SaveStep.STAGING) &&
+                cancelSaveLocked(SessionText.IDLE_ERASED)
+            ) {
                 dirty = true
             }
             val shown = card
@@ -539,6 +589,7 @@ class ConnectedSession(
      */
     fun previewAi(draft: TypedDraft): ActionAck = act {
         localRefusalLocked(SessionScreen.EXTERNAL_AI, gates.externalAi)?.let { return@act ActionAck.Refused(it) }
+        active?.takeIf { it.ticket.kind == OperationKind.AI_SEND }?.contentChanged = true
         aiPreview = HeldPreview(nextSerial(), ai.preview(draft))
         aiResult = null
         ActionAck.Accepted(null)
@@ -550,6 +601,7 @@ class ConnectedSession(
             if (screen == SessionScreen.EXTERNAL_AI) {
                 ai.invalidate()
                 aiPreview = null
+                active?.takeIf { it.ticket.kind == OperationKind.AI_SEND }?.contentChanged = true
             }
         }
         changed()
@@ -608,6 +660,9 @@ class ConnectedSession(
     /** The credential buffer itself, for erasure checks in tests only. */
     internal fun entryBufferForErasureCheck(): CharArray? = synchronized(lock) { entry?.bufferForErasureCheck() }
 
+    /** The buffer of the current QUEUED save itself, for erasure checks in tests only. */
+    internal fun pendingSaveBufferForErasureCheck(): CharArray? = synchronized(lock) { pendingSave?.buffer }
+
     // Writer steps. Each one runs on the writer worker, never under the session lock.
 
     private fun openOnWriter() {
@@ -624,26 +679,46 @@ class ConnectedSession(
         }
     }
 
-    private fun saveOnWriter(slot: CredentialSlot, copy: CharArray) {
+    /**
+     * One credential save on the writer (YJ-224). The session lock is held only for the two admission checks and the
+     * final bookkeeping; the stage call, the commit, the stage discard and the cleanup read run outside it.
+     */
+    private fun saveOnWriter(save: PendingSave) {
         SessionThreads.require(Role.WRITER)
-        val stage = try {
-            provisioning.stage(slot, copy)
-        } catch (_: Exception) {
-            null
+        try {
+            // Admission 1: identity, lifecycle and deadline. The writer takes the only copy and owns it from now on.
+            val secret = synchronized(lock) { beginStageLocked(save) } ?: return
+            val stage = try {
+                provisioning.stage(save.slot, secret)
+            } catch (_: Exception) {
+                null
+            } finally {
+                secret.fill('\u0000')
+            }
+            if (stage == null) {
+                // C3 refusal (not loaded, unknown floor, uncertain slot): nothing changed. Fail closed and clear stages.
+                discardQuietly()
+                synchronized(lock) {
+                    saveNoticeLocked(save, if (save.cancelled) save.cancelNotice else SessionText.STAGE_REFUSED)
+                }
+                return
+            }
+            beforeCommitAdmissionHook?.invoke()
+            // Admission 2, the commit boundary: cancellation, identity, epoch, lifecycle and deadline again.
+            val hadValue = synchronized(lock) { admitCommitLocked(save) }
+            if (hadValue == null) {
+                // Cancelled before the commit boundary: no repository call. The stage goes away outside the lock.
+                discardQuietly()
+                return
+            }
+            // Admitted: the write ends with its real receipt, without rollback and without a second attempt.
+            val receipt = repository.replaceCredential(stage)
+            // The repository already discarded this stage for each receipt other than Applied; clear every stage anyway.
+            if (receipt !is MutationReceipt.Applied) discardQuietly()
+            afterCredentialWrite(save.slot, WriteKind.SAVE, receipt, hadValue, save)
         } finally {
-            copy.fill('\u0000')
+            synchronized(lock) { finishSaveLocked(save) }
         }
-        if (stage == null) {
-            // C3 refusal (not loaded, unknown floor, uncertain slot): nothing changed. Fail closed and clear stages.
-            discardQuietly()
-            synchronized(lock) { notice = SessionText.STAGE_REFUSED }
-            return
-        }
-        val hadValue = repository.snapshot().credential(slot).status != CredentialStatus.MISSING
-        val receipt = repository.replaceCredential(stage)
-        // The repository already discarded this stage for each receipt other than Applied; clear every stage anyway.
-        if (receipt !is MutationReceipt.Applied) discardQuietly()
-        afterCredentialWrite(slot, WriteKind.SAVE, receipt, hadValue)
     }
 
     private fun removeOnWriter(slot: CredentialSlot) {
@@ -652,13 +727,24 @@ class ConnectedSession(
         afterCredentialWrite(slot, WriteKind.REMOVE, receipt, hadValue = true)
     }
 
-    private fun afterCredentialWrite(slot: CredentialSlot, kind: WriteKind, receipt: MutationReceipt, hadValue: Boolean) {
+    /**
+     * The state after a credential write. The cleanup status is read outside the session lock. The slot state is
+     * always updated; the receipt notice of a [save] is shown only in the epoch of that save (no stale notice).
+     */
+    private fun afterCredentialWrite(
+        slot: CredentialSlot,
+        kind: WriteKind,
+        receipt: MutationReceipt,
+        hadValue: Boolean,
+        save: PendingSave? = null
+    ) {
         val moved = receipt is MutationReceipt.Applied || receipt is MutationReceipt.Failed
         val state = cleanupOf(slot)
         synchronized(lock) {
             cleanup[slot] = state
             if (moved && hadValue) revoked += slot
-            notice = SessionText.receipt(kind, receipt)
+            val text = SessionText.receipt(kind, receipt)
+            if (save == null) notice = text else saveNoticeLocked(save, text)
             if (moved) dropStaleLocked(slot.namespace)
         }
     }
@@ -696,17 +782,18 @@ class ConnectedSession(
         } finally {
             synchronized(lock) {
                 if (active === op) {
+                    closeIfHungLocked()
                     active = null
                     cleanupDeadline = null
                 }
                 val ticket = op.ticket
                 val visible = phase == SessionPhase.READY && screen == ticket.screen && epoch == ticket.epoch
-                if (visible) {
+                if (visible && (!(op.cancelRequested || op.contentChanged) || (!finished.answer && finished.catalog == null))) {
                     showLocked(ticket.kind, finished)
-                    if (op.cancelRequested) reenterLocked(ticket.screen)
                 } else if (finished.mayHaveBeenSent) {
                     warning = SessionText.HIDDEN_RESULT
                 }
+                if (active == null && phase == SessionPhase.READY && !remoteClosed) screen?.let { reenterLocked(it) }
             }
         }
     }
@@ -741,6 +828,7 @@ class ConnectedSession(
             Finished(SessionText.NOT_STARTED, mayHaveBeenSent = false)
         } else {
             try {
+                afterRemoteAdmissionHook?.invoke()
                 work()
             } catch (_: Exception) {
                 unexpected(op.ticket.kind)
@@ -750,6 +838,7 @@ class ConnectedSession(
         if (submitWrite(user = false) { complete(op, finished) } != null) {
             synchronized(lock) {
                 remoteClosed = true
+                cleanupFailed = true
                 if (active === op) active = null
             }
             changed()
@@ -832,6 +921,7 @@ class ConnectedSession(
         screen = null
         epoch += 1
         eraseEntryLocked(null)
+        cancelSaveLocked(null)
         removal = null
         catalogNotice = null
         catalog = null
@@ -907,16 +997,113 @@ class ConnectedSession(
     }
 
     private fun submitSaveLocked(held: CredentialEntry): ActionAck {
-        val slot = held.slot
-        val copy = held.takeCopy()
+        if (pendingSave != null) return ActionAck.Refused(ActionRefusal.BUSY)
+        val save = PendingSave(held.slot, epoch, clock.nowMillis() + CredentialEntry.IDLE_MILLIS, held.takeCopy())
+        pendingSave = save
         entry = null
         notice = null
-        val refusal = submitWrite(user = true) { saveOnWriter(slot, copy) }
+        // The task holds the save object only; the plaintext copy stays in the object, where lifecycle can erase it.
+        val refusal = submitWrite(user = true) { saveOnWriter(save) }
         if (refusal != null) {
-            copy.fill('\u0000')
+            save.cancelled = true
+            finishSaveLocked(save)
             return ActionAck.Refused(refusal)
         }
         return ActionAck.Accepted(null)
+    }
+
+    /**
+     * Lifecycle cancellation of the current save ([leaveLocked], timeout in [tick]). The save is detached at once, so
+     * that a later save of a new epoch is independent of it.
+     * - QUEUED: the buffer is erased now; the writer task finds the save DONE and does nothing.
+     * - STAGING: only marked cancelled. The stage call may still read the array, so the writer erases it when the call
+     *   returns, discards the stage and never commits. Nothing waits for the writer here.
+     * - COMMITTING: already admitted. Only detached; it ends with its real receipt, and its notice is not shown in
+     *   another epoch.
+     * [text] is the notice of a timeout; null for a leave.
+     */
+    private fun cancelSaveLocked(text: String?): Boolean {
+        val save = pendingSave ?: return false
+        pendingSave = null
+        when (save.step) {
+            SaveStep.QUEUED -> {
+                save.cancelled = true
+                finishSaveLocked(save)
+                if (text != null) notice = text
+            }
+            SaveStep.STAGING -> {
+                save.cancelled = true
+                save.cancelNotice = text
+            }
+            SaveStep.COMMITTING, SaveStep.DONE -> Unit
+        }
+        return true
+    }
+
+    /** The save may continue: it is current, not cancelled, in its own epoch on the credential screen, and in time. */
+    private fun saveAdmissibleLocked(save: PendingSave, now: Long): Boolean =
+        pendingSave === save && !save.cancelled && save.epoch == epoch && phase == SessionPhase.READY &&
+            screen == SessionScreen.CREDENTIALS && now < save.deadline
+
+    /** Admission 1 on the writer. Returns the buffer for the stage call (the writer owns it from now on), or null. */
+    private fun beginStageLocked(save: PendingSave): CharArray? {
+        if (save.step != SaveStep.QUEUED) return null
+        val now = clock.nowMillis()
+        val secret = save.buffer
+        if (secret == null || !saveAdmissibleLocked(save, now)) {
+            // Also without a tick: an expired save is erased here and never staged.
+            val expired = now >= save.deadline
+            if (pendingSave === save) pendingSave = null
+            save.cancelled = true
+            finishSaveLocked(save)
+            saveNoticeLocked(save, if (expired) SessionText.IDLE_ERASED else null)
+            return null
+        }
+        save.buffer = null
+        save.step = SaveStep.STAGING
+        return secret
+    }
+
+    /**
+     * Admission 2 on the writer, after the stage call returned: the commit boundary. Admitted: the save moves to
+     * COMMITTING and the result is whether the slot held anything. Refused: the save is cancelled, null.
+     */
+    private fun admitCommitLocked(save: PendingSave): Boolean? {
+        val now = clock.nowMillis()
+        if (save.step == SaveStep.STAGING && saveAdmissibleLocked(save, now)) {
+            save.step = SaveStep.COMMITTING
+            return repository.snapshot().credential(save.slot).status != CredentialStatus.MISSING
+        }
+        val text = when {
+            save.cancelled -> save.cancelNotice
+            now >= save.deadline -> SessionText.IDLE_ERASED
+            else -> null
+        }
+        if (pendingSave === save) pendingSave = null
+        save.cancelled = true
+        saveNoticeLocked(save, text)
+        return null
+    }
+
+    /**
+     * A notice of [save], only while its own epoch is still in front and no newer save exists. A late notice never
+     * reaches another epoch or replaces the notice of a newer save.
+     */
+    private fun saveNoticeLocked(save: PendingSave, text: String?) {
+        val newer = pendingSave != null && pendingSave !== save
+        if (text != null && !newer && save.epoch == epoch && phase == SessionPhase.READY &&
+            screen == SessionScreen.CREDENTIALS
+        ) {
+            notice = text
+        }
+    }
+
+    /** The end of [save]: no plaintext left in it. A newer save stays untouched. */
+    private fun finishSaveLocked(save: PendingSave) {
+        save.buffer?.fill('\u0000')
+        save.buffer = null
+        save.step = SaveStep.DONE
+        if (pendingSave === save) pendingSave = null
     }
 
     private fun userWriteLocked(kind: WriteKind, write: () -> MutationReceipt): ActionAck {
@@ -1082,7 +1269,10 @@ class ConnectedSession(
                     body()
                 } catch (_: Exception) {
                     discardQuietly()
-                    synchronized(lock) { notice = SessionText.INTERNAL_FAILURE }
+                    synchronized(lock) {
+                        if (phase == SessionPhase.SHUT_DOWN) cleanupFailed = true
+                        notice = SessionText.INTERNAL_FAILURE
+                    }
                 } finally {
                     synchronized(lock) { pendingWrites -= 1 }
                 }
@@ -1101,11 +1291,27 @@ class ConnectedSession(
         return null
     }
 
+    /**
+     * The result of [shutdown], for the composition only. Call it in a writer task that was queued behind a remote
+     * task that was queued after [shutdown] (remote, then writer barrier). True only when the session is shut down, no
+     * remote operation is active, no session writer task is pending, and no cleanup step failed: a refused discard or
+     * completion queue, a discard that threw, or a writer task that threw after [shutdown].
+     */
+    fun cleanupSucceeded(): Boolean = synchronized(lock) {
+        phase == SessionPhase.SHUT_DOWN && !cleanupFailed && active == null && pendingWrites == 0
+    }
+
     private fun discardStages() {
-        submitWrite(user = false) {
+        val failure = submitWrite(user = false) {
             SessionThreads.require(Role.WRITER)
-            provisioning.discardAllStages()
+            try {
+                provisioning.discardAllStages()
+            } catch (error: Exception) {
+                synchronized(lock) { cleanupFailed = true }
+                throw error
+            }
         }
+        if (failure != null) synchronized(lock) { cleanupFailed = true }
     }
 
     private fun changed() {

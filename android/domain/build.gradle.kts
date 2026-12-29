@@ -27,4 +27,16 @@ tasks.test {
     val audioRuntime = rootProject.file("audio/src/main/kotlin/AudioRuntime.kt")
     inputs.file(audioRuntime).withPropertyName("audioRuntimeSource").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("yajarvis.audioRuntimeSource", audioRuntime.path)
+    // ReplyBankAssetTest reads the fixed reply bank (YJ-162): the staged assets of audio, the reviewed manifest and
+    // the asset adapter source. Bytes only; nothing plays.
+    val replyBankAssets = rootProject.file("audio/src/main/assets")
+    inputs.dir(replyBankAssets).withPropertyName("replyBankAssets").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("yajarvis.replyBankAssets", replyBankAssets.path)
+    val replyBankManifest = rootProject.file("audio/voice-bank/manifest.json")
+    inputs.file(replyBankManifest).withPropertyName("replyBankManifest").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("yajarvis.replyBankManifest", replyBankManifest.path)
+    val replyBankAdapter = rootProject.file("audio/src/main/kotlin/ReplyBankAssets.kt")
+    inputs.file(replyBankAdapter).withPropertyName("replyBankAdapterSource").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("yajarvis.replyBankAdapterSource", replyBankAdapter.path)
+    systemProperty("yajarvis.replyBankSource", file("src/main/kotlin/ReplyBank.kt").path)
 }

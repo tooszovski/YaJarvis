@@ -1,0 +1,1490 @@
+{
+  "engine_commit": "dd0b123d39750baf8935893ee0b63220ddaa4abb",
+  "engine_sha256": "1af85ceeb4e0b6dc645a6c203eb5a1cb7130505277dbfdf0c2a931f7e823584f",
+  "legacy_archive_sha256": "fa3cfad2dd055c4c7614663e99a8a858425408d9bd1f5fcfb46052d7dd09b05d",
+  "wave_audit_muted_count": 52,
+  "format": "PCM16LE mono 24000",
+  "license_evidence": [
+    "https://sourceforge.net/p/espeak/discussion/538920/thread/c6944a60/",
+    "https://sourceforge.net/p/espeak/discussion/538920/thread/58c2e481/"
+  ],
+  "entries": [
+    {
+      "id": "cancel-proposal",
+      "text": "Отменить таймер? Подтвердите на экране.",
+      "wav_sha256": "57aa611fff84fb30c3ab87369803ef06bfe1eacadcd440b21bfea653d574dbd6",
+      "audit_wav_sha256": "57aa611fff84fb30c3ab87369803ef06bfe1eacadcd440b21bfea653d574dbd6",
+      "pcm_sha256": "0e4d6b65d802e5ac18f13089948a4083bff487639300d8343a4fb229063303d5",
+      "frames": 68497,
+      "peak": 18004
+    },
+    {
+      "id": "confirm-screen",
+      "text": "Подтвердите на экране.",
+      "wav_sha256": "6280fc5bd05a20649d9c6ea94cf7202974e929b2d8d3e7f1c23df846b1f48ec5",
+      "audit_wav_sha256": "6280fc5bd05a20649d9c6ea94cf7202974e929b2d8d3e7f1c23df846b1f48ec5",
+      "pcm_sha256": "023f988d9b08a85cb055beb691097b44619605e3d018cbe06887bea9184e4fbd",
+      "frames": 38779,
+      "peak": 14006
+    },
+    {
+      "id": "exactly",
+      "text": "ровно.",
+      "wav_sha256": "93042ce78f00c2735ac2efdd8a95fef1bd5b48e5586c7a4e8f4fa52ff6cadd0d",
+      "audit_wav_sha256": "93042ce78f00c2735ac2efdd8a95fef1bd5b48e5586c7a4e8f4fa52ff6cadd0d",
+      "pcm_sha256": "e7814d03ed0b7bd575424f281fe0d9a467f04b3a8e68d186573c363d38a62a8d",
+      "frames": 17789,
+      "peak": 11352
+    },
+    {
+      "id": "hour-00",
+      "text": "Сейчас ноль часов",
+      "wav_sha256": "e9e36449ed6f39e6a87a86edb5f17517da753e1455c9c2874f79a0df805db72f",
+      "audit_wav_sha256": "e9e36449ed6f39e6a87a86edb5f17517da753e1455c9c2874f79a0df805db72f",
+      "pcm_sha256": "933b56b5b3e549a3dab11efe0b15249d2c8f1ba322f974106ca5352396bffddf",
+      "frames": 35013,
+      "peak": 14740
+    },
+    {
+      "id": "hour-01",
+      "text": "Сейчас один час",
+      "wav_sha256": "799b7c5f3044ef1252debb25a452bf53b81dd42b76d1e64307985ff99d8509e2",
+      "audit_wav_sha256": "799b7c5f3044ef1252debb25a452bf53b81dd42b76d1e64307985ff99d8509e2",
+      "pcm_sha256": "4c5f936b340cb04a8bd674deaefa342d83d497f2d109f7ba9c84e16ea595be16",
+      "frames": 33265,
+      "peak": 14740
+    },
+    {
+      "id": "hour-02",
+      "text": "Сейчас два часа",
+      "wav_sha256": "601fdc89f19b36d762ac736013b13ae84fbf379841cb7a6077bc6658e26010b4",
+      "audit_wav_sha256": "601fdc89f19b36d762ac736013b13ae84fbf379841cb7a6077bc6658e26010b4",
+      "pcm_sha256": "abcb153b3c506550083f6ed81234d28ce433fe15d4adfc6f12123452b5b1326b",
+      "frames": 32660,
+      "peak": 14740
+    },
+    {
+      "id": "hour-03",
+      "text": "Сейчас три часа",
+      "wav_sha256": "3fa59c66cea8d98b78aa51928558bf8e66f346a814b8759985674e24a9b76a37",
+      "audit_wav_sha256": "3fa59c66cea8d98b78aa51928558bf8e66f346a814b8759985674e24a9b76a37",
+      "pcm_sha256": "7b20b3a46ad0085bf3fa93be08f7d376cf91dfee67607c0a7cc332d27a7d6370",
+      "frames": 33189,
+      "peak": 17543
+    },
+    {
+      "id": "hour-04",
+      "text": "Сейчас четыре часа",
+      "wav_sha256": "18653292719443f89909e153739cb1088160f81657fbad1a62931e8e2195bc29",
+      "audit_wav_sha256": "18653292719443f89909e153739cb1088160f81657fbad1a62931e8e2195bc29",
+      "pcm_sha256": "6e3f93c06711b0eb5da87b5a5278e8fbbb3bcc3bce75dad36f87904623c0239c",
+      "frames": 37122,
+      "peak": 14740
+    },
+    {
+      "id": "hour-05",
+      "text": "Сейчас пять часов",
+      "wav_sha256": "683f93d438e81a6a0140fefb8b799b3428f851d3e3d2e7065af5a7eec4fd69d2",
+      "audit_wav_sha256": "683f93d438e81a6a0140fefb8b799b3428f851d3e3d2e7065af5a7eec4fd69d2",
+      "pcm_sha256": "76f854e2fe8b1953c63db94eda8dadddb7783e67e64175b7f8f1670a857c1d3e",
+      "frames": 36048,
+      "peak": 14740
+    },
+    {
+      "id": "hour-06",
+      "text": "Сейчас шесть часов",
+      "wav_sha256": "8c77f9699c2fd7261b83046271534a14e939066828be28435ab24dcce2debdea",
+      "audit_wav_sha256": "8c77f9699c2fd7261b83046271534a14e939066828be28435ab24dcce2debdea",
+      "pcm_sha256": "01192858d6171ecad4bed2b941092eda4d6efe311bf197a62828388aff1aa550",
+      "frames": 37730,
+      "peak": 16158
+    },
+    {
+      "id": "hour-07",
+      "text": "Сейчас семь часов",
+      "wav_sha256": "1da04091ef4ad39f58acc836af0f9a3121294efb263db29743e7fc8698fbfba6",
+      "audit_wav_sha256": "1da04091ef4ad39f58acc836af0f9a3121294efb263db29743e7fc8698fbfba6",
+      "pcm_sha256": "749b9ebee058d4bbacbe62c126dd1742053ed5e920250a97b481ad03a42c8f02",
+      "frames": 35615,
+      "peak": 14838
+    },
+    {
+      "id": "hour-08",
+      "text": "Сейчас восемь часов",
+      "wav_sha256": "8e0fef993bd78efa338a8649a52591a869e60958f0221bb253e522949f5897ec",
+      "audit_wav_sha256": "8e0fef993bd78efa338a8649a52591a869e60958f0221bb253e522949f5897ec",
+      "pcm_sha256": "1dc926ee20dfa06c46cab20878c6e417b537e51178f3655cb60365e1c56159cb",
+      "frames": 37799,
+      "peak": 14740
+    },
+    {
+      "id": "hour-09",
+      "text": "Сейчас девять часов",
+      "wav_sha256": "64de510413e2b2099e47e831d6edd74cf32751fe977795fa6fba32c26da38a80",
+      "audit_wav_sha256": "64de510413e2b2099e47e831d6edd74cf32751fe977795fa6fba32c26da38a80",
+      "pcm_sha256": "c17af4cace62a5ba80a9b76e4dabf74ec21bbdf5792e62929c1bfe329e4cee0e",
+      "frames": 38697,
+      "peak": 14740
+    },
+    {
+      "id": "hour-10",
+      "text": "Сейчас десять часов",
+      "wav_sha256": "ce91a4c3a7c0615df265d33a95aad4b1547a244379b3f93198ccebb48c31cd85",
+      "audit_wav_sha256": "ce91a4c3a7c0615df265d33a95aad4b1547a244379b3f93198ccebb48c31cd85",
+      "pcm_sha256": "0a0bed2181c88da74ccead60799e28780af31ec013fdbdff968f7f43771761f8",
+      "frames": 38586,
+      "peak": 14740
+    },
+    {
+      "id": "hour-11",
+      "text": "Сейчас одиннадцать часов",
+      "wav_sha256": "d16bc9e11787e0d167aa0fc6be9b3289fbf2afbea9b385dd0ccbb187ec6903d1",
+      "audit_wav_sha256": "d16bc9e11787e0d167aa0fc6be9b3289fbf2afbea9b385dd0ccbb187ec6903d1",
+      "pcm_sha256": "e66e6c42afdb9a20fcd77e82fc0bbc701e4d772b2ab000a4324a9fe11231a52f",
+      "frames": 46773,
+      "peak": 14740
+    },
+    {
+      "id": "hour-12",
+      "text": "Сейчас двенадцать часов",
+      "wav_sha256": "5fe8df5ec2ba4f16c3616253f9110aba2aeb8f66da1fdeae193f16bb718db87f",
+      "audit_wav_sha256": "5fe8df5ec2ba4f16c3616253f9110aba2aeb8f66da1fdeae193f16bb718db87f",
+      "pcm_sha256": "c7410ba4abfc23dfd6bd85f17c2ee6e244a21be486a2b6e806eafff2a225bba2",
+      "frames": 46403,
+      "peak": 14740
+    },
+    {
+      "id": "hour-13",
+      "text": "Сейчас тринадцать часов",
+      "wav_sha256": "bd7058e38f1277f1a1a92c0d52d34aac56be7dbdb876e4985c07712af3925def",
+      "audit_wav_sha256": "bd7058e38f1277f1a1a92c0d52d34aac56be7dbdb876e4985c07712af3925def",
+      "pcm_sha256": "25d4a0f96f890ed2a870d6552b38881f9dec8cd1cbd6df7920b9298114e2db16",
+      "frames": 45864,
+      "peak": 14740
+    },
+    {
+      "id": "hour-14",
+      "text": "Сейчас четырнадцать часов",
+      "wav_sha256": "1ce54298d715c9c6de53d88a773fdff22a5a986f2d73cc9ea91ec323a8db2334",
+      "audit_wav_sha256": "1ce54298d715c9c6de53d88a773fdff22a5a986f2d73cc9ea91ec323a8db2334",
+      "pcm_sha256": "c3856b09365b100a3a1915af5e17e9a90f6608b7c51e9caad2b5d181c87b0028",
+      "frames": 48746,
+      "peak": 14740
+    },
+    {
+      "id": "hour-15",
+      "text": "Сейчас пятнадцать часов",
+      "wav_sha256": "df7ab8151c8bf112e39b23e2b3da73d2fb4e052dff35958af1460f0e52e3e309",
+      "audit_wav_sha256": "df7ab8151c8bf112e39b23e2b3da73d2fb4e052dff35958af1460f0e52e3e309",
+      "pcm_sha256": "8ade073d294cd6114c524c31cd1c27f5e192bc16f35262dbb30e0540430b2b2b",
+      "frames": 46274,
+      "peak": 14740
+    },
+    {
+      "id": "hour-16",
+      "text": "Сейчас шестнадцать часов",
+      "wav_sha256": "2e8fce5f46db94dc45f22f70d3993c4fe1d41c7e25d8223cae7900a2edafd3dc",
+      "audit_wav_sha256": "2e8fce5f46db94dc45f22f70d3993c4fe1d41c7e25d8223cae7900a2edafd3dc",
+      "pcm_sha256": "1b1b3dbbd8b0525b4572f2bfdda8f85a3fdd86ceded531a10db6d3fcc5e6133b",
+      "frames": 47052,
+      "peak": 14740
+    },
+    {
+      "id": "hour-17",
+      "text": "Сейчас семнадцать часов",
+      "wav_sha256": "79aa0922def33fc9b0577075c6690868a8e41fdbafd5b07ad6af04c651573134",
+      "audit_wav_sha256": "79aa0922def33fc9b0577075c6690868a8e41fdbafd5b07ad6af04c651573134",
+      "pcm_sha256": "5611fa6db19df59b7ebd83f86c1b6a6364491182f0f6cdcfffc829cc1a4c5549",
+      "frames": 45967,
+      "peak": 14740
+    },
+    {
+      "id": "hour-18",
+      "text": "Сейчас восемнадцать часов",
+      "wav_sha256": "85ce3c7f9a4b95aed35d33d31d9209bf24769ccebcc0f373205f292b2087ab2e",
+      "audit_wav_sha256": "85ce3c7f9a4b95aed35d33d31d9209bf24769ccebcc0f373205f292b2087ab2e",
+      "pcm_sha256": "5b4be00df9b69d869a612d7af38c75ac92a6147a426222c237991199ea2dda7f",
+      "frames": 48056,
+      "peak": 14740
+    },
+    {
+      "id": "hour-19",
+      "text": "Сейчас девятнадцать часов",
+      "wav_sha256": "3736d8f37f12ea9cfbd1470f084b7a1ed627bad4cf069b12082b9556404f8758",
+      "audit_wav_sha256": "3736d8f37f12ea9cfbd1470f084b7a1ed627bad4cf069b12082b9556404f8758",
+      "pcm_sha256": "a1023ef1f14b0260b3829ecb918fc1d2c3d2cd7d6060b6fa0feecba8277295e6",
+      "frames": 48842,
+      "peak": 14740
+    },
+    {
+      "id": "hour-20",
+      "text": "Сейчас двадцать часов",
+      "wav_sha256": "b4f2a3d93c91435ab22be321f8f346411e585e216dad4bd84717077cb4d97116",
+      "audit_wav_sha256": "b4f2a3d93c91435ab22be321f8f346411e585e216dad4bd84717077cb4d97116",
+      "pcm_sha256": "0c424fe8edfb477c4dab6a6e1d1dc5fcb51a23ea5f273a6abe4362ddf2b8fe12",
+      "frames": 43327,
+      "peak": 14740
+    },
+    {
+      "id": "hour-21",
+      "text": "Сейчас двадцать один час",
+      "wav_sha256": "e94e900208480849a98f778dbd66b4ba0ac1252527787909da88e313daf9343f",
+      "audit_wav_sha256": "e94e900208480849a98f778dbd66b4ba0ac1252527787909da88e313daf9343f",
+      "pcm_sha256": "3ea7d2b79627a8f319bf4d77359db85723a3b628966ae19f3a3793625e92275a",
+      "frames": 46644,
+      "peak": 14740
+    },
+    {
+      "id": "hour-22",
+      "text": "Сейчас двадцать два часа",
+      "wav_sha256": "940e0357805a686d1ee2bc1605b3c865958d20be65847e660ce47d2b77d07703",
+      "audit_wav_sha256": "940e0357805a686d1ee2bc1605b3c865958d20be65847e660ce47d2b77d07703",
+      "pcm_sha256": "2bf4888d5a5f26eee71b51f56d9db0f0136e3c10232996689beda9886d6d73ca",
+      "frames": 45040,
+      "peak": 14740
+    },
+    {
+      "id": "hour-23",
+      "text": "Сейчас двадцать три часа",
+      "wav_sha256": "38f24f962e56723f41fe333a7bc9fcf376d47497fd68a687dc18dc854716c2bb",
+      "audit_wav_sha256": "38f24f962e56723f41fe333a7bc9fcf376d47497fd68a687dc18dc854716c2bb",
+      "pcm_sha256": "ce11f293e0de6bf920dbf44bcebb9ee040984b7624c4654e807434e1672679d5",
+      "frames": 46783,
+      "peak": 17712
+    },
+    {
+      "id": "minute-01",
+      "text": "одна минута",
+      "wav_sha256": "b9ec92a89069ee5a0493257bda02163720dc02c4fc36536075dda35f5f1da0ca",
+      "audit_wav_sha256": "b9ec92a89069ee5a0493257bda02163720dc02c4fc36536075dda35f5f1da0ca",
+      "pcm_sha256": "215d80fdfe36821385f737805407393e2c28c4f19f90a4f33ddab88950ecc07a",
+      "frames": 23315,
+      "peak": 11544
+    },
+    {
+      "id": "minute-02",
+      "text": "две минуты",
+      "wav_sha256": "007c9402a32b24995ed42fa80be6da1f243420ee821c9e1d901695e0f7715e27",
+      "audit_wav_sha256": "007c9402a32b24995ed42fa80be6da1f243420ee821c9e1d901695e0f7715e27",
+      "pcm_sha256": "c1b633043aa74ac4fa75ea4b131cea1a3da9d9177983f4cba1a024e32216ca4e",
+      "frames": 23378,
+      "peak": 14621
+    },
+    {
+      "id": "minute-03",
+      "text": "три минуты",
+      "wav_sha256": "726f37e6cf713de8d3d7ebec93b644728d2935938c8daf39a911ebe425a33577",
+      "audit_wav_sha256": "726f37e6cf713de8d3d7ebec93b644728d2935938c8daf39a911ebe425a33577",
+      "pcm_sha256": "b17d1b517deba442048a3e3a8187a590435902a81217e7f05651ef5d18cebfcf",
+      "frames": 23959,
+      "peak": 17404
+    },
+    {
+      "id": "minute-04",
+      "text": "четыре минуты",
+      "wav_sha256": "f0ff2050b3f36d1ea7d5596df952b6198b1d9b48a62318d0a36a48124f56a4d7",
+      "audit_wav_sha256": "f0ff2050b3f36d1ea7d5596df952b6198b1d9b48a62318d0a36a48124f56a4d7",
+      "pcm_sha256": "887d9738f169bd9b4d83c2a10320323b58378234e6252d8a9e4f0f00dbbf9ace",
+      "frames": 27630,
+      "peak": 10836
+    },
+    {
+      "id": "minute-05",
+      "text": "пять минут",
+      "wav_sha256": "5d84b819c7a210d976f27c8d0a45ef1dade0e6a8b3c27f65db0e7b7ae04dc14f",
+      "audit_wav_sha256": "5d84b819c7a210d976f27c8d0a45ef1dade0e6a8b3c27f65db0e7b7ae04dc14f",
+      "pcm_sha256": "43e47a825236a28b9801c0d9d316ed16414994643272d0728cca6f456dedf73a",
+      "frames": 23351,
+      "peak": 11406
+    },
+    {
+      "id": "minute-06",
+      "text": "шесть минут",
+      "wav_sha256": "d249227b160fadc94521d5ddd2424c635fad0ce41bcce3633c7d03c0312a9b68",
+      "audit_wav_sha256": "d249227b160fadc94521d5ddd2424c635fad0ce41bcce3633c7d03c0312a9b68",
+      "pcm_sha256": "4883e386016b5648cbe4f157cb82b0278bcfe2a9e395c271f686c87a09705e09",
+      "frames": 24356,
+      "peak": 15838
+    },
+    {
+      "id": "minute-07",
+      "text": "семь минут",
+      "wav_sha256": "a14a049e18425a31ef267ef48e2295515f026f413854e2b6e0158f4c1993e88c",
+      "audit_wav_sha256": "a14a049e18425a31ef267ef48e2295515f026f413854e2b6e0158f4c1993e88c",
+      "pcm_sha256": "9f4cc189bbb4cb9c1a4220426670b2a9663f5b43002a5bae686f8bb579a4eb4c",
+      "frames": 22153,
+      "peak": 14969
+    },
+    {
+      "id": "minute-08",
+      "text": "восемь минут",
+      "wav_sha256": "073b0f031242511b3a613e89baf695e6cbfaf9198091b0030741eb8e81b6c28c",
+      "audit_wav_sha256": "073b0f031242511b3a613e89baf695e6cbfaf9198091b0030741eb8e81b6c28c",
+      "pcm_sha256": "df85a7d473f718febe5d22dcfa9ee1758f94087f320426f82dbc17df6547b302",
+      "frames": 24403,
+      "peak": 12654
+    },
+    {
+      "id": "minute-09",
+      "text": "девять минут",
+      "wav_sha256": "ed0cdd2f76d67857421af82963e5736dba20621dd83167a3b8fff32c55ca9134",
+      "audit_wav_sha256": "ed0cdd2f76d67857421af82963e5736dba20621dd83167a3b8fff32c55ca9134",
+      "pcm_sha256": "6c6eebed0b89a89a2e92238ded9c67c491be7477f839ac58a74b4e4efc3f1fbb",
+      "frames": 24779,
+      "peak": 12134
+    },
+    {
+      "id": "minute-10",
+      "text": "десять минут",
+      "wav_sha256": "e35c13229608f6c1bcff229d9cdc5509dd3207b1a1c422147fbb205abf5d2e51",
+      "audit_wav_sha256": "e35c13229608f6c1bcff229d9cdc5509dd3207b1a1c422147fbb205abf5d2e51",
+      "pcm_sha256": "77007642a2b41af9b2d903b94a95337428fe8c70dcf4381697a114db2642afbd",
+      "frames": 24356,
+      "peak": 11166
+    },
+    {
+      "id": "minute-11",
+      "text": "одиннадцать минут",
+      "wav_sha256": "fd3d308190f8f735c51200c77ee1e8d34846bedd58f10bda7c2d43d88fb12bb2",
+      "audit_wav_sha256": "fd3d308190f8f735c51200c77ee1e8d34846bedd58f10bda7c2d43d88fb12bb2",
+      "pcm_sha256": "14b40d3dc00a1b730396fc5092fcc766b3ce963c1bed70342f4fba7449e3b3d7",
+      "frames": 33150,
+      "peak": 11841
+    },
+    {
+      "id": "minute-12",
+      "text": "двенадцать минут",
+      "wav_sha256": "9a4b9b46e915d2e07bad4ade40451b69e4e66a3a421a619284d70866150b9360",
+      "audit_wav_sha256": "9a4b9b46e915d2e07bad4ade40451b69e4e66a3a421a619284d70866150b9360",
+      "pcm_sha256": "d4d327cb358b42b2f34f23e4bed869f5fffdf034d42c69f38bbc9f32b5d18ec2",
+      "frames": 32140,
+      "peak": 11277
+    },
+    {
+      "id": "minute-13",
+      "text": "тринадцать минут",
+      "wav_sha256": "3f26e4ac6d82922c6f5a43411ebf53c8cffc2e6dc37cb19bd35b8fc2eef00180",
+      "audit_wav_sha256": "3f26e4ac6d82922c6f5a43411ebf53c8cffc2e6dc37cb19bd35b8fc2eef00180",
+      "pcm_sha256": "4ffd3e9a11995c727da69e9eda43e32e492b9ee4e06e30383e2ce01137296f70",
+      "frames": 33018,
+      "peak": 11302
+    },
+    {
+      "id": "minute-14",
+      "text": "четырнадцать минут",
+      "wav_sha256": "99ffdefb34f0d30016feb70759060cccb4baef253c84dd54234226c857513d3d",
+      "audit_wav_sha256": "99ffdefb34f0d30016feb70759060cccb4baef253c84dd54234226c857513d3d",
+      "pcm_sha256": "a8c29f914a5a0f2d54db128e1f19163b15bf8c3dc96584632b69570c8c4e615d",
+      "frames": 35727,
+      "peak": 11452
+    },
+    {
+      "id": "minute-15",
+      "text": "пятнадцать минут",
+      "wav_sha256": "9fb400e5f1bc4f95fd892bd3562a84065c5aa011bdf8bdf437948f258c50ca73",
+      "audit_wav_sha256": "9fb400e5f1bc4f95fd892bd3562a84065c5aa011bdf8bdf437948f258c50ca73",
+      "pcm_sha256": "650380528cc0d7c020264d508fa2b488528812be118b5c4f0a863a57104ad0fd",
+      "frames": 33171,
+      "peak": 11332
+    },
+    {
+      "id": "minute-16",
+      "text": "шестнадцать минут",
+      "wav_sha256": "4b342dcdb76fd95e01a04b932feeef6355294379c302c8853993822a3253c78d",
+      "audit_wav_sha256": "4b342dcdb76fd95e01a04b932feeef6355294379c302c8853993822a3253c78d",
+      "pcm_sha256": "99eae487a9781d4289e6840512216d5f54d20cd76f9772f37278972cb6a287b3",
+      "frames": 33334,
+      "peak": 11392
+    },
+    {
+      "id": "minute-17",
+      "text": "семнадцать минут",
+      "wav_sha256": "1b6634448cc416e12a35461cb5697360b542a84282577d69674e40fd5e375771",
+      "audit_wav_sha256": "1b6634448cc416e12a35461cb5697360b542a84282577d69674e40fd5e375771",
+      "pcm_sha256": "a378e2f516fe53c8cfec2984be389ef6c6d1e23ffc1b6ab0d9d3344116b007b2",
+      "frames": 32451,
+      "peak": 11336
+    },
+    {
+      "id": "minute-18",
+      "text": "восемнадцать минут",
+      "wav_sha256": "6c2fb7e57de8db3495541ef301d4a5e8db1a9275b934e7f729c83736d24588df",
+      "audit_wav_sha256": "6c2fb7e57de8db3495541ef301d4a5e8db1a9275b934e7f729c83736d24588df",
+      "pcm_sha256": "47c34861b68224fd9ace614a5aa5be6a0dd9949938973347f2c4c1e699a611a3",
+      "frames": 34789,
+      "peak": 11350
+    },
+    {
+      "id": "minute-19",
+      "text": "девятнадцать минут",
+      "wav_sha256": "68bfef505acbf3271c3760f583d445b3297e27c1019a6ce95f4fa55c5ec12c9c",
+      "audit_wav_sha256": "68bfef505acbf3271c3760f583d445b3297e27c1019a6ce95f4fa55c5ec12c9c",
+      "pcm_sha256": "fe72e150a9dbb69811397c6f5489ec198b0288bdc1a2b1e9bd663752640663cf",
+      "frames": 34657,
+      "peak": 11454
+    },
+    {
+      "id": "minute-20",
+      "text": "двадцать минут",
+      "wav_sha256": "f7fc6fe9ffd081b2e15c1ce1b2f239cf8d6721e074e10a12d4f3511f9bd7b681",
+      "audit_wav_sha256": "f7fc6fe9ffd081b2e15c1ce1b2f239cf8d6721e074e10a12d4f3511f9bd7b681",
+      "pcm_sha256": "a1566fc0c505658bd96aafce941b93920a8d48fdeebb4fd41a5e6a704189fa5b",
+      "frames": 29265,
+      "peak": 11218
+    },
+    {
+      "id": "minute-21",
+      "text": "двадцать одна минута",
+      "wav_sha256": "49bb1d72af6ca9528bfddd3d09789ec96711514ee9d9c7139f2f7297cf7ddd4d",
+      "audit_wav_sha256": "49bb1d72af6ca9528bfddd3d09789ec96711514ee9d9c7139f2f7297cf7ddd4d",
+      "pcm_sha256": "25f865096d95f887127cb257501860ed919c4724275da24890f4c53b6edd9426",
+      "frames": 36056,
+      "peak": 11475
+    },
+    {
+      "id": "minute-22",
+      "text": "двадцать две минуты",
+      "wav_sha256": "0471280c4bb19477f6b8b73f628dd0700ad99fa3187886143ca042264f54f030",
+      "audit_wav_sha256": "0471280c4bb19477f6b8b73f628dd0700ad99fa3187886143ca042264f54f030",
+      "pcm_sha256": "3cc3f9a32a0aac89ed5ffe3438d1c4bd4928a9d3fe0bf7c8e89c31ff51ba351d",
+      "frames": 36162,
+      "peak": 14062
+    },
+    {
+      "id": "minute-23",
+      "text": "двадцать три минуты",
+      "wav_sha256": "a3ebac72a423a7a1c12a5c51831b0c24b267919fb27f4e82b682be5be2caac79",
+      "audit_wav_sha256": "a3ebac72a423a7a1c12a5c51831b0c24b267919fb27f4e82b682be5be2caac79",
+      "pcm_sha256": "32a8f3d7b624aeead33767a9252040ebca3be4fc86764f6154a437ec5a26ac50",
+      "frames": 36555,
+      "peak": 17149
+    },
+    {
+      "id": "minute-24",
+      "text": "двадцать четыре минуты",
+      "wav_sha256": "cde134b760ccc3b611ab2eff70fee9b3594c6c80e8f06eeff889a6fd6615be6b",
+      "audit_wav_sha256": "cde134b760ccc3b611ab2eff70fee9b3594c6c80e8f06eeff889a6fd6615be6b",
+      "pcm_sha256": "5b4f29d74173de115c92654aa97cedcff433f265401530bf1ed4714bc8bfa3e6",
+      "frames": 40288,
+      "peak": 11218
+    },
+    {
+      "id": "minute-25",
+      "text": "двадцать пять минут",
+      "wav_sha256": "c1eb2af58dadeb4246dd0b915d3801e9778416bf0cb9d213b5eb99c9ba6ba494",
+      "audit_wav_sha256": "c1eb2af58dadeb4246dd0b915d3801e9778416bf0cb9d213b5eb99c9ba6ba494",
+      "pcm_sha256": "2713d878f2339d203d86e8d7a84731d64a421b4b499e69288b26e65c416da40d",
+      "frames": 36204,
+      "peak": 11218
+    },
+    {
+      "id": "minute-26",
+      "text": "двадцать шесть минут",
+      "wav_sha256": "9d6c92a2374015958dd78557e0db0e512922884967ac1566c0cf4173ffb72f61",
+      "audit_wav_sha256": "9d6c92a2374015958dd78557e0db0e512922884967ac1566c0cf4173ffb72f61",
+      "pcm_sha256": "8f6f6145e8232b5f208f370df1fa681bba9850ce5595869c82ffc9fd310e6df6",
+      "frames": 37091,
+      "peak": 16208
+    },
+    {
+      "id": "minute-27",
+      "text": "двадцать семь минут",
+      "wav_sha256": "167b919464de14ac091aa66e1c7c1cf0698a37bc74694ce33c0d2c54bad03ac7",
+      "audit_wav_sha256": "167b919464de14ac091aa66e1c7c1cf0698a37bc74694ce33c0d2c54bad03ac7",
+      "pcm_sha256": "cdc764b9c6431b93f2da0a3870a5c764b62a5715f46968aff5607d5b2ec29c1e",
+      "frames": 34871,
+      "peak": 14853
+    },
+    {
+      "id": "minute-28",
+      "text": "двадцать восемь минут",
+      "wav_sha256": "6034220ffab032964b25f8ebbdcc37215618f12ebed14a77d1f2323a09fb4c44",
+      "audit_wav_sha256": "6034220ffab032964b25f8ebbdcc37215618f12ebed14a77d1f2323a09fb4c44",
+      "pcm_sha256": "2e86e74aa32e258ecce7e3e4f6667cdf7074b8d0f64a0b5b6395aa5e3630be59",
+      "frames": 36905,
+      "peak": 12962
+    },
+    {
+      "id": "minute-29",
+      "text": "двадцать девять минут",
+      "wav_sha256": "d4e0b152c08f127db305997fb25b6e7a2cbddf7e5165330c7fe645da2806bfeb",
+      "audit_wav_sha256": "d4e0b152c08f127db305997fb25b6e7a2cbddf7e5165330c7fe645da2806bfeb",
+      "pcm_sha256": "45c56be29443f97bcc8bbc1dc6fb76bd19dafeeb52483cb45323de6faa78f590",
+      "frames": 37583,
+      "peak": 11218
+    },
+    {
+      "id": "minute-30",
+      "text": "тридцать минут",
+      "wav_sha256": "78b56434bf0c242e7d3c94c1baf6269215c488bdfdef0f06a625e6528ed30130",
+      "audit_wav_sha256": "78b56434bf0c242e7d3c94c1baf6269215c488bdfdef0f06a625e6528ed30130",
+      "pcm_sha256": "b5bc7d11ec8ef1fc1a516e30f11e5afaf9f816d0f2834ca196639704b61b8b0f",
+      "frames": 31273,
+      "peak": 11218
+    },
+    {
+      "id": "minute-31",
+      "text": "тридцать одна минута",
+      "wav_sha256": "c6cfa0d6288cf3636021b0210d67010ddcb682f1092621b44e54d0e582272ee9",
+      "audit_wav_sha256": "c6cfa0d6288cf3636021b0210d67010ddcb682f1092621b44e54d0e582272ee9",
+      "pcm_sha256": "d8429cd70f35bc1dd042ea37ff14a6872716a0e0d34e7f3f67ae2b1c9a3f5bb1",
+      "frames": 38064,
+      "peak": 11475
+    },
+    {
+      "id": "minute-32",
+      "text": "тридцать две минуты",
+      "wav_sha256": "64a32d4dbed10d8a70566cebabb39d69b39f5e0a46c2e5c4a761330f2907c79e",
+      "audit_wav_sha256": "64a32d4dbed10d8a70566cebabb39d69b39f5e0a46c2e5c4a761330f2907c79e",
+      "pcm_sha256": "c0365e6361c7e097fae7dabc1528dfb31c5c4323982f2f7c6a528d0334b996fa",
+      "frames": 38170,
+      "peak": 14062
+    },
+    {
+      "id": "minute-33",
+      "text": "тридцать три минуты",
+      "wav_sha256": "e4fae073b866150c825ada6cb3d7173526c45f47cb938fe580d2ed1a4d83903e",
+      "audit_wav_sha256": "e4fae073b866150c825ada6cb3d7173526c45f47cb938fe580d2ed1a4d83903e",
+      "pcm_sha256": "8e31d6cc2de422ec00ba34d7f24a84907a31ded6c07305655ebe6a2a622c736e",
+      "frames": 38563,
+      "peak": 17149
+    },
+    {
+      "id": "minute-34",
+      "text": "тридцать четыре минуты",
+      "wav_sha256": "f781c2790fccb10e1b0eb3bffc750b3fddca884ad9ca9718e51594049f6571ec",
+      "audit_wav_sha256": "f781c2790fccb10e1b0eb3bffc750b3fddca884ad9ca9718e51594049f6571ec",
+      "pcm_sha256": "a67d15ee422dedc2d29b1c219f8f3e2061baa13e3534d5dffd025963036c0e7a",
+      "frames": 42296,
+      "peak": 11218
+    },
+    {
+      "id": "minute-35",
+      "text": "тридцать пять минут",
+      "wav_sha256": "95cafd577e5df8da8c6080633c655f6b90e39d529331d2d65dc6e874e029d639",
+      "audit_wav_sha256": "95cafd577e5df8da8c6080633c655f6b90e39d529331d2d65dc6e874e029d639",
+      "pcm_sha256": "7ec629b2db23bf292a0bdb36fe7faab4b7d7339f6fccce785ee933012d0fc200",
+      "frames": 38212,
+      "peak": 11218
+    },
+    {
+      "id": "minute-36",
+      "text": "тридцать шесть минут",
+      "wav_sha256": "5ed45130da5e42b8a3eba664728344f41454ab18b1152030bee60ccf023e9296",
+      "audit_wav_sha256": "5ed45130da5e42b8a3eba664728344f41454ab18b1152030bee60ccf023e9296",
+      "pcm_sha256": "34662ff3abedf77542c076b8cd4b974123367a6098c55f754ebc69895c6dedbe",
+      "frames": 39099,
+      "peak": 16208
+    },
+    {
+      "id": "minute-37",
+      "text": "тридцать семь минут",
+      "wav_sha256": "a40fd44b910bf406e1a9e0082d89adab8696e4c2c4dd3b955f3075dd8de56963",
+      "audit_wav_sha256": "a40fd44b910bf406e1a9e0082d89adab8696e4c2c4dd3b955f3075dd8de56963",
+      "pcm_sha256": "612bc87ce24ee1a7becf15e548ff5ed9e912174c43fd7a0a6711a175aed8b1ca",
+      "frames": 36879,
+      "peak": 14853
+    },
+    {
+      "id": "minute-38",
+      "text": "тридцать восемь минут",
+      "wav_sha256": "8a45e58ce7ecf9033902189d46d5d2953d971425e83a69a4ef8fe546e2787507",
+      "audit_wav_sha256": "8a45e58ce7ecf9033902189d46d5d2953d971425e83a69a4ef8fe546e2787507",
+      "pcm_sha256": "1fea5e362e05ab5e57f570dc4cb5fc4a38f8516b63e902aa5808ccc85f337d4c",
+      "frames": 38913,
+      "peak": 12962
+    },
+    {
+      "id": "minute-39",
+      "text": "тридцать девять минут",
+      "wav_sha256": "fa38db6c9d05ac7c17121d4cd16d2a1c4bc34b82dfaac111e526b84a3eb7158e",
+      "audit_wav_sha256": "fa38db6c9d05ac7c17121d4cd16d2a1c4bc34b82dfaac111e526b84a3eb7158e",
+      "pcm_sha256": "b90996cbcd75a76d0eaded2a4e86f3d97b7044cb242bde590d8ee34bce290f5d",
+      "frames": 39591,
+      "peak": 11218
+    },
+    {
+      "id": "minute-40",
+      "text": "сорок минут",
+      "wav_sha256": "dbe33a185c3b8d637245283a642015f6ef6b1777f91af2e78359e30b2656364b",
+      "audit_wav_sha256": "dbe33a185c3b8d637245283a642015f6ef6b1777f91af2e78359e30b2656364b",
+      "pcm_sha256": "7779958519623e51a008bc3fb12fb5c9239a849bf8011d41cf91254f71f462a9",
+      "frames": 25211,
+      "peak": 12580
+    },
+    {
+      "id": "minute-41",
+      "text": "сорок одна минута",
+      "wav_sha256": "eba21642088ba934fd383757a20f693f20bce18e030b441871504541207735bb",
+      "audit_wav_sha256": "eba21642088ba934fd383757a20f693f20bce18e030b441871504541207735bb",
+      "pcm_sha256": "7a7edd63dbf3ddfc80baf5113be19c0504e1bf6290126598283a1a0a46ce71bb",
+      "frames": 31773,
+      "peak": 12580
+    },
+    {
+      "id": "minute-42",
+      "text": "сорок две минуты",
+      "wav_sha256": "a3fa5067cfcc61773d90f90871bfbc6d51e25b91b255938e8086e93130e36654",
+      "audit_wav_sha256": "a3fa5067cfcc61773d90f90871bfbc6d51e25b91b255938e8086e93130e36654",
+      "pcm_sha256": "c2bba77c240995add4c483377c8fce6742322bdcf5878301b6cb336a5e38b543",
+      "frames": 32107,
+      "peak": 13952
+    },
+    {
+      "id": "minute-43",
+      "text": "сорок три минуты",
+      "wav_sha256": "3e0cd117029708bc924a910000db474631fa0e54589795bb0be28f7ff0ce8ec5",
+      "audit_wav_sha256": "3e0cd117029708bc924a910000db474631fa0e54589795bb0be28f7ff0ce8ec5",
+      "pcm_sha256": "290c527ca9397bf1c0e7cba330dc42f2c604c6e7346155cf5b2df95f1f10a6b1",
+      "frames": 32507,
+      "peak": 16784
+    },
+    {
+      "id": "minute-44",
+      "text": "сорок четыре минуты",
+      "wav_sha256": "fab4eae37c8de6f65ba32a54119c47c86133b805521030f500a9d48315ca2daf",
+      "audit_wav_sha256": "fab4eae37c8de6f65ba32a54119c47c86133b805521030f500a9d48315ca2daf",
+      "pcm_sha256": "6a3e5b8dd93cdac956b47ea336eddc4242cbfeb3eeb940e788591e41cf8a45ed",
+      "frames": 36488,
+      "peak": 12580
+    },
+    {
+      "id": "minute-45",
+      "text": "сорок пять минут",
+      "wav_sha256": "97469acafdadd9520b372050319a6d748e81cad518c3200053fe8ec086f2afe7",
+      "audit_wav_sha256": "97469acafdadd9520b372050319a6d748e81cad518c3200053fe8ec086f2afe7",
+      "pcm_sha256": "66d0b6e32af68cbb38bc0f770c2f408c12f7ce864674ffb6c5cce793b4fe8fc9",
+      "frames": 32142,
+      "peak": 12580
+    },
+    {
+      "id": "minute-46",
+      "text": "сорок шесть минут",
+      "wav_sha256": "92c4a9872b50ee21ae152d56fc07abef90eebe92a2bfb66e0b2f621e4a5b8ecb",
+      "audit_wav_sha256": "92c4a9872b50ee21ae152d56fc07abef90eebe92a2bfb66e0b2f621e4a5b8ecb",
+      "pcm_sha256": "2f8041eedb164f2d474e7a6c16ea0454c1950584b84557e945ca2d4b63381017",
+      "frames": 33049,
+      "peak": 16202
+    },
+    {
+      "id": "minute-47",
+      "text": "сорок семь минут",
+      "wav_sha256": "369514b6a098738dd9ec9c2ba4fef2ecde2adf73b19e7697735daf3556057389",
+      "audit_wav_sha256": "369514b6a098738dd9ec9c2ba4fef2ecde2adf73b19e7697735daf3556057389",
+      "pcm_sha256": "2039919dd92a4d36e09ede86c0ed7b1d4a69dc6a3cca1b8029cd63f5d985241c",
+      "frames": 30805,
+      "peak": 14884
+    },
+    {
+      "id": "minute-48",
+      "text": "сорок восемь минут",
+      "wav_sha256": "e08aeccb8295a07831ac887e120f26371fa1e08282ba15aebcdd072f2ab22ed3",
+      "audit_wav_sha256": "e08aeccb8295a07831ac887e120f26371fa1e08282ba15aebcdd072f2ab22ed3",
+      "pcm_sha256": "79e58b9f5df4fa110f0a5116b7005a9256ceda9281c12544f6dec209238fdaea",
+      "frames": 32846,
+      "peak": 12699
+    },
+    {
+      "id": "minute-49",
+      "text": "сорок девять минут",
+      "wav_sha256": "1058b0abd6240138f3caa242dec5ab0083f6baad8cf2fdb6d7072628ce65d244",
+      "audit_wav_sha256": "1058b0abd6240138f3caa242dec5ab0083f6baad8cf2fdb6d7072628ce65d244",
+      "pcm_sha256": "85963585d7ff5dae0e1d4808e61ba01d162df633eb83cda9dcc7c2d43420c56f",
+      "frames": 33528,
+      "peak": 12580
+    },
+    {
+      "id": "minute-50",
+      "text": "пятьдесят минут",
+      "wav_sha256": "1aaadcf236aa17d7424cfb886810deca51bf4a13d98b39030be54ac1653a320a",
+      "audit_wav_sha256": "1aaadcf236aa17d7424cfb886810deca51bf4a13d98b39030be54ac1653a320a",
+      "pcm_sha256": "c0df82c04e48b35530f5fd6d34a90daec330612095c753a17f5453048fca582d",
+      "frames": 30000,
+      "peak": 12838
+    },
+    {
+      "id": "minute-51",
+      "text": "пятьдесят одна минута",
+      "wav_sha256": "fd750f1ee3fc13e1bca31bc2b335a092ec240b71d87860eec94246a511ed41e9",
+      "audit_wav_sha256": "fd750f1ee3fc13e1bca31bc2b335a092ec240b71d87860eec94246a511ed41e9",
+      "pcm_sha256": "efabbfc157f4e2e8975afed93d14f7a48c3bc1f503b0ebed3ff7f4148d46f4f9",
+      "frames": 36563,
+      "peak": 12838
+    },
+    {
+      "id": "minute-52",
+      "text": "пятьдесят две минуты",
+      "wav_sha256": "1a0f6d92776dc8fa30efed009480bf7504e8187c978c98d1567ec57d44c07441",
+      "audit_wav_sha256": "1a0f6d92776dc8fa30efed009480bf7504e8187c978c98d1567ec57d44c07441",
+      "pcm_sha256": "6776cfad37b8bc1fe4b3d653b35ca037caba5b39d915f2884214cbb21ab0cd33",
+      "frames": 36900,
+      "peak": 14171
+    },
+    {
+      "id": "minute-53",
+      "text": "пятьдесят три минуты",
+      "wav_sha256": "0957479dc2399beaa579145bc6abb772956cf97b3d33e240b1f2ede5f46564dd",
+      "audit_wav_sha256": "0957479dc2399beaa579145bc6abb772956cf97b3d33e240b1f2ede5f46564dd",
+      "pcm_sha256": "3c2505fc771d05779d6154d925c74e1b96f1e7003b3397c29e78ca2172542c80",
+      "frames": 37286,
+      "peak": 16927
+    },
+    {
+      "id": "minute-54",
+      "text": "пятьдесят четыре минуты",
+      "wav_sha256": "8441c270bd215e5953108fa87e8b8818488da2b72f7bda07057c5a599040cbb8",
+      "audit_wav_sha256": "8441c270bd215e5953108fa87e8b8818488da2b72f7bda07057c5a599040cbb8",
+      "pcm_sha256": "a30652ceb3a24f8cadc715bcb5d905672ed8bf996b0f3c7d355ccce0a3330854",
+      "frames": 41277,
+      "peak": 12838
+    },
+    {
+      "id": "minute-55",
+      "text": "пятьдесят пять минут",
+      "wav_sha256": "4f3a72eed4ebec4b2f84080241e4f7ffea353a0aef7cfd551b9d6743b2cd613c",
+      "audit_wav_sha256": "4f3a72eed4ebec4b2f84080241e4f7ffea353a0aef7cfd551b9d6743b2cd613c",
+      "pcm_sha256": "ad609ff9cb176244f878e83b82caeb23361649d729ac44c116580d5678e19ec4",
+      "frames": 36932,
+      "peak": 12838
+    },
+    {
+      "id": "minute-56",
+      "text": "пятьдесят шесть минут",
+      "wav_sha256": "3f59090ed3f541194d146e41666ef7411f496841b5b3245f73930efc417eb601",
+      "audit_wav_sha256": "3f59090ed3f541194d146e41666ef7411f496841b5b3245f73930efc417eb601",
+      "pcm_sha256": "4658967b32e58f55788387b9f030c04b5d0ba9fd346ad8e98364eaefc3144243",
+      "frames": 37824,
+      "peak": 16244
+    },
+    {
+      "id": "minute-57",
+      "text": "пятьдесят семь минут",
+      "wav_sha256": "245f066f270acf65c589e34c9cd5a74cdd2f4bec28143602e61013a4aed96f3b",
+      "audit_wav_sha256": "245f066f270acf65c589e34c9cd5a74cdd2f4bec28143602e61013a4aed96f3b",
+      "pcm_sha256": "a210df9a820dd3a31874c13cce3cfe813f36683117400628ccc19c3c0f48e51e",
+      "frames": 35599,
+      "peak": 14879
+    },
+    {
+      "id": "minute-58",
+      "text": "пятьдесят восемь минут",
+      "wav_sha256": "5ee98583e845be76c3d55982c088ca3bed20aa7d38e9985a10d6cf03b069d89e",
+      "audit_wav_sha256": "5ee98583e845be76c3d55982c088ca3bed20aa7d38e9985a10d6cf03b069d89e",
+      "pcm_sha256": "e2dbbb72d1662ca9468b44164d938f14c2ff3fe338145bbb38e3f8acb1d9762c",
+      "frames": 37635,
+      "peak": 12873
+    },
+    {
+      "id": "minute-59",
+      "text": "пятьдесят девять минут",
+      "wav_sha256": "dc7d97bdc9cce707e9907ad14096c14282c67fee08f020cbb0a504425a447c74",
+      "audit_wav_sha256": "dc7d97bdc9cce707e9907ad14096c14282c67fee08f020cbb0a504425a447c74",
+      "pcm_sha256": "51fddaa9d666ea19b115292dc7ef74b383ba1795724cfc14bac797dd09a0f810",
+      "frames": 38316,
+      "peak": 12838
+    },
+    {
+      "id": "minute-acc-01",
+      "text": "одну минуту",
+      "wav_sha256": "ce46cc0bc2a6902e0108954b801bb8f05a40f2819e6d5791d307f6f867f8d651",
+      "audit_wav_sha256": "ce46cc0bc2a6902e0108954b801bb8f05a40f2819e6d5791d307f6f867f8d651",
+      "pcm_sha256": "665c6a055adb6bae29a38d26c58447e0425d4411884bf1ca9873673c91e856f7",
+      "frames": 22805,
+      "peak": 11544
+    },
+    {
+      "id": "no-timer",
+      "text": "Таймер не запущен.",
+      "wav_sha256": "8a8eca2f8b0a3eb6d511fd49faa040f204e7ec1dd71d964a7b1551e98630a480",
+      "audit_wav_sha256": "8a8eca2f8b0a3eb6d511fd49faa040f204e7ec1dd71d964a7b1551e98630a480",
+      "pcm_sha256": "b80bd202e937fb985ba4b0435516e772ad0c3cbcc658efd398c7168d1f4a3d84",
+      "frames": 31040,
+      "peak": 12962
+    },
+    {
+      "id": "not-executed",
+      "text": "Команда не выполнена.",
+      "wav_sha256": "6a35f2e2f0eebf9a5f9157712d9dd261462103f5454082e191fbc9c41b400d8d",
+      "audit_wav_sha256": "6a35f2e2f0eebf9a5f9157712d9dd261462103f5454082e191fbc9c41b400d8d",
+      "pcm_sha256": "26c093985d8d1cf413d72980e6b772f957c1c2c1d5a45f4e0d0fb56c2581138e",
+      "frames": 32503,
+      "peak": 11328
+    },
+    {
+      "id": "not-supported",
+      "text": "Эта команда пока не поддерживается.",
+      "wav_sha256": "bee75aa6e9fcd789d9ecb3aff4a09d5c90ea28a9b6984bda2cabe397177d3f1c",
+      "audit_wav_sha256": "bee75aa6e9fcd789d9ecb3aff4a09d5c90ea28a9b6984bda2cabe397177d3f1c",
+      "pcm_sha256": "b759279c9d030b22d578ac5975b42cb772b3c4266301232835ebd6428a575781",
+      "frames": 52864,
+      "peak": 15722
+    },
+    {
+      "id": "proposal-expired",
+      "text": "Подтверждение устарело. Повторите команду.",
+      "wav_sha256": "49083b44a687b9e4f77bbc6d58d71ff53502c454310196467329f66203fd7590",
+      "audit_wav_sha256": "49083b44a687b9e4f77bbc6d58d71ff53502c454310196467329f66203fd7590",
+      "pcm_sha256": "0671c722c58145891d6e593bd71ac40eaf565ff64d0449c63b1686f671e868e5",
+      "frames": 71502,
+      "peak": 14654
+    },
+    {
+      "id": "repeat-command",
+      "text": "Повторите команду целиком.",
+      "wav_sha256": "fc3a598ba02a9eeaa0974f176a82233c32a0f4d62ecb8c7893072ff9fd0cff13",
+      "audit_wav_sha256": "fc3a598ba02a9eeaa0974f176a82233c32a0f4d62ecb8c7893072ff9fd0cff13",
+      "pcm_sha256": "615bc5b5c8be424d85aa6470a7251b218e93da06935ce5dff62a9a8078b2e8d9",
+      "frames": 42389,
+      "peak": 13957
+    },
+    {
+      "id": "second-01",
+      "text": "одна секунда",
+      "wav_sha256": "bc6fcfbcc5338187704f0739ea0ec3e25b3e2a7713fcbe62bbd5e079b2884f5c",
+      "audit_wav_sha256": "bc6fcfbcc5338187704f0739ea0ec3e25b3e2a7713fcbe62bbd5e079b2884f5c",
+      "pcm_sha256": "31dd0407ca89dd98b6b5b24479c3732c6d4f3821144462b1d257b44572f8f362",
+      "frames": 25156,
+      "peak": 11544
+    },
+    {
+      "id": "second-02",
+      "text": "две секунды",
+      "wav_sha256": "ad5546b0a3e74b744ee35d5a6613f717034ec6859666481c939715bca7f7485e",
+      "audit_wav_sha256": "ad5546b0a3e74b744ee35d5a6613f717034ec6859666481c939715bca7f7485e",
+      "pcm_sha256": "c9a49bacba918d28e9f4af05ea84ccb63776a059552829f41fb8f0899c590f28",
+      "frames": 24975,
+      "peak": 14300
+    },
+    {
+      "id": "second-03",
+      "text": "три секунды",
+      "wav_sha256": "ebd41402b5d2235cafc118e3e4c070ee370b2daecc3a695377b5acea0010a1f3",
+      "audit_wav_sha256": "ebd41402b5d2235cafc118e3e4c070ee370b2daecc3a695377b5acea0010a1f3",
+      "pcm_sha256": "cee4fda6a30d575c81d758fa87abb248b76030349a05789b3f86291f3bacaf3d",
+      "frames": 25763,
+      "peak": 16949
+    },
+    {
+      "id": "second-04",
+      "text": "четыре секунды",
+      "wav_sha256": "f8771acd6c907664232c645c7614a013080f1fae82b3eac62a208f2703ce02d3",
+      "audit_wav_sha256": "f8771acd6c907664232c645c7614a013080f1fae82b3eac62a208f2703ce02d3",
+      "pcm_sha256": "64aa71139310366f97370457dfcd9399207d02fcd7b75ea576ca5a5691d7804e",
+      "frames": 29372,
+      "peak": 10966
+    },
+    {
+      "id": "second-05",
+      "text": "пять секунд",
+      "wav_sha256": "97f24763ab77bfbf0ec4b8404e1b9ff8db347418e5ac86c2c939bffae529ef7e",
+      "audit_wav_sha256": "97f24763ab77bfbf0ec4b8404e1b9ff8db347418e5ac86c2c939bffae529ef7e",
+      "pcm_sha256": "e8f6312aecf15cf81d6b250ecdbe40768c916b7dd9b6e072d824d6497a0961a4",
+      "frames": 25865,
+      "peak": 11406
+    },
+    {
+      "id": "second-06",
+      "text": "шесть секунд",
+      "wav_sha256": "2873ca1bb89aad6d9d0dcfe34cde2374843b93c4fe6f22441a45e50cff94cc27",
+      "audit_wav_sha256": "2873ca1bb89aad6d9d0dcfe34cde2374843b93c4fe6f22441a45e50cff94cc27",
+      "pcm_sha256": "d49aa9e0a1d76878f0b81dbc24fe889a127061f666dda1e9d041537f6e953b99",
+      "frames": 26845,
+      "peak": 15838
+    },
+    {
+      "id": "second-07",
+      "text": "семь секунд",
+      "wav_sha256": "83cfb2a5d367e9f8ebf951f176a0724a124014aefd78efdda458929739cc7ef0",
+      "audit_wav_sha256": "83cfb2a5d367e9f8ebf951f176a0724a124014aefd78efdda458929739cc7ef0",
+      "pcm_sha256": "0a59443cfec265b6114d59d795faf077d457c680860f7c5e6769066730f3a7de",
+      "frames": 24761,
+      "peak": 14969
+    },
+    {
+      "id": "second-08",
+      "text": "восемь секунд",
+      "wav_sha256": "a1ca4d04fc2340451b79bd3a398ea441cbab001db012547d1b0d9fceef68390c",
+      "audit_wav_sha256": "a1ca4d04fc2340451b79bd3a398ea441cbab001db012547d1b0d9fceef68390c",
+      "pcm_sha256": "4b51d17538979458d7a31be22371e04489100bbc5c8552de9521b9f0232f6b9f",
+      "frames": 26948,
+      "peak": 12654
+    },
+    {
+      "id": "second-09",
+      "text": "девять секунд",
+      "wav_sha256": "849a3475c1561d451fbae924cab6ad3bf0f64f8ae275177681fdad32d8949ab2",
+      "audit_wav_sha256": "849a3475c1561d451fbae924cab6ad3bf0f64f8ae275177681fdad32d8949ab2",
+      "pcm_sha256": "922141d6fbd4c9aad895b67d3b08094465250ab3968fdfcbc57e014936fa36ad",
+      "frames": 27276,
+      "peak": 12134
+    },
+    {
+      "id": "second-10",
+      "text": "десять секунд",
+      "wav_sha256": "6411c15a475ab926bd132edae2bc8beb0f4c39fe479b95b7b75238de97c6d6e8",
+      "audit_wav_sha256": "6411c15a475ab926bd132edae2bc8beb0f4c39fe479b95b7b75238de97c6d6e8",
+      "pcm_sha256": "ca28f11a0f51e03d91143804c903a76e13433ffaa06a88635ff1dac268a9c9ba",
+      "frames": 26859,
+      "peak": 11166
+    },
+    {
+      "id": "second-11",
+      "text": "одиннадцать секунд",
+      "wav_sha256": "ca4a640d4301f4cbe1083a76a3330cae7d767e951102fa8b60d613437cd5a6ae",
+      "audit_wav_sha256": "ca4a640d4301f4cbe1083a76a3330cae7d767e951102fa8b60d613437cd5a6ae",
+      "pcm_sha256": "54d013ded8bb5a285aa52412d92e2ce42c610527bd8177fb555057e10c11554f",
+      "frames": 35724,
+      "peak": 11841
+    },
+    {
+      "id": "second-12",
+      "text": "двенадцать секунд",
+      "wav_sha256": "612940be4b5730e570de062090928b408165d0915dce4ae7fc691c05a82f2787",
+      "audit_wav_sha256": "612940be4b5730e570de062090928b408165d0915dce4ae7fc691c05a82f2787",
+      "pcm_sha256": "5164b610b3467e80c67475c3c7e7378b9c5fc5dc92d22befb96ab4b06a6b0f7c",
+      "frames": 34627,
+      "peak": 11277
+    },
+    {
+      "id": "second-13",
+      "text": "тринадцать секунд",
+      "wav_sha256": "014e685eb94b6898ac2a07c6edb9a6a36f8d1c107f81e1b9f4337d40356d43a5",
+      "audit_wav_sha256": "014e685eb94b6898ac2a07c6edb9a6a36f8d1c107f81e1b9f4337d40356d43a5",
+      "pcm_sha256": "7ed4ee8babeab9ff034c86a75106147528b6d09e14d84aa4822ea476a60793d8",
+      "frames": 35524,
+      "peak": 11302
+    },
+    {
+      "id": "second-14",
+      "text": "четырнадцать секунд",
+      "wav_sha256": "5f6d22a28e687402ac64221667748b4d3f190ff8054486cbc3611c5cef0bda87",
+      "audit_wav_sha256": "5f6d22a28e687402ac64221667748b4d3f190ff8054486cbc3611c5cef0bda87",
+      "pcm_sha256": "f2a2d39088dcb1a40073593966fd44dea5e22e043b5c6c40acf9bf349b036c3b",
+      "frames": 38305,
+      "peak": 10821
+    },
+    {
+      "id": "second-15",
+      "text": "пятнадцать секунд",
+      "wav_sha256": "f9128a5ade6a8b50ae6940db68f8d2b0e992cc18b6f797381be847dc075e8a8a",
+      "audit_wav_sha256": "f9128a5ade6a8b50ae6940db68f8d2b0e992cc18b6f797381be847dc075e8a8a",
+      "pcm_sha256": "d01639e505ddb0f43cc96c33874eed330b526e171e058d715fe1f6eea777abb6",
+      "frames": 35671,
+      "peak": 11394
+    },
+    {
+      "id": "second-16",
+      "text": "шестнадцать секунд",
+      "wav_sha256": "afb36ffa601750eea41383c85c8a934d38981abf2a0701ccb425ce0754465374",
+      "audit_wav_sha256": "afb36ffa601750eea41383c85c8a934d38981abf2a0701ccb425ce0754465374",
+      "pcm_sha256": "ed650ccff99a9f1c52f53c86e1778acabf92bbe11c181a46ad052fbe66c8a554",
+      "frames": 35827,
+      "peak": 11392
+    },
+    {
+      "id": "second-17",
+      "text": "семнадцать секунд",
+      "wav_sha256": "76c64dff0da5b47e2d27bdf63e75c50ca1579b40fc7dc632c68f544102a24f89",
+      "audit_wav_sha256": "76c64dff0da5b47e2d27bdf63e75c50ca1579b40fc7dc632c68f544102a24f89",
+      "pcm_sha256": "7df56cdd654b935b7dc255b389b5d21d05990720eab0ec6118330e872f550dbb",
+      "frames": 34953,
+      "peak": 11336
+    },
+    {
+      "id": "second-18",
+      "text": "восемнадцать секунд",
+      "wav_sha256": "0cef1ca35e253875f20fb1dbf4bb6f3283fa53ace287dea546b0c975e5a2f49b",
+      "audit_wav_sha256": "0cef1ca35e253875f20fb1dbf4bb6f3283fa53ace287dea546b0c975e5a2f49b",
+      "pcm_sha256": "0563585d886db0df08797da6f75517d12b32bab06f9ef98f9f6397144cd813a4",
+      "frames": 37341,
+      "peak": 11350
+    },
+    {
+      "id": "second-19",
+      "text": "девятнадцать секунд",
+      "wav_sha256": "47bac304866431b567ac2800e660552efeef8f642c7f27860ec7b6f7eee2f66d",
+      "audit_wav_sha256": "47bac304866431b567ac2800e660552efeef8f642c7f27860ec7b6f7eee2f66d",
+      "pcm_sha256": "5525b19c2fb73ff4e276c189550dfe4f3b9aa223b499d66b02b6d1dcf5fe434d",
+      "frames": 37209,
+      "peak": 11454
+    },
+    {
+      "id": "second-20",
+      "text": "двадцать секунд",
+      "wav_sha256": "4a757dd401051dca48f8c07b9834651a34bc0536046bbffae74033828ace1101",
+      "audit_wav_sha256": "4a757dd401051dca48f8c07b9834651a34bc0536046bbffae74033828ace1101",
+      "pcm_sha256": "a58798ee6133caf0c086d6899dcc818719d088ebe4d8a399babc89c907b5dc84",
+      "frames": 31765,
+      "peak": 11399
+    },
+    {
+      "id": "second-21",
+      "text": "двадцать одна секунда",
+      "wav_sha256": "cd563f0946966b230a7d255ea97da1825c3d3d2984d7c0945d5751983f4b30b5",
+      "audit_wav_sha256": "cd563f0946966b230a7d255ea97da1825c3d3d2984d7c0945d5751983f4b30b5",
+      "pcm_sha256": "9bfd9a618a8e08e5f915f5e85f70ffe5a8fa80cfbd50476a53887f3f50044e61",
+      "frames": 37944,
+      "peak": 11475
+    },
+    {
+      "id": "second-22",
+      "text": "двадцать две секунды",
+      "wav_sha256": "f1e1c9e64647797203243ecfc3d778c36e97b1169b8095ffac7cd097b9282b98",
+      "audit_wav_sha256": "f1e1c9e64647797203243ecfc3d778c36e97b1169b8095ffac7cd097b9282b98",
+      "pcm_sha256": "1c749e1465c953e88c2f57aad3cda40121c561a5e530b36102a973d5a0ac7b4d",
+      "frames": 37549,
+      "peak": 14527
+    },
+    {
+      "id": "second-23",
+      "text": "двадцать три секунды",
+      "wav_sha256": "fb8cb2b67fc6e76bd39c83417adf2c0812ed2a7f30a02b345e6af6e686ff2086",
+      "audit_wav_sha256": "fb8cb2b67fc6e76bd39c83417adf2c0812ed2a7f30a02b345e6af6e686ff2086",
+      "pcm_sha256": "99ad32a4c1cb13dcd7cb489d250fda853b3bdce4f3ca0ed9ce5f794c07a01994",
+      "frames": 38189,
+      "peak": 17788
+    },
+    {
+      "id": "second-24",
+      "text": "двадцать четыре секунды",
+      "wav_sha256": "3daaa4853a16ee7f9616dc516ff1c6ebc594d7193c7c8a266212b2b8c9fd0fcc",
+      "audit_wav_sha256": "3daaa4853a16ee7f9616dc516ff1c6ebc594d7193c7c8a266212b2b8c9fd0fcc",
+      "pcm_sha256": "11f65c0d128e331dc6432a3acdfca40ef208d15ebb16e2733e92031c702a34da",
+      "frames": 41850,
+      "peak": 11218
+    },
+    {
+      "id": "second-25",
+      "text": "двадцать пять секунд",
+      "wav_sha256": "ae535c6e368d1218a431c7228d6b5dbf25252dc7b6e1e56f6a18d91d70b23d1c",
+      "audit_wav_sha256": "ae535c6e368d1218a431c7228d6b5dbf25252dc7b6e1e56f6a18d91d70b23d1c",
+      "pcm_sha256": "b0ee1f22de2c24bb0b4ba0fb782abe3c464cec1bdbb09846df93f8b9c2c2225c",
+      "frames": 38445,
+      "peak": 11218
+    },
+    {
+      "id": "second-26",
+      "text": "двадцать шесть секунд",
+      "wav_sha256": "7b1e76411324820bf79b18a7f7c53696e5aed5af064e5468814b28c7cb5d8e99",
+      "audit_wav_sha256": "7b1e76411324820bf79b18a7f7c53696e5aed5af064e5468814b28c7cb5d8e99",
+      "pcm_sha256": "a305950c4e39c45502de73142d3c2fa16d3d92fc2d277a43af67484e34437769",
+      "frames": 39337,
+      "peak": 16208
+    },
+    {
+      "id": "second-27",
+      "text": "двадцать семь секунд",
+      "wav_sha256": "d3a80cc7a231370e316383abc8ce00a7f2ff56633fb766d09519fc6bb3e3ac8d",
+      "audit_wav_sha256": "d3a80cc7a231370e316383abc8ce00a7f2ff56633fb766d09519fc6bb3e3ac8d",
+      "pcm_sha256": "c0e86905618d5db505acbcfff3070f611807e57ab4e5510a1bf0e3e875338f79",
+      "frames": 37216,
+      "peak": 14853
+    },
+    {
+      "id": "second-28",
+      "text": "двадцать восемь секунд",
+      "wav_sha256": "a68a68c0c0c1dd85af1f20f442b20f7cde7f031d102588a8f118e0a340573588",
+      "audit_wav_sha256": "a68a68c0c0c1dd85af1f20f442b20f7cde7f031d102588a8f118e0a340573588",
+      "pcm_sha256": "3a75d7fd2525b25db9989ffe24c87df816fc71d84790d028f13e516e57adbace",
+      "frames": 39513,
+      "peak": 12962
+    },
+    {
+      "id": "second-29",
+      "text": "двадцать девять секунд",
+      "wav_sha256": "3639ea026b862b923132c260d702557eaeaf7059f7a940c3ed8a2e35e0e8b888",
+      "audit_wav_sha256": "3639ea026b862b923132c260d702557eaeaf7059f7a940c3ed8a2e35e0e8b888",
+      "pcm_sha256": "44c1c5105cf68039c37a2c555cdd0a8ce4a093181ffb217983ccdd7ca8d414e2",
+      "frames": 39834,
+      "peak": 11525
+    },
+    {
+      "id": "second-30",
+      "text": "тридцать секунд",
+      "wav_sha256": "03e2d002e5663aba635406e3d456ea22a14193a5707ccd546064902ffaf9bd5e",
+      "audit_wav_sha256": "03e2d002e5663aba635406e3d456ea22a14193a5707ccd546064902ffaf9bd5e",
+      "pcm_sha256": "aa9017449fa0e1d3c3e6e281ee05c36e4cfe19b4f484d61390fe3979c52ce13b",
+      "frames": 33774,
+      "peak": 11399
+    },
+    {
+      "id": "second-31",
+      "text": "тридцать одна секунда",
+      "wav_sha256": "72c66d9e0e5e9fa61fb8f3bc4a1a591d2bc30804c84385e63806b118911f49ac",
+      "audit_wav_sha256": "72c66d9e0e5e9fa61fb8f3bc4a1a591d2bc30804c84385e63806b118911f49ac",
+      "pcm_sha256": "6b4e00304441ac616f7179fdb0886fb298737559fa01b76402c1500151e12410",
+      "frames": 39953,
+      "peak": 11475
+    },
+    {
+      "id": "second-32",
+      "text": "тридцать две секунды",
+      "wav_sha256": "caff3d370ecab410e42d863b15f31677907916c659013530c42f54e1376130b4",
+      "audit_wav_sha256": "caff3d370ecab410e42d863b15f31677907916c659013530c42f54e1376130b4",
+      "pcm_sha256": "f79ca96cb3e5c799d38107e2d01c416fd888d944f0aea86d53caf9e1a3408fdf",
+      "frames": 39558,
+      "peak": 14527
+    },
+    {
+      "id": "second-33",
+      "text": "тридцать три секунды",
+      "wav_sha256": "40f3cafd9d714e87dcb0f15d018d1785163242c1a69c5d0842dd44f68d0b2aad",
+      "audit_wav_sha256": "40f3cafd9d714e87dcb0f15d018d1785163242c1a69c5d0842dd44f68d0b2aad",
+      "pcm_sha256": "bd762a9542ae60f6de929a70cf4781419ffe62b0daee75d7a65274fd96cc51b8",
+      "frames": 40198,
+      "peak": 17788
+    },
+    {
+      "id": "second-34",
+      "text": "тридцать четыре секунды",
+      "wav_sha256": "65481840fc1d5c9269fe573564afb42bcd73d9f3a786ec54f1b5d53f4d180ee2",
+      "audit_wav_sha256": "65481840fc1d5c9269fe573564afb42bcd73d9f3a786ec54f1b5d53f4d180ee2",
+      "pcm_sha256": "f8541ab8dda2e5bdcb48606c6fc2e8ab48778f24232ebb91052105732da35762",
+      "frames": 43858,
+      "peak": 11218
+    },
+    {
+      "id": "second-35",
+      "text": "тридцать пять секунд",
+      "wav_sha256": "9e11cd42d197e422ad9b2772ec91c0ce02cd511f54856fceda9774c1d2e683e6",
+      "audit_wav_sha256": "9e11cd42d197e422ad9b2772ec91c0ce02cd511f54856fceda9774c1d2e683e6",
+      "pcm_sha256": "057e1bc6634d9d622d6562e800c3a8648a8c037e97688b30091b7eb3b53e81f2",
+      "frames": 40453,
+      "peak": 11218
+    },
+    {
+      "id": "second-36",
+      "text": "тридцать шесть секунд",
+      "wav_sha256": "4c2e57f08aa0cd763107f10db797147321379b12fd45f4c7504d8316359c77d5",
+      "audit_wav_sha256": "4c2e57f08aa0cd763107f10db797147321379b12fd45f4c7504d8316359c77d5",
+      "pcm_sha256": "95ac984b857ffdff4dca145b78801d3210421aff702003389aa694a499e90e75",
+      "frames": 41345,
+      "peak": 16208
+    },
+    {
+      "id": "second-37",
+      "text": "тридцать семь секунд",
+      "wav_sha256": "46ff57e57e952abef568c5aeccf75c10c4166bfe9220fdc4055efccce4a31d90",
+      "audit_wav_sha256": "46ff57e57e952abef568c5aeccf75c10c4166bfe9220fdc4055efccce4a31d90",
+      "pcm_sha256": "ab95372f6643b81848cda5c1a9914e584bd410d88bac346d4af1b8153fc8b983",
+      "frames": 39224,
+      "peak": 14853
+    },
+    {
+      "id": "second-38",
+      "text": "тридцать восемь секунд",
+      "wav_sha256": "c3502c1e89c9494258cc133b8e84b7349bab9a65a6e6077e4677fbbbccfaf8df",
+      "audit_wav_sha256": "c3502c1e89c9494258cc133b8e84b7349bab9a65a6e6077e4677fbbbccfaf8df",
+      "pcm_sha256": "fb14575e7154cbe7c77607a3aa937c1ce6b2a9565797db764c30f81cd7152aba",
+      "frames": 41521,
+      "peak": 12962
+    },
+    {
+      "id": "second-39",
+      "text": "тридцать девять секунд",
+      "wav_sha256": "4a9c5b715c7e4cee006796678453eea2012465107e602a0c99d88a6a2f1a3758",
+      "audit_wav_sha256": "4a9c5b715c7e4cee006796678453eea2012465107e602a0c99d88a6a2f1a3758",
+      "pcm_sha256": "fa6c212bb3045ed16fdee77ba7ab1138b7f6097bb25aa02b6e37af7322306c49",
+      "frames": 41842,
+      "peak": 11525
+    },
+    {
+      "id": "second-40",
+      "text": "сорок секунд",
+      "wav_sha256": "39ddf5c63e1572e5ebdd3b1cde8ac56340e61f26646c592702cd2ae88fdba45f",
+      "audit_wav_sha256": "39ddf5c63e1572e5ebdd3b1cde8ac56340e61f26646c592702cd2ae88fdba45f",
+      "pcm_sha256": "f0a12572d47329f7145eba99bc191829a58092468590d8780d9dfe2669022c75",
+      "frames": 27704,
+      "peak": 12580
+    },
+    {
+      "id": "second-41",
+      "text": "сорок одна секунда",
+      "wav_sha256": "a172fefa1b9131be3609d8f0a35440bcc46d667bfd5e284e290b55d703c9c823",
+      "audit_wav_sha256": "a172fefa1b9131be3609d8f0a35440bcc46d667bfd5e284e290b55d703c9c823",
+      "pcm_sha256": "23e28a6e723f9ce68ad4aa60c8c4e944d194564becfa1d58d6d01371478ace92",
+      "frames": 33653,
+      "peak": 12580
+    },
+    {
+      "id": "second-42",
+      "text": "сорок две секунды",
+      "wav_sha256": "c412a4de05619ddc8b8c83a32d733dd2da975e3a6957319f26cf31b45a7b9b76",
+      "audit_wav_sha256": "c412a4de05619ddc8b8c83a32d733dd2da975e3a6957319f26cf31b45a7b9b76",
+      "pcm_sha256": "6d01b474d3479fc47a9ef2ad2f5aa22a8b8be0988fe28d21ead2469fb5cc2f7d",
+      "frames": 33492,
+      "peak": 14250
+    },
+    {
+      "id": "second-43",
+      "text": "сорок три секунды",
+      "wav_sha256": "5e93e62de491af5b66ef9e42b177c2da33f53747e5dbb12593b7c306fefa283c",
+      "audit_wav_sha256": "5e93e62de491af5b66ef9e42b177c2da33f53747e5dbb12593b7c306fefa283c",
+      "pcm_sha256": "e0428603e02d269350a50b405e55fa8a924f8e68d358af8e84c4a0e3369c67be",
+      "frames": 34150,
+      "peak": 17240
+    },
+    {
+      "id": "second-44",
+      "text": "сорок четыре секунды",
+      "wav_sha256": "f0552959399c906a69e59fa45606a8f9359262b988f1fbd0bbe5f34adb3e224f",
+      "audit_wav_sha256": "f0552959399c906a69e59fa45606a8f9359262b988f1fbd0bbe5f34adb3e224f",
+      "pcm_sha256": "2aaa8e0daf5f6d6e0d54c2bb180580054d4ed74cfb79f9e4ab9583413e26b41d",
+      "frames": 38057,
+      "peak": 12580
+    },
+    {
+      "id": "second-45",
+      "text": "сорок пять секунд",
+      "wav_sha256": "b092e764b9b6204251254506b4858e5c9beab645f02fc415dd7c4c726625a2e9",
+      "audit_wav_sha256": "b092e764b9b6204251254506b4858e5c9beab645f02fc415dd7c4c726625a2e9",
+      "pcm_sha256": "b3735d0fb0fae655ae7cf9e0dff26ebce9e30bee49a00f863169f1dcbb0350e8",
+      "frames": 34391,
+      "peak": 12580
+    },
+    {
+      "id": "second-46",
+      "text": "сорок шесть секунд",
+      "wav_sha256": "cea3f8139215e01f8603d1293bb051f6a1d235e0a0cdca0b9baace8a2d75e314",
+      "audit_wav_sha256": "cea3f8139215e01f8603d1293bb051f6a1d235e0a0cdca0b9baace8a2d75e314",
+      "pcm_sha256": "9280ed776c8e10cfa33280747781efa0fd28e6a92afc4d1df9ed3b2aa01d1c63",
+      "frames": 35288,
+      "peak": 16202
+    },
+    {
+      "id": "second-47",
+      "text": "сорок семь секунд",
+      "wav_sha256": "6b15e9b82f50caf6b05c071a4e632465da6be985f4fa32fff453ca1403a061ac",
+      "audit_wav_sha256": "6b15e9b82f50caf6b05c071a4e632465da6be985f4fa32fff453ca1403a061ac",
+      "pcm_sha256": "1ec1a5a1ef1b505b49566aad9f3502dfa6c7347036d67c975df8dc7c13497131",
+      "frames": 33168,
+      "peak": 14884
+    },
+    {
+      "id": "second-48",
+      "text": "сорок восемь секунд",
+      "wav_sha256": "51fcb250e9059d336fe924fd6d35245fd21d659bf2d09df691e7cc718ecfea54",
+      "audit_wav_sha256": "51fcb250e9059d336fe924fd6d35245fd21d659bf2d09df691e7cc718ecfea54",
+      "pcm_sha256": "b6d012b2cd681f5f8d63823e217d33622a9306d73beb88cb9fad9d943124d942",
+      "frames": 35452,
+      "peak": 12699
+    },
+    {
+      "id": "second-49",
+      "text": "сорок девять секунд",
+      "wav_sha256": "3e2294688199d6dd738a1f2427eb9051f3e0ae7bb13e5fe095a423750e093a9f",
+      "audit_wav_sha256": "3e2294688199d6dd738a1f2427eb9051f3e0ae7bb13e5fe095a423750e093a9f",
+      "pcm_sha256": "2b4614547fbd3f4ae7ce6bb526fc9a35b370bb988a3c9a66e7c6bcb0def263c5",
+      "frames": 35772,
+      "peak": 12580
+    },
+    {
+      "id": "second-50",
+      "text": "пятьдесят секунд",
+      "wav_sha256": "6ce2d862d5ce161e1ae0a764f73387231d86b9a22a24af6581550f13d882a8f7",
+      "audit_wav_sha256": "6ce2d862d5ce161e1ae0a764f73387231d86b9a22a24af6581550f13d882a8f7",
+      "pcm_sha256": "e5d82c28949dd3a70d7ac4f9ca49dcc27fb675acfcf0334027fe6380ea3cc5be",
+      "frames": 32490,
+      "peak": 12838
+    },
+    {
+      "id": "second-51",
+      "text": "пятьдесят одна секунда",
+      "wav_sha256": "c5b3d30aada5bfe99680e9a059ec124e803793cef7eb8f71cb650c4e6468673e",
+      "audit_wav_sha256": "c5b3d30aada5bfe99680e9a059ec124e803793cef7eb8f71cb650c4e6468673e",
+      "pcm_sha256": "ac3c9b5cbb46ab99713c76a4fc5bb5a1cee54d97ef938347f1b1ef8da5e73da0",
+      "frames": 38444,
+      "peak": 12838
+    },
+    {
+      "id": "second-52",
+      "text": "пятьдесят две секунды",
+      "wav_sha256": "cc7477f144afaecde5e25fb60c739d4f74887f512a77214fb9ea9531f250953f",
+      "audit_wav_sha256": "cc7477f144afaecde5e25fb60c739d4f74887f512a77214fb9ea9531f250953f",
+      "pcm_sha256": "d0842ea0c8671fc399e44fd63140df720c3fa83439b69d2eadfed1b0d4c37b01",
+      "frames": 38279,
+      "peak": 14442
+    },
+    {
+      "id": "second-53",
+      "text": "пятьдесят три секунды",
+      "wav_sha256": "14eb1b324e70900e1b76bacd53f6f303676d0000eb8042753aeb6434bc9c4558",
+      "audit_wav_sha256": "14eb1b324e70900e1b76bacd53f6f303676d0000eb8042753aeb6434bc9c4558",
+      "pcm_sha256": "ab3b09c8deabc55e791907cbf4549681045b9d76226bcf02ba8d680fac111af3",
+      "frames": 38939,
+      "peak": 17415
+    },
+    {
+      "id": "second-54",
+      "text": "пятьдесят четыре секунды",
+      "wav_sha256": "a65bcc1fe2b62655c5863ac6dbc2a046baf36e0a42a950a4959bfda924864d8e",
+      "audit_wav_sha256": "a65bcc1fe2b62655c5863ac6dbc2a046baf36e0a42a950a4959bfda924864d8e",
+      "pcm_sha256": "a1117d43a5f8ce864bd1ac7b55efa6f14b2f6a9634f167601852078ae81b16c8",
+      "frames": 42841,
+      "peak": 12838
+    },
+    {
+      "id": "second-55",
+      "text": "пятьдесят пять секунд",
+      "wav_sha256": "a4cb2b1ca2ddf9b040ff3dc15a1cdcf9ece67cc65521b12bc6d2762b3fe150bd",
+      "audit_wav_sha256": "a4cb2b1ca2ddf9b040ff3dc15a1cdcf9ece67cc65521b12bc6d2762b3fe150bd",
+      "pcm_sha256": "02d951a136a4f194cab0de9bb4e77cf5fff9f5cc7a980e92f5c7d49ac8d846b4",
+      "frames": 39177,
+      "peak": 12838
+    },
+    {
+      "id": "second-56",
+      "text": "пятьдесят шесть секунд",
+      "wav_sha256": "dd349a88d76a0347a3ea7698ead23e9edb4d9050b552b2667d3e4c5dff3b509f",
+      "audit_wav_sha256": "dd349a88d76a0347a3ea7698ead23e9edb4d9050b552b2667d3e4c5dff3b509f",
+      "pcm_sha256": "2e3eadf0f87686d6f1c380b78c85dd246c8dfbc16cc6950c3a5eb7b01deddf89",
+      "frames": 40072,
+      "peak": 16244
+    },
+    {
+      "id": "second-57",
+      "text": "пятьдесят семь секунд",
+      "wav_sha256": "14261b74ede1932efeac4e19bbb3588287f1482e8caa2b56f7d548ceb5f999fc",
+      "audit_wav_sha256": "14261b74ede1932efeac4e19bbb3588287f1482e8caa2b56f7d548ceb5f999fc",
+      "pcm_sha256": "dcf21b5738e9283dfe6665eb51036530db3cd4ab1e60a8b00d2701789582ce71",
+      "frames": 37958,
+      "peak": 14879
+    },
+    {
+      "id": "second-58",
+      "text": "пятьдесят восемь секунд",
+      "wav_sha256": "58b0a0dc22222f057017cf8e174837011086f506c96e598ff8bf1318a3fc8b24",
+      "audit_wav_sha256": "58b0a0dc22222f057017cf8e174837011086f506c96e598ff8bf1318a3fc8b24",
+      "pcm_sha256": "0630ef99afc4ccc36d05f17c911dcca0271e8aa07f4594422d84c4778d45ba4a",
+      "frames": 40245,
+      "peak": 12873
+    },
+    {
+      "id": "second-59",
+      "text": "пятьдесят девять секунд",
+      "wav_sha256": "b3ea5d9425dd8e8554f730545cb8249e4dccc9fed255119e16809c4b035f7568",
+      "audit_wav_sha256": "b3ea5d9425dd8e8554f730545cb8249e4dccc9fed255119e16809c4b035f7568",
+      "pcm_sha256": "d1c267049c2d0942a89921be83f3d456c9ee00986c2a6d4dcc504dae643c03ac",
+      "frames": 40563,
+      "peak": 12838
+    },
+    {
+      "id": "second-acc-01",
+      "text": "одну секунду",
+      "wav_sha256": "63db599b27c6e6e8dcba98fba7df2524fbe0f7d5f640343a2ccf5fb7f225bbaa",
+      "audit_wav_sha256": "63db599b27c6e6e8dcba98fba7df2524fbe0f7d5f640343a2ccf5fb7f225bbaa",
+      "pcm_sha256": "33018c47c6bcef3f8924467882d1a5dff994a435499e7a33c1f723e0fe611665",
+      "frames": 24864,
+      "peak": 11544
+    },
+    {
+      "id": "second-acc-21",
+      "text": "двадцать одну секунду",
+      "wav_sha256": "6b27bd66f593af2667392b974e7989a4493cc26ea5fadb680a8ee28dd542aa45",
+      "audit_wav_sha256": "6b27bd66f593af2667392b974e7989a4493cc26ea5fadb680a8ee28dd542aa45",
+      "pcm_sha256": "00f8ad216b6fca3f9231549c0dbcb1494a954d5ac465722fa19e715a98bd2bf3",
+      "frames": 37651,
+      "peak": 11475
+    },
+    {
+      "id": "second-acc-31",
+      "text": "тридцать одну секунду",
+      "wav_sha256": "e09e6375de7df77fb935ff1434139e77450580173a4b0f396b98f3b1fa6ad753",
+      "audit_wav_sha256": "e09e6375de7df77fb935ff1434139e77450580173a4b0f396b98f3b1fa6ad753",
+      "pcm_sha256": "09034c0b6f348ff3ef099f88f669ac4405488c4f74bb14223127eed42379b020",
+      "frames": 39659,
+      "peak": 11475
+    },
+    {
+      "id": "second-acc-41",
+      "text": "сорок одну секунду",
+      "wav_sha256": "5a8ed9a1bb69ead9e65d93456e80ad2bbb07ddee45486ee622958b663e7365c2",
+      "audit_wav_sha256": "5a8ed9a1bb69ead9e65d93456e80ad2bbb07ddee45486ee622958b663e7365c2",
+      "pcm_sha256": "af9f286ca630cb657c489fda4f3eee33d218fc43ceb4e6847e8046d7d9161f6c",
+      "frames": 33106,
+      "peak": 12580
+    },
+    {
+      "id": "second-acc-51",
+      "text": "пятьдесят одну секунду",
+      "wav_sha256": "7d5a192f98f45c42785e15868f7ef6f30b98c86ce99758b57a6cb11cd16046b6",
+      "audit_wav_sha256": "7d5a192f98f45c42785e15868f7ef6f30b98c86ce99758b57a6cb11cd16046b6",
+      "pcm_sha256": "e53f04693783fc19030ed847d269b6ba2fa8875e48a9d97e817a346c00dcc1f7",
+      "frames": 37888,
+      "peak": 12838
+    },
+    {
+      "id": "timer-already-expired",
+      "text": "Время таймера уже вышло.",
+      "wav_sha256": "e5fbb21fe06a46426570a9c74f3723ad771c0f32acbca4677b42f1291f5bed8f",
+      "audit_wav_sha256": "e5fbb21fe06a46426570a9c74f3723ad771c0f32acbca4677b42f1291f5bed8f",
+      "pcm_sha256": "e7d7277e1d909628d5e18b4f0daa4705a2b6dbef16462983f87c2c2115c44a40",
+      "frames": 38975,
+      "peak": 14291
+    },
+    {
+      "id": "timer-busy",
+      "text": "Таймер уже работает. Сначала отмените его на экране.",
+      "wav_sha256": "eaf8534c031bd63113c8661e3439370bb579cabc6ae6f804a4452b53e9aedb3f",
+      "audit_wav_sha256": "eaf8534c031bd63113c8661e3439370bb579cabc6ae6f804a4452b53e9aedb3f",
+      "pcm_sha256": "19c79a84f40b2c521103d7fc3045f1938ed448eb21cc403808fe950ac7ddad5f",
+      "frames": 83888,
+      "peak": 14423
+    },
+    {
+      "id": "timer-end-cancelled",
+      "text": "Таймер отменён.",
+      "wav_sha256": "340b9946c07406307b1a0e2baffb6e85e77d839d5ff0a84776d873dbcdf958cb",
+      "audit_wav_sha256": "340b9946c07406307b1a0e2baffb6e85e77d839d5ff0a84776d873dbcdf958cb",
+      "pcm_sha256": "5f375c1dc4545659b4608b7a4b03c23658673e6d8ecb77b8a5bd48b318b81d52",
+      "frames": 31269,
+      "peak": 16358
+    },
+    {
+      "id": "timer-end-expired",
+      "text": "Время таймера вышло.",
+      "wav_sha256": "23c4cba4be0c2c5d150b3e8ecd37473b63a948d99f2ec14a9916a3ba2af2bbd1",
+      "audit_wav_sha256": "23c4cba4be0c2c5d150b3e8ecd37473b63a948d99f2ec14a9916a3ba2af2bbd1",
+      "pcm_sha256": "4afcd87d124d659ce66a458ea66640a07e6bd577e391213a59050a63a12c3018",
+      "frames": 35848,
+      "peak": 14291
+    },
+    {
+      "id": "timer-end-stopped",
+      "text": "Таймер остановлен.",
+      "wav_sha256": "bdb8c13e9f1cf13f6bcdc080232ea68230459c3a8a955d69892ed9be0a81285d",
+      "audit_wav_sha256": "bdb8c13e9f1cf13f6bcdc080232ea68230459c3a8a955d69892ed9be0a81285d",
+      "pcm_sha256": "eae1484988296fadee46c31716022e8c0650c1733841a83bbffd84a8e6860590",
+      "frames": 32930,
+      "peak": 12962
+    },
+    {
+      "id": "timer-propose",
+      "text": "Таймер на",
+      "wav_sha256": "46f801ba3ebbca60f33a7e65b5c2b431fb1eccb2266d7a9bf96904529f0daf8f",
+      "audit_wav_sha256": "46f801ba3ebbca60f33a7e65b5c2b431fb1eccb2266d7a9bf96904529f0daf8f",
+      "pcm_sha256": "acf43216bfed352434310f97ff5f3c0e1a4095711897fb701ece125c7b966f55",
+      "frames": 24115,
+      "peak": 12962
+    },
+    {
+      "id": "timer-started",
+      "text": "Таймер запущен на",
+      "wav_sha256": "9ec5af9bce10cc8a51a8c7b54c78624fb6f204d88978e2ae50823c79b80b4191",
+      "audit_wav_sha256": "9ec5af9bce10cc8a51a8c7b54c78624fb6f204d88978e2ae50823c79b80b4191",
+      "pcm_sha256": "cafb33783d9f997530d6e80e26b14bdfc69d73af8dac1a37108a14245232703d",
+      "frames": 33376,
+      "peak": 12962
+    },
+    {
+      "id": "timer-status",
+      "text": "До конца таймера",
+      "wav_sha256": "a68b8eb4113643513726d6bbbbd01dffc0de189745aa931ef1a322219cbe3204",
+      "audit_wav_sha256": "a68b8eb4113643513726d6bbbbd01dffc0de189745aa931ef1a322219cbe3204",
+      "pcm_sha256": "434a28e21e3d3baf91e63dc84a45bc85ae7e01140339ef13d188d269ff74ed65",
+      "frames": 32412,
+      "peak": 13403
+    }
+  ],
+  "failed_ids": []
+}

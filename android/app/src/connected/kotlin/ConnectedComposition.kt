@@ -19,6 +19,11 @@ import local.yajarvis.credential.vault.platform.AndroidCredentialVault
 import local.yajarvis.remote.MonotonicClock
 import local.yajarvis.remote.RemoteBinding
 
+internal fun connectionHostnameCheck(): HostnameCheck {
+    val verifier = HttpsURLConnection.getDefaultHostnameVerifier()
+    return HostnameCheck { host, session -> verifier.verify(host, session) }
+}
+
 internal object ConnectedClock : MonotonicClock {
     override fun nowMillis(): Long = SystemClock.elapsedRealtime()
 }
@@ -48,8 +53,7 @@ internal class ConnectedComposition private constructor(
                     val vault = AndroidCredentialVault.create(context.applicationContext, ConnectedClock)
                     val repository = ConnectedStateRepository(vault)
                     val health = LeaseHealth()
-                    val verifier = HttpsURLConnection.getDefaultHostnameVerifier()
-                    val channels = PlatformTlsChannels(HostnameCheck { host, session -> verifier.verify(host, session) })
+                    val channels = PlatformTlsChannels(connectionHostnameCheck())
                     val transport = BoundedTlsTransport(ConnectedClock,
                         VaultCredentialLeases(vault, repository.credentialStatusSource, health), channels, PollingWatchdog())
                     val session = ConnectedSession(repository, VaultProvisioning(vault), ConnectedClock, writer, remote,

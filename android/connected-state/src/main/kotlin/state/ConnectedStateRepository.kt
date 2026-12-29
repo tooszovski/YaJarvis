@@ -30,10 +30,13 @@ import local.yajarvis.remote.scenario.ScenarioSlot
  *
  * Rules:
  * - No network under the writer lock. The lock covers the publication, the invalidation calls and the local
- *   [CredentialStore.commit]. A request in flight holds no lock of this class, so a write never waits for it.
+ *   [CredentialStore] calls. A request in flight holds no lock of this class, so a write never waits for it.
  * - A credential change has two publications: first the slot is unavailable under the new generation (the old value
  *   is unusable for every reader), then the store commits, then the new status is published. A failed commit leaves
  *   the slot unavailable. There is no fallback to the old value.
+ * - A replacement commits exactly one [StageId] (YJ-157 M3). The store must hold that stage before the fence, so a
+ *   missing or replaced stage never fences a good credential. Each replacement that does not end as
+ *   [MutationReceipt.Applied] discards its stage before the call returns.
  * - A Yandex token change (replace, remove, reject) clears every scenario binding. An AI key change and each AI
  *   selection change raise the AI configuration generation, and the AI invalidation drops the one-shot approval.
  * - A rejection applies only to the generation that was sent. A late rejection of an older generation is refused and
@@ -45,12 +48,16 @@ import local.yajarvis.remote.scenario.ScenarioSlot
  * - A failed [CredentialStore.loadStatus] (YJ-111 F4) publishes every slot unavailable and refuses every later write
  *   with [MutationRefusal.STORAGE_UNAVAILABLE] until the process restarts. The slots stay at generation 0 and never
  *   advance, so this process never proposes a generation that the store may already hold.
- * - One corrupt slot (see [CredentialStore.loadStatus]) is unavailable. It accepts only a replacement or a removal;
- *   a rejection of it is refused. The other slots keep their normal policy.
+ * - One corrupt slot with a known floor (see [CredentialStore.loadStatus]) is unavailable. It accepts only a
+ *   replacement or a removal above the floor; a rejection of it is refused. The other slots keep their normal policy.
+ * - A slot with an unknown floor (YJ-157 M2) refuses every replacement and removal with
+ *   [MutationRefusal.FLOOR_UNKNOWN]. It never advances from 0, so no store commit is attempted below a durable value.
+ *   [recoverCredentialFloor] opens it only with a floor that the store proves.
  * - A slot never takes a generation value again in one process: each change uses the current generation plus one,
  *   also after a failed commit, an erase or a rejection. The coordinators keep a rejected value
  *   (`rejectedGeneration`), so a reused value would block a new credential.
- * - A provider change turns AI consent off (YJ-111 F5). The owner enables it again for the new provider.
+ * - Consent is bound to the [AiConsentPrompt] that the UI showed (YJ-157 M1). A provider change turns consent off
+ *   (YJ-111 F5), and a grant with a prompt of an older AI selection is [MutationRefusal.STALE_CONSENT].
  * - A rejection is idempotent: it publishes and announces only when it changes the slot. A repeated report of the
  *   same generation is [MutationRefusal.STALE_GENERATION], because the rejection itself raised the generation.
  */
@@ -61,13 +68,19 @@ class ConnectedStateRepository(
     private enum class Phase { NOT_OPEN, OPEN, STORAGE_FAILED, CLOSED }
     private enum class Affected { SCENARIO, AI }
 
+    /** The parts of a snapshot that a change of one credential slot moves. */
+    private class SlotChange(val allowlist: ScenarioAllowlist, val ai: AiConfiguration, val affected: Affected)
+
     /** An invalidation target threw. No cause is kept: a callback exception must not carry state out of here. */
     private class AnnounceFailed : RuntimeException()
 
     private val writeLock = Any()
 
+    /** The identity of this repository in each snapshot and consent prompt. A prompt of another instance is stale. */
+    private val identity = Any()
+
     @Volatile
-    private var published: ConnectedSnapshot = ConnectedSnapshot.initial()
+    private var published: ConnectedSnapshot = ConnectedSnapshot.initial(identity)
 
     // Guarded by writeLock.
     private var phase = Phase.NOT_OPEN
@@ -107,8 +120,11 @@ class ConnectedStateRepository(
         val readable = loaded != null
         phase = if (readable) Phase.OPEN else Phase.STORAGE_FAILED
         val states = CredentialSlot.entries.associateWith { loadedState(loaded, it) }
+        val unknown = CredentialSlot.entries.filter { floorUnknownAfterLoad(loaded, it) }.toSet()
         val yandex = states.getValue(CredentialSlot.YANDEX_SCENARIO_TOKEN).generation
-        val next = ConnectedSnapshot(current.version + 1, readable, ScenarioAllowlist.empty(yandex), AiConfiguration(), states)
+        val next = ConnectedSnapshot(
+            current.version + 1, readable, ScenarioAllowlist.empty(yandex), AiConfiguration(), states, unknown, identity
+        )
         val revocation = announce(next, Affected.SCENARIO, Affected.AI)
         if (readable) MutationReceipt.Applied(next.version, revocation)
         else MutationReceipt.Failed(next.version, MutationFailure.STORAGE_LOAD_FAILED, revocation)
@@ -157,20 +173,59 @@ class ConnectedStateRepository(
         }
     }
 
-    fun setAiEnabled(enabled: Boolean): MutationReceipt = write { current ->
-        if (current.ai.enabled == enabled) MutationReceipt.Unchanged(current.version)
-        else changeAi(current, current.ai.copy(enabled = enabled))
+    /**
+     * The owner tapped "enable" on the consent text of [prompt] (YJ-157 M1). Applies only while the current AI
+     * selection is the one that [prompt] shows: the same repository, the same provider and the same AI generation.
+     * Otherwise [MutationRefusal.STALE_CONSENT], and consent stays as it was. Each AI change (provider, model, AI
+     * key, consent) raises the AI generation, so a prompt taken before a queued change can never grant consent
+     * after it, also after a provider round trip. A second tap with the same prompt after a grant is stale too.
+     */
+    fun grantAiConsent(prompt: AiConsentPrompt): MutationReceipt = write { current ->
+        val ai = current.ai
+        when {
+            prompt.origin !== identity || prompt.provider != ai.provider || prompt.aiGeneration != ai.generation ->
+                MutationReceipt.Refused(MutationRefusal.STALE_CONSENT)
+            ai.enabled -> MutationReceipt.Unchanged(current.version)
+            else -> changeAi(current, ai.copy(enabled = true))
+        }
+    }
+
+    /** Turns AI consent off for whatever provider is current. Never refused for a provider or prompt mismatch. */
+    fun revokeAiConsent(): MutationReceipt = write { current ->
+        if (!current.ai.enabled) MutationReceipt.Unchanged(current.version)
+        else changeAi(current, current.ai.copy(enabled = false))
     }
 
     // Credential status. The value is staged and committed inside the store, never here.
 
-    /** Commits the value that provisioning staged in the store for [slot] under a new generation. */
-    fun replaceCredential(slot: CredentialSlot): MutationReceipt =
-        write { changeCredential(it, slot, CredentialStatus.CONFIGURED_UNVERIFIED) }
+    /**
+     * Commits the value that provisioning staged in the store under exactly [stage], for `stage.slot`, under a new
+     * generation (YJ-157 M3).
+     *
+     * - [MutationRefusal.FLOOR_UNKNOWN]: the slot has no proven floor. Nothing is published.
+     * - [MutationRefusal.STAGE_UNKNOWN]: the store does not hold [stage]. Nothing is published, and the current
+     *   credential stays usable.
+     * - When the store loses the stage between that check and the commit, the commit fails and the slot stays fenced.
+     *
+     * Each result other than [MutationReceipt.Applied] discards [stage] in the store before the return. A stage never
+     * survives a process restart (see [CredentialStore]).
+     */
+    fun replaceCredential(stage: StageId): MutationReceipt = write(discard = stage) { current ->
+        val slot = stage.slot
+        when {
+            current.floorUnknown(slot) -> MutationReceipt.Refused(MutationRefusal.FLOOR_UNKNOWN)
+            !holds(stage) -> MutationReceipt.Refused(MutationRefusal.STAGE_UNKNOWN)
+            else -> changeCredential(current, slot, CredentialStatus.CONFIGURED_UNVERIFIED, stage)
+        }
+    }
 
+    /** Deletes the value of [slot] under a new generation. A slot with an unknown floor is refused (YJ-157 M2). */
     fun removeCredential(slot: CredentialSlot): MutationReceipt = write { current ->
-        if (current.credential(slot).status == CredentialStatus.MISSING) MutationReceipt.Unchanged(current.version)
-        else changeCredential(current, slot, CredentialStatus.MISSING)
+        when {
+            current.floorUnknown(slot) -> MutationReceipt.Refused(MutationRefusal.FLOOR_UNKNOWN)
+            current.credential(slot).status == CredentialStatus.MISSING -> MutationReceipt.Unchanged(current.version)
+            else -> changeCredential(current, slot, CredentialStatus.MISSING, null)
+        }
     }
 
     /**
@@ -178,8 +233,9 @@ class ConnectedStateRepository(
      * `rejectedGeneration` of a coordinator after the call returned. It applies only while that generation is current
      * and configured; then the slot becomes REJECTED under a new generation and the change is announced before the
      * return. A stale generation is [MutationRefusal.STALE_GENERATION]: a newer credential is never marked. An
-     * unavailable slot (corrupt, or fenced by a failed commit) is [MutationRefusal.STORAGE_UNAVAILABLE]: no request
-     * carried its generation. Nothing is published or announced unless the slot changes.
+     * unavailable slot (corrupt, fenced by a failed commit, or with an unknown floor) is
+     * [MutationRefusal.STORAGE_UNAVAILABLE]: no request carried its generation. Nothing is published or announced
+     * unless the slot changes.
      */
     fun rejectCredential(slot: CredentialSlot, sentGeneration: Long): MutationReceipt = write { current ->
         val state = current.credential(slot)
@@ -187,8 +243,38 @@ class ConnectedStateRepository(
             state.generation != sentGeneration -> MutationReceipt.Refused(MutationRefusal.STALE_GENERATION)
             state.status == CredentialStatus.STORAGE_UNAVAILABLE -> MutationReceipt.Refused(MutationRefusal.STORAGE_UNAVAILABLE)
             state.status != CredentialStatus.CONFIGURED_UNVERIFIED -> MutationReceipt.Unchanged(current.version)
-            else -> changeCredential(current, slot, CredentialStatus.REJECTED)
+            else -> changeCredential(current, slot, CredentialStatus.REJECTED, null)
         }
+    }
+
+    /**
+     * The explicit recovery of a slot that opened with an unknown floor (YJ-157 M2). It asks
+     * [CredentialStore.provenFloor] once.
+     *
+     * - No proof (null, a negative value or an exception): [MutationRefusal.FLOOR_UNKNOWN]. Nothing is published and
+     *   the slot stays refused. Ask again only after the store can give a proof.
+     * - A proof: the slot is published unavailable at the proven floor with [ConnectedSnapshot.floorUnknown] false,
+     *   and the affected coordinator is told. The next replacement or removal continues above that floor.
+     * - A slot whose floor is known: [MutationReceipt.Unchanged].
+     *
+     * The slot never advanced from 0 while its floor was unknown, so the floor is never below a generation that this
+     * process published for it.
+     */
+    fun recoverCredentialFloor(slot: CredentialSlot): MutationReceipt = write { current ->
+        if (!current.floorUnknown(slot)) return@write MutationReceipt.Unchanged(current.version)
+        val floor = try {
+            store.provenFloor(slot)
+        } catch (_: Exception) {
+            null
+        }
+        if (floor == null || floor < 0) return@write MutationReceipt.Refused(MutationRefusal.FLOOR_UNKNOWN)
+        val generation = maxOf(floor, current.credential(slot).generation)
+        val moved = slotChange(current, slot, generation) ?: return@write exhausted()
+        val next = current.next(
+            moved.allowlist, moved.ai, slot to CredentialState(CredentialStatus.STORAGE_UNAVAILABLE, generation),
+            current.unknownFloors - slot
+        )
+        MutationReceipt.Applied(next.version, announce(next, moved.affected))
     }
 
     // Write steps. Each one runs inside write(), under the writer lock.
@@ -218,31 +304,55 @@ class ConnectedStateRepository(
         return MutationReceipt.Applied(next.version, announce(next, Affected.AI))
     }
 
-    private fun changeCredential(current: ConnectedSnapshot, slot: CredentialSlot, status: CredentialStatus): MutationReceipt {
+    /** The allowlist or the AI generation that a new [generation] of [slot] moves. Null: a counter is exhausted. */
+    private fun slotChange(current: ConnectedSnapshot, slot: CredentialSlot, generation: Long): SlotChange? =
+        if (slot.namespace == CredentialNamespace.SCENARIOS) {
+            if (bumped(current.allowlist.revision) == null) null
+            else SlotChange(current.allowlist.forCredential(generation), current.ai, Affected.SCENARIO)
+        } else {
+            val ai = bumped(current.ai.generation)
+            if (ai == null) null else SlotChange(current.allowlist, current.ai.copy(generation = ai), Affected.AI)
+        }
+
+    private fun changeCredential(
+        current: ConnectedSnapshot,
+        slot: CredentialSlot,
+        status: CredentialStatus,
+        stage: StageId?
+    ): MutationReceipt {
         val generation = bumped(current.credential(slot).generation) ?: return exhausted()
-        val scenarioSide = slot.namespace == CredentialNamespace.SCENARIOS
-        val allowlist = if (scenarioSide) {
-            if (bumped(current.allowlist.revision) == null) return exhausted()
-            current.allowlist.forCredential(generation)
-        } else current.allowlist
-        val ai = if (scenarioSide) current.ai else current.ai.copy(generation = bumped(current.ai.generation) ?: return exhausted())
-        val affected = if (scenarioSide) Affected.SCENARIO else Affected.AI
+        val moved = slotChange(current, slot, generation) ?: return exhausted()
         // Step 1: the slot is unavailable under the new generation before the store changes. An approval or permit of
         // the old generation is revoked now; a send already past its boundary is reported as ALREADY_SENDING.
-        val fenced = current.next(allowlist, ai, slot to CredentialState(CredentialStatus.STORAGE_UNAVAILABLE, generation))
-        val first = announce(fenced, affected)
-        // Step 2: the local storage transaction.
+        val fenced = current.next(moved.allowlist, moved.ai, slot to CredentialState(CredentialStatus.STORAGE_UNAVAILABLE, generation))
+        val first = announce(fenced, moved.affected)
+        // Step 2: the local storage transaction. A replacement commits exactly its stage, never "the staged value".
         val target = CredentialState(status, generation)
         val committed = try {
-            store.commit(slot, target)
+            if (stage != null) store.commitStaged(stage, generation) else store.commit(slot, target)
         } catch (_: Exception) {
             false
         }
         if (!committed) return MutationReceipt.Failed(fenced.version, MutationFailure.STORAGE_COMMIT_FAILED, first)
         // Step 3: the new status is visible only after the commit, and it is announced again.
         val done = fenced.next(change = slot to target)
-        val second = announce(done, affected)
+        val second = announce(done, moved.affected)
         return MutationReceipt.Applied(done.version, stronger(first, second))
+    }
+
+    private fun holds(stage: StageId): Boolean = try {
+        store.holdsStage(stage)
+    } catch (_: Exception) {
+        false
+    }
+
+    /** Best effort: a store that cannot discard still drops every stage at the next restart. */
+    private fun discardQuietly(stage: StageId) {
+        try {
+            store.discardStaged(stage)
+        } catch (_: Exception) {
+            // Nothing more is possible here; the receipt already says that the stage was not applied.
+        }
     }
 
     /** Publishes [next], then calls each affected target. Throws [AnnounceFailed] when a target fails. */
@@ -264,35 +374,44 @@ class ConnectedStateRepository(
         return found
     }
 
-    private fun write(opening: Boolean = false, change: (ConnectedSnapshot) -> MutationReceipt): MutationReceipt =
-        synchronized(writeLock) {
-            // The monitor is reentrant: a callback that writes again would publish inside an unfinished announcement.
-            val refusal = when {
-                writing -> MutationRefusal.BUSY
-                phase == Phase.CLOSED -> MutationRefusal.CLOSED
-                phase == Phase.NOT_OPEN && !opening -> MutationRefusal.NOT_OPEN
-                phase != Phase.NOT_OPEN && opening -> MutationRefusal.ALREADY_OPEN
-                // YJ-111 F4: the slots are at generation 0, below what the store may hold. Refused until restart.
-                phase == Phase.STORAGE_FAILED -> MutationRefusal.STORAGE_UNAVAILABLE
-                // A write publishes at most two snapshots, plus one fail-closed snapshot.
-                published.version > Long.MAX_VALUE - VERSION_RESERVE -> MutationRefusal.GENERATION_EXHAUSTED
-                else -> null
-            }
-            if (refusal != null) {
-                MutationReceipt.Refused(refusal)
-            } else {
-                writing = true
-                try {
-                    change(published)
-                } catch (_: AnnounceFailed) {
-                    failClosed(MutationFailure.ANNOUNCE_FAILED)
-                } catch (_: Exception) {
-                    failClosed(MutationFailure.INTERNAL_ERROR)
-                } finally {
-                    writing = false
-                }
+    /**
+     * Runs [change] under the writer lock. When [discard] is set, each receipt other than [MutationReceipt.Applied]
+     * (also a refusal before [change] runs) discards that stage in the store before the lock is released.
+     */
+    private fun write(
+        opening: Boolean = false,
+        discard: StageId? = null,
+        change: (ConnectedSnapshot) -> MutationReceipt
+    ): MutationReceipt = synchronized(writeLock) {
+        // The monitor is reentrant: a callback that writes again would publish inside an unfinished announcement.
+        val refusal = when {
+            writing -> MutationRefusal.BUSY
+            phase == Phase.CLOSED -> MutationRefusal.CLOSED
+            phase == Phase.NOT_OPEN && !opening -> MutationRefusal.NOT_OPEN
+            phase != Phase.NOT_OPEN && opening -> MutationRefusal.ALREADY_OPEN
+            // YJ-111 F4: the slots are at generation 0, below what the store may hold. Refused until restart.
+            phase == Phase.STORAGE_FAILED -> MutationRefusal.STORAGE_UNAVAILABLE
+            // A write publishes at most two snapshots, plus one fail-closed snapshot.
+            published.version > Long.MAX_VALUE - VERSION_RESERVE -> MutationRefusal.GENERATION_EXHAUSTED
+            else -> null
+        }
+        val receipt = if (refusal != null) {
+            MutationReceipt.Refused(refusal)
+        } else {
+            writing = true
+            try {
+                change(published)
+            } catch (_: AnnounceFailed) {
+                failClosed(MutationFailure.ANNOUNCE_FAILED)
+            } catch (_: Exception) {
+                failClosed(MutationFailure.INTERNAL_ERROR)
+            } finally {
+                writing = false
             }
         }
+        if (discard != null && receipt !is MutationReceipt.Applied) discardQuietly(discard)
+        receipt
+    }
 
     /** Under the writer lock. */
     private fun failClosed(reason: MutationFailure): MutationReceipt {
@@ -319,6 +438,14 @@ class ConnectedStateRepository(
         if (!loaded.containsKey(slot)) return CredentialState(CredentialStatus.MISSING, 0)
         val state = loaded[slot] ?: return ConnectedSnapshot.UNAVAILABLE
         return if (state.generation < 0) ConnectedSnapshot.UNAVAILABLE else state
+    }
+
+    /** An unreadable store, a null entry or a negative generation: the store gave no floor for [slot]. */
+    private fun floorUnknownAfterLoad(loaded: Map<CredentialSlot, CredentialState>?, slot: CredentialSlot): Boolean {
+        if (loaded == null) return true
+        if (!loaded.containsKey(slot)) return false
+        val state = loaded[slot] ?: return true
+        return state.generation < 0
     }
 
     private companion object {

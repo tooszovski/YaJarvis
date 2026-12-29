@@ -39,9 +39,12 @@ class ConnectedStateRepositoryTest {
             assertEquals(CredentialStatus.STORAGE_UNAVAILABLE, repo.credentialStatusSource.state(slot).status)
         }
         assertFalse(repo.aiConfigurationSource.current().enabled)
-        store.stage(YANDEX, "canary-yandex-1")
-        assertRefused(MutationRefusal.NOT_OPEN, repo.replaceCredential(YANDEX))
-        assertRefused(MutationRefusal.NOT_OPEN, repo.setAiEnabled(true))
+        val staged = store.stage(YANDEX, "canary-yandex-1")
+        assertRefused(MutationRefusal.NOT_OPEN, repo.replaceCredential(staged))
+        // YJ-157 M3: a refused replacement leaves no staged value.
+        assertFalse(store.holdsStage(staged))
+        assertEquals(listOf(staged), store.discards)
+        assertRefused(MutationRefusal.NOT_OPEN, repo.consentToShown())
         assertTrue(store.commits.isEmpty())
         assertEquals(0L, repo.snapshot().version)
     }
@@ -98,14 +101,13 @@ class ConnectedStateRepositoryTest {
         )
         seen.clear()
 
-        val enabled = assertReceipt<MutationReceipt.Applied>(repo.setAiEnabled(true))
+        val enabled = assertReceipt<MutationReceipt.Applied>(repo.consentToShown())
         assertEquals(enabled.version, seen.single().first.version)
         assertTrue(seen.single().first.ai.enabled)
         assertEquals(1L, seen.single().first.ai.generation)
         seen.clear()
 
-        store.stage(OPENAI_KEY, "canary-openai-1")
-        val replaced = assertReceipt<MutationReceipt.Applied>(repo.replaceCredential(OPENAI_KEY))
+        val replaced = assertReceipt<MutationReceipt.Applied>(repo.replaceCredential(store.stage(OPENAI_KEY, "canary-openai-1")))
         assertEquals(2, seen.size)
         // First announcement: fenced, before the store commit.
         assertEquals(CredentialState(CredentialStatus.STORAGE_UNAVAILABLE, 1), seen[0].first.credential(OPENAI_KEY))
@@ -123,7 +125,7 @@ class ConnectedStateRepositoryTest {
         val h = Harness()
         h.announced.clear()
         val before = h.repo.snapshot()
-        assertReceipt<MutationReceipt.Unchanged>(h.repo.setAiEnabled(false))
+        assertReceipt<MutationReceipt.Unchanged>(h.repo.revokeAiConsent())
         assertReceipt<MutationReceipt.Unchanged>(h.repo.selectAiModel(AiProvider.OPENAI, null))
         assertReceipt<MutationReceipt.Unchanged>(h.repo.removeCredential(GROK_KEY))
         assertReceipt<MutationReceipt.Unchanged>(h.repo.unbindScenario(ScenarioSlot.TWO))
@@ -138,7 +140,7 @@ class ConnectedStateRepositoryTest {
         val h = Harness()
         val before = h.repo.snapshot()
         h.replaceYandex("canary-yandex-1")
-        h.repo.setAiEnabled(true)
+        h.repo.consentToShown()
         h.repo.selectAiModel(AiProvider.GEMINI, null)
         assertNotSame(before, h.repo.snapshot())
         assertEquals(CredentialState(CredentialStatus.MISSING, 0), before.credential(YANDEX))
@@ -157,7 +159,7 @@ class ConnectedStateRepositoryTest {
                 Revocation.NONE
             })
         )
-        assertReceipt<MutationReceipt.Applied>(repo.setAiEnabled(true))
+        assertReceipt<MutationReceipt.Applied>(repo.consentToShown())
         explode = true
         val failed = assertReceipt<MutationReceipt.Failed>(repo.selectAiModel(AiProvider.GROK, null))
         assertEquals(MutationFailure.ANNOUNCE_FAILED, failed.reason)
@@ -169,7 +171,7 @@ class ConnectedStateRepositoryTest {
         assertFalse(s.ai.enabled)
         for (slot in CredentialSlot.entries) assertEquals(CredentialStatus.STORAGE_UNAVAILABLE, s.credential(slot).status)
         explode = false
-        assertRefused(MutationRefusal.CLOSED, repo.setAiEnabled(true))
+        assertRefused(MutationRefusal.CLOSED, repo.consentToShown())
     }
 
     @Test
@@ -181,13 +183,13 @@ class ConnectedStateRepositoryTest {
             repo.open(NONE_TARGET, InvalidationTarget {
                 if (armed) {
                     armed = false
-                    nested = repo.setAiEnabled(false)
+                    nested = repo.revokeAiConsent()
                 }
                 Revocation.NONE
             })
         )
         armed = true
-        assertReceipt<MutationReceipt.Applied>(repo.setAiEnabled(true))
+        assertReceipt<MutationReceipt.Applied>(repo.consentToShown())
         assertRefused(MutationRefusal.BUSY, nested)
         assertTrue(repo.snapshot().ai.enabled)
     }
@@ -197,13 +199,14 @@ class ConnectedStateRepositoryTest {
         val h = Harness(mapOf(YANDEX to CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, Long.MAX_VALUE)))
         h.announced.clear()
         val before = h.repo.snapshot()
-        h.store.stage(YANDEX, "canary-yandex-1")
-        assertRefused(MutationRefusal.GENERATION_EXHAUSTED, h.repo.replaceCredential(YANDEX))
+        val staged = h.store.stage(YANDEX, "canary-yandex-1")
+        assertRefused(MutationRefusal.GENERATION_EXHAUSTED, h.repo.replaceCredential(staged))
         assertRefused(MutationRefusal.GENERATION_EXHAUSTED, h.repo.removeCredential(YANDEX))
         assertRefused(MutationRefusal.GENERATION_EXHAUSTED, h.repo.rejectCredential(YANDEX, Long.MAX_VALUE))
         assertSame(before, h.repo.snapshot())
         assertTrue(h.announced.isEmpty())
         assertTrue(h.store.commits.isEmpty())
+        assertFalse(h.store.holdsStage(staged))
     }
 
     // AI selection and keys.
@@ -225,13 +228,13 @@ class ConnectedStateRepositoryTest {
         val draft = (TypedDraft.fromAiKeyboard("synthetic question") as DraftResult.Valid).draft
         assertEquals(AiBlock.DISABLED, h.ai.preview(draft).blocked)
         h.announced.clear()
-        assertEquals(Revocation.NONE, assertReceipt<MutationReceipt.Applied>(h.repo.setAiEnabled(true)).revocation)
+        assertEquals(Revocation.NONE, assertReceipt<MutationReceipt.Applied>(h.repo.consentToShown()).revocation)
         assertReceipt<MutationReceipt.Applied>(h.repo.selectAiModel(AiProvider.GEMINI, null))
         assertEquals(listOf("ai", "ai"), h.announced)
         assertEquals(2L, h.repo.snapshot().ai.generation)
         // YJ-111 F5: the consent of OpenAI does not move to Gemini.
         assertEquals(AiBlock.DISABLED, h.ai.preview(draft).blocked)
-        assertReceipt<MutationReceipt.Applied>(h.repo.setAiEnabled(true))
+        assertReceipt<MutationReceipt.Applied>(h.repo.consentToShown())
         assertEquals(3L, h.repo.snapshot().ai.generation)
         val preview = h.ai.preview(draft)
         assertEquals(AiProvider.GEMINI, preview.provider)
@@ -244,8 +247,7 @@ class ConnectedStateRepositoryTest {
     fun anAiKeyChangeRaisesTheAiGenerationAndAnnouncesOnlyToAi() {
         val h = Harness()
         h.announced.clear()
-        h.store.stage(GROK_KEY, "canary-grok-1")
-        assertReceipt<MutationReceipt.Applied>(h.repo.replaceCredential(GROK_KEY))
+        assertReceipt<MutationReceipt.Applied>(h.replace(GROK_KEY, "canary-grok-1"))
         assertEquals(listOf("ai", "ai"), h.announced)
         val s = h.repo.snapshot()
         assertEquals(CredentialState(CredentialStatus.CONFIGURED_UNVERIFIED, 1), s.credential(GROK_KEY))
@@ -362,9 +364,9 @@ class ConnectedStateRepositoryTest {
     fun aTokenReplacementBeforeThePostConsumeSendsNoPost() {
         val h = Harness()
         val approval = h.approvedLaunch()
-        h.store.stage(YANDEX, "canary-yandex-2")
+        val staged = h.store.stage(YANDEX, "canary-yandex-2")
         var receipt: MutationReceipt? = null
-        h.transport.at(Point.BEFORE_CONSUME, HttpMethod.POST) { receipt = h.repo.replaceCredential(YANDEX) }
+        h.transport.at(Point.BEFORE_CONSUME, HttpMethod.POST) { receipt = h.repo.replaceCredential(staged) }
         assertRefusedOutcome(ScenarioRefusal.STALE, h.scenario.launch(approval))
         val applied = assertReceipt<MutationReceipt.Applied>(receipt)
         assertEquals(Revocation.REVOKED_BEFORE_SEND, applied.revocation)
@@ -377,9 +379,9 @@ class ConnectedStateRepositoryTest {
     fun aTokenReplacementAfterThePostConsumeReportsAlreadySending() {
         val h = Harness()
         val approval = h.approvedLaunch()
-        h.store.stage(YANDEX, "canary-yandex-2")
+        val staged = h.store.stage(YANDEX, "canary-yandex-2")
         var receipt: MutationReceipt? = null
-        h.transport.at(Point.AFTER_CONSUME, HttpMethod.POST) { receipt = h.repo.replaceCredential(YANDEX) }
+        h.transport.at(Point.AFTER_CONSUME, HttpMethod.POST) { receipt = h.repo.replaceCredential(staged) }
         // The POST was committed before the change. The change cannot undo it, and the receipt says so.
         assertTrue(h.scenario.launch(approval) is ScenarioOutcome.Accepted)
         val applied = assertReceipt<MutationReceipt.Applied>(receipt)
@@ -433,9 +435,9 @@ class ConnectedStateRepositoryTest {
         val h = Harness()
         h.replaceYandex("canary-yandex-1")
         h.scenario.enterForeground()
-        h.store.stage(YANDEX, "canary-yandex-2")
+        val staged = h.store.stage(YANDEX, "canary-yandex-2")
         var receipt: MutationReceipt? = null
-        h.transport.at(Point.BEFORE_CONSUME, HttpMethod.GET) { receipt = h.repo.replaceCredential(YANDEX) }
+        h.transport.at(Point.BEFORE_CONSUME, HttpMethod.GET) { receipt = h.repo.replaceCredential(staged) }
         val result = h.scenario.loadCatalog()
         assertTrue("unexpected result $result", result is CatalogResult.Refused)
         assertEquals(ScenarioRefusal.STALE, (result as CatalogResult.Refused).reason)
@@ -479,6 +481,13 @@ class ConnectedStateRepositoryTest {
         texts += h.repo.snapshot().toString()
         texts += h.scenario.status().toString()
         texts += h.store.leaseIfGeneration(YANDEX, 2).toString()
+        // YJ-157: a stage ID, a consent prompt and the receipt of a refused stage carry no value either.
+        val staged = h.store.stage(YANDEX, "canary-yandex-3")
+        texts += staged.toString()
+        texts += h.repo.snapshot().aiConsentPrompt().toString()
+        texts += h.repo.removeCredential(YANDEX).toString()
+        texts += h.repo.replaceCredential(staged).toString()
+        texts += h.repo.snapshot().toString()
         for (text in texts) assertFalse(text, text.contains("canary"))
     }
 }

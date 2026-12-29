@@ -43,10 +43,29 @@ This is the writer side of "The exact bound" in `android/remote-contract/README.
 ### YJ-127 fixes
 
 - **F4, failed load.** If `loadStatus()` throws, `open()` publishes every slot `STORAGE_UNAVAILABLE` at generation 0 with `open = false`, announces it to both coordinators, and returns `Failed(STORAGE_LOAD_FAILED)`. Every later write (credential, allowlist, AI) is `Refused(STORAGE_UNAVAILABLE)` until the process restarts. The slots never leave generation 0, so the process never proposes a generation below the one that the store holds.
-- **F4, one corrupt slot.** The store reports a corrupt slot as `STORAGE_UNAVAILABLE` with its generation floor, or with a negative generation when the floor is unknown (then 0). The slot accepts only replace and remove. A rejection of it is `Refused(STORAGE_UNAVAILABLE)`: no request carried its generation. The other slots keep their normal policy.
+- **F4, one corrupt slot.** The store reports a corrupt slot as `STORAGE_UNAVAILABLE` with its generation floor, or with a negative generation when the floor is unknown (then 0). With a known floor the slot accepts only replace and remove; with an unknown floor it accepts neither (YJ-157 M2, below). A rejection of it is `Refused(STORAGE_UNAVAILABLE)`: no request carried its generation. The other slots keep their normal policy.
 - **No reused generation (YJ-126 gap 3).** Each change uses the current generation plus one: after a failed commit, after an erase, after a rejection. The F4 start at 0 never advances. The coordinators keep a rejected value, so a reused value would block a new credential.
 - **F5, consent per provider.** A provider change sets `enabled = false`. A model change within one provider keeps consent. Each change raises the AI generation, so an A → B → A round trip never restores the generation that an old approval holds.
 - **Idempotent rejection (YJ-126 gap 2).** The rejection raises the generation, so a repeated report of the same `rejectedGeneration()` value is `STALE_GENERATION`: no publication, no announcement.
+
+### YJ-157 fixes (C2 review M1–M3)
+
+- **M1, consent bound to the shown provider.** `setAiEnabled(Boolean)` is gone. The UI takes `snapshot().aiConsentPrompt()`, renders the consent text from `prompt.provider` (label and host), and passes the same prompt to `grantAiConsent(prompt)` at the tap. The grant applies only while the repository, the provider and the AI generation are the ones of the prompt; otherwise `Refused(STALE_CONSENT)` and consent stays off. Each AI change (provider, model, AI key, consent) raises the AI generation, so a queued provider change, a provider round trip A → B → A or a key change before the tap makes the prompt stale. A second tap with the same prompt is stale too. `revokeAiConsent()` needs no prompt and is never refused for a mismatch.
+- **M2, unknown floor.** A slot that `loadStatus()` reports with a negative generation (or a null entry) opens `STORAGE_UNAVAILABLE` at 0 with `snapshot().floorUnknown(slot) == true`. `replaceCredential` and `removeCredential` are `Refused(FLOOR_UNKNOWN)` before any store call, so no attempt writes or burns a generation below a durable value. The only way out in the process is `recoverCredentialFloor(slot)`: it asks `CredentialStore.provenFloor(slot)` once. No proof (null, negative, exception) is `Refused(FLOOR_UNKNOWN)` with no publication. A proof publishes the slot unavailable at the proven floor, clears `floorUnknown`, moves the Yandex allowlist or the AI generation, and announces. The next change continues above the floor. A failed load (whole store) keeps every slot `floorUnknown` and refuses every write until restart, as before.
+- **M3, exact stage.** Provisioning stages a value in the store and gets a `StageId(slot, serial)`. `replaceCredential(stage)` commits exactly that stage through `CredentialStore.commitStaged(stage, generation)`. The repository checks `holdsStage(stage)` before the fence: an unknown, replaced, already applied or pre-restart stage is `Refused(STAGE_UNKNOWN)` and never fences a good credential (closes L3). A stage lost between the check and the commit fails the commit and leaves the slot fenced. Every result other than `Applied` (each refusal, a failed commit, a failed announcement, `BUSY`, `CLOSED`, `NOT_OPEN`) calls `discardStaged(stage)` before the lock is released. The port states that staged values are RAM-only, one per slot, and never survive a restart.
+- **Source gate (L7).** `SourcePolicyTest` also refuses `System.`, `Runtime.getRuntime`, `ProcessBuilder`, `kotlin.io`, `File`, `reflect`, `Class.forName`, `Preferences`, `DataStore`, `Serializable`, `toCharArray` and `toByteArray` in the main sources.
+
+#### Consumer changes (no consumer exists yet; nothing outside this module calls it)
+
+| Before | After |
+|---|---|
+| `setAiEnabled(true)` | `grantAiConsent(snapshot().aiConsentPrompt())`, with the prompt taken when the text was shown |
+| `setAiEnabled(false)` | `revokeAiConsent()` |
+| `replaceCredential(slot)` | `replaceCredential(stageId)`; the slot comes from `stageId.slot` |
+| `CredentialStore.commit(slot, state)` for a value | `CredentialStore.commitStaged(stage, generation)`; `commit` is for `MISSING` and `REJECTED` only |
+| — | `CredentialStore.holdsStage`, `discardStaged`, `provenFloor` (default `null`: no proof) |
+| — | `ConnectedSnapshot.floorUnknown(slot)`, `recoverCredentialFloor(slot)` |
+| — | `MutationRefusal.STALE_CONSENT`, `FLOOR_UNKNOWN`, `STAGE_UNKNOWN` (an exhaustive `when` needs three new branches) |
 
 ## Wiring (future connected composition, not done here)
 
@@ -58,7 +77,13 @@ repo.open(
     InvalidationTarget { scenario.allowlistOrCredentialChanged() },
     InvalidationTarget { ai.invalidate() }
 )                                                      // before remote admission opens
-// After each return of launch/loadCatalog/send, on the same worker, before the next admission:
+// Consent: keep the prompt that the screen rendered; pass it at the tap.
+val prompt = repo.snapshot().aiConsentPrompt()         // render prompt.provider.label and prompt.provider.host
+repo.grantAiConsent(prompt)                            // STALE_CONSENT: render the new prompt
+// Provisioning: the store stages the value and returns its ID; the writer commits exactly that ID.
+repo.replaceCredential(stageId)
+// After each return of launch/loadCatalog/send: the worker posts the report to the state-writer thread and waits
+// (F7), with RemoteFeatures.busy held, before the next admission:
 scenario.rejectedGeneration()?.let { repo.rejectCredential(CredentialSlot.YANDEX_SCENARIO_TOKEN, it) }
 ai.rejectedGeneration(ask.provider)?.let { repo.rejectCredential(ask.provider.credential, it) }
 ```
@@ -79,7 +104,13 @@ ai.rejectedGeneration(ask.provider)?.let { repo.rejectCredential(ask.provider.cr
 | Failed commit, no fallback | `aThrownAiKeyCommitFencesTheSlotAndALateRejectionIsStale`, `aFailedCommitWhileAPostIsPastItsBoundaryReportsAlreadySending`, `aStorageCommitFailureFailsClosedWithoutFallback` |
 | Invalidation before return, atomic publication | `eachWriteIsVisibleBeforeItsInvalidationAndCompleteWhenItReturns`, `aFailedAnnouncementAfterTheCommitClosesTheRepository`, `aSecondWriterWaitsForACommitInProgressWhileReadersSeeTheFence` |
 | Send-boundary races with the real `ScenarioCoordinator` | prototype tests `aTokenReplacement…`, `anUnbind…`, `aTokenRemoval…`, `aCatalogGet…`, `aWriterDoesNotWaitForARequestInFlight` |
-| No credential retention, no canary in text | `SourcePolicyTest` (also refuses `CharArray` and `ByteArray`), `noCanaryReachesPublishedStateReceiptsOrStatus`, `aSlotNeverUsesAGenerationValueTwice` |
+| No credential retention, no canary in text | `SourcePolicyTest` (also refuses `CharArray` and `ByteArray`), `noCanaryReachesPublishedStateReceiptsOrStatus`, `aSlotNeverUsesAGenerationValueTwice`, `HardeningTest.noCanaryReachesAStageIdAPromptOrAReceiptOfTheNewPaths` |
+| YJ-157 M1: consent bound to the shown provider, stale or mismatched consent fails | `HardeningTest.aConsentPromptGrantsConsentOnlyForTheProviderItShows`, `aProviderChangeQueuedBeforeTheTapMakesTheShownConsentStaleForEveryPair`, `aProviderRoundTripMakesTheOldPromptStaleAlthoughTheProviderMatches`, `anAiKeyChangeAfterThePromptMakesTheConsentStale`, `aPromptOfAnotherRepositoryIsStale`, `aSecondTapWithTheSamePromptChangesNothing`, `revokingConsentNeedsNoPromptAndIsNeverRefusedForAMismatch`, `aTapQueuedWithAProviderChangeOnTheWriterNeverEnablesTheOtherProvider` |
+| YJ-157 M2: unknown floor refuses unsafe writes, recovery only with a proof | `HardeningTest.anUnknownFloorRefusesEveryCredentialWriteAndNeverReachesTheStore`, `aFloorRecoveryWithoutProofChangesNothing`, `aProvenFloorReopensTheSlotAboveIt`, `aProvenYandexFloorMovesTheAllowlistToTheNewGeneration`, `WriterIntegrationTest.oneCorruptSlot…`, `aFailedLoadRefusesEveryWriteUntilRestart` |
+| YJ-157 M3: exact stage ID, discard on every non-applied path | `HardeningTest.aReplacementCommitsExactlyItsStage`, `aSecondStageBeforeTheCommitNeverChangesTheCommittedValue`, `aStageReplacedDuringTheCommitFailsClosedAndCommitsNeitherValue`, `aReplacementWithoutAHeldStageNeverFencesAGoodCredential`, `aFailedCommitLeavesNoStage`, `aFailedFenceAnnouncementDiscardsTheStageBeforeAnyCommit`, `aReplacementFromInsideAnInvalidationIsBusyAndDiscardsItsStage`, `WriterIntegrationTest.aFailedLoadRefusesEveryWriteUntilRestart`, `ConnectedStateRepositoryTest.beforeOpenEverySlotIsUnavailableAndNoWriteIsAccepted`, `generationOverflowIsRefusedBeforeAnyPublication` |
+| YJ-157 process death model | `HardeningTest.aProcessDeathAfterTheStageDropsTheStagedValue`, `aProcessDeathBetweenTheFenceAndTheCommitKeepsTheOldDurableStateAndNoStage`, `aProcessDeathAfterTheCommitRestoresTheNewValueAndNoStage`, `aProcessDeathAfterAFailedCommitKeepsTheTombstoneAndNeverTheOldValue`, `aRemovalSurvivesARestartAsATombstoneAndGenerationsStayMonotonic`, `WriterIntegrationTest.aRestartAfterAFailedLoadContinuesAboveTheStoredGeneration` |
+
+`FakeCredentialStore` models the port rules: one RAM-only stage per slot under its `StageId`, a durable floor per slot that each commit must exceed, a durable tombstone before a failed commit, `provenFloors` for recovery, and `restart()`, which gives a new store over the durable part only (no stage).
 
 The parent runs `:connected-state:test` on the pinned host. This task ran no build or test.
 
@@ -89,8 +120,12 @@ The parent runs `:connected-state:test` on the pinned host. This task ran no bui
 
 - **No real credential store.** `CredentialStore` is a port. There is no platform key storage, envelope, no-backup file, atomic file replace or crash recovery. The store must also offer the atomic `valueIfGeneration` lease to the transport; only the fake does that.
 - **Durable fence (F6).** The fence is in RAM. A process death before `commit` completes restores the old value at restart unless the vault writes a durable tombstone with the new generation first.
-- **Generation floor.** `commit` must refuse a generation that is not above the highest durable one for the slot. This module cannot check it. It matters for a corrupt slot with an unknown floor (opened at 0) and across restarts.
-- **Corrupt-slot report.** `loadStatus` must report a corrupt slot as `STORAGE_UNAVAILABLE` with its floor from the envelope header, and throw only when the whole store is unreadable.
+- **Durable removal fence.** A process death after the fence of a removal but before its commit brings the removed value back at restart; the owner never got `Applied`. The vault closes this with a durable tombstone before the commit.
+- **Generation floor.** `commit` and `commitStaged` must refuse a generation that is not above the highest durable one for the slot. This module cannot check it; since YJ-157 it never proposes a generation for a slot with an unknown floor.
+- **Corrupt-slot report.** `loadStatus` must report a corrupt slot as `STORAGE_UNAVAILABLE` with its floor from the envelope header, a negative generation when the floor is unknown, and throw only when the whole store is unreadable.
+- **Proven floor.** `provenFloor` must return a value only from a durable record that is independent of the corrupt slot (for example a separate monotonic counter). The default returns `null`, so a slot with an unknown floor stays refused until a restart reports a floor.
+- **Stage rules.** The vault must keep staged values in RAM only, one per slot, return a unique `StageId` serial (also across restarts if it can), destroy the stage on each `commitStaged` and `discardStaged`, and never report a stage from `loadStatus`.
+- **Erase of a corrupt slot with an unknown floor.** Refused in this module. A vault-level erase that also resets the floor record is a C3 decision.
 - **Writer thread (F7).** `commit` runs under the writer lock. The composition must call the writer from one dedicated `state-writer` thread, never from the main thread or the network worker.
 
 ### Runtime callers (C5, C8)

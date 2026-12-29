@@ -55,11 +55,20 @@ internal fun awaitBlocked(thread: Thread) {
     }
 }
 
-/** The repository wired to the real coordinators of `:remote-contract`, a fake store and a fake Yandex transport. */
-internal class Harness(loaded: Map<CredentialSlot, CredentialState> = emptyMap(), loadFails: Boolean = false) {
+/** The owner taps "enable" on the consent text that the current snapshot shows. */
+internal fun ConnectedStateRepository.consentToShown(): MutationReceipt = grantAiConsent(snapshot().aiConsentPrompt())
+
+/**
+ * The repository wired to the real coordinators of `:remote-contract`, a fake store and a fake Yandex transport.
+ * Pass [store] to open a new process over the durable state of an earlier one (see [FakeCredentialStore.restart]).
+ */
+internal class Harness(
+    loaded: Map<CredentialSlot, CredentialState> = emptyMap(),
+    loadFails: Boolean = false,
+    val store: FakeCredentialStore = FakeCredentialStore(loaded).apply { this.loadFails = loadFails }
+) {
     var now = 1_000L
     val clock = MonotonicClock { now }
-    val store = FakeCredentialStore(loaded).apply { this.loadFails = loadFails }
     val repo = ConnectedStateRepository(store)
     val transport = FakeYandexTransport(store)
     val admission = RemoteAdmission()
@@ -80,15 +89,10 @@ internal class Harness(loaded: Map<CredentialSlot, CredentialState> = emptyMap()
     )
     lateinit var catalog: ScenarioCatalog
 
-    fun replaceYandex(canary: String): MutationReceipt {
-        store.stage(YANDEX, canary)
-        return repo.replaceCredential(YANDEX)
-    }
+    fun replaceYandex(canary: String): MutationReceipt = replace(YANDEX, canary)
 
-    fun replace(slot: CredentialSlot, canary: String): MutationReceipt {
-        store.stage(slot, canary)
-        return repo.replaceCredential(slot)
-    }
+    /** Provisioning stages [canary] for [slot], then the owner commits exactly that stage. */
+    fun replace(slot: CredentialSlot, canary: String): MutationReceipt = repo.replaceCredential(store.stage(slot, canary))
 
     /** Token generation 1, catalog GET, slot ONE bound, preview and confirmation. Clears the records afterwards. */
     fun approvedLaunch(): ScenarioApproval {
